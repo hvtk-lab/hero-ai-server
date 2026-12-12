@@ -11,7 +11,7 @@ Local Kotlin (`Ktor` + `Room 3` `@Fts5` + `BundledSQLiteDriver`) sidecar server 
 ## Build and release
 
 Local Gradle builds use the sibling `../hero-ai-contract` checkout by default.
-CI runs `./scripts/verify.ps1` with JDK 21 and GitHub Packages read access
+CI runs `./scripts/verify.sh` with JDK 21 and GitHub Packages read access
 via `GITHUB_ACTOR` and `GITHUB_TOKEN`. This selects `-PusePublishedContract=true`
 and the `contract` bundle in `gradle/libs.versions.toml`. Update
 `[versions].contract` there to upgrade all three modules.
@@ -23,16 +23,15 @@ For intentional upgrades, run `./gradlew --write-verification-metadata sha256 te
 locally and with `-PusePublishedContract=true` and package read access.
 Review new hashes against trusted artifacts before committing the metadata.
 
-Both workflows build on Windows x64. Run `./scripts/runtime.ps1` with
-JAVA_HOME pointing to a full Windows JDK 21 and a fresh build/runtime path.
-Then run `./gradlew.bat distZip "-PwindowsRuntime=build/runtime"`.
-The ZIP includes the linked JVM, module notices in runtime/legal, and
-a launcher that uses runtime/bin/java.exe. Update both workflow JDK pins
-together when refreshing the bundled runtime.
+Ubuntu runs `scripts/verify.sh` for Kotlin tests and a JVM distribution smoke test.
+Windows then runs `scripts/package-windows.ps1` with the same package credentials.
+To package locally with a sibling Contract and JAVA_HOME set to a Windows x64 JDK 21,
+run `./gradlew.bat distZip "-PbundleWindowsRuntime=true"`. Gradle runs createRuntime
+to link the JVM and include its module notices under runtime/legal.
 
-CI extracts the ZIP and runs bin/hero-ai-server.bat with system Java removed
-from PATH and an invalid JAVA_HOME. It checks health, session sync and
-journal access using a temporary database and a free loopback port.
+Both jobs check health, session sync and journal access on a temporary database.
+Windows runs the batch launcher without system Java on PATH and with invalid JAVA_HOME.
+On tags, Ubuntu downloads the tested Windows ZIP for attestation and release.
 
 A version tag such as `v1.2.3` on a commit in main history runs the same
 checks, attests the distribution and releases `hero-ai-server-1.2.3.zip`.

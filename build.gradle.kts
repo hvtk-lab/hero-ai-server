@@ -43,10 +43,25 @@ tasks.test {
     useJUnitPlatform()
 }
 
-// Release builds supply the Windows image created by jlink.
-providers.gradleProperty("windowsRuntime").orNull?.let { image ->
+// Opt in only for the Windows distribution. Local builds use the developer JDK.
+if (providers.gradleProperty("bundleWindowsRuntime").orNull == "true") {
+    val runtimeDir = layout.buildDirectory.dir("windows-runtime")
+    val jdk = providers.environmentVariable("JAVA_HOME").get()
+    val createRuntime by tasks.registering(Exec::class) {
+        val output = runtimeDir.get().asFile
+        outputs.dir(output)
+        inputs.file("$jdk/release")
+        // jlink requires a non-existent output directory.
+        doFirst { check(output.deleteRecursively()) }
+        executable = "$jdk/bin/jlink.exe"
+        args(
+            "--add-modules", "java.sql,java.management,java.naming,java.instrument,jdk.unsupported,jdk.crypto.ec",
+            "--strip-debug", "--no-header-files", "--no-man-pages",
+            "--output", output.absolutePath
+        )
+    }
     tasks.distZip {
-        from(image) { into("${project.name}-$version/runtime") }
+        from(createRuntime) { into("${project.name}-$version/runtime") }
     }
     tasks.startScripts {
         doLast {

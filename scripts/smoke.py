@@ -36,11 +36,13 @@ def check_health(server, port):
 
 
 def main():
-    root = Path(sys.argv[1]).resolve(strict=True)
-    launcher = (root / "bin/hero-ai-server.bat").resolve(strict=True)
-    (root / "runtime/legal/java.base/LICENSE").resolve(strict=True)
-    (root / "runtime/bin/java.exe").resolve(strict=True)
-    env = dict(os.environ, JAVA_HOME="missing", PATH=os.environ["SystemRoot"] + r"\System32")
+    launcher = Path(sys.argv[1]).resolve(strict=True)
+    env = None
+    if os.name == "nt":
+        runtime = launcher.parents[1] / "runtime"
+        (runtime / "legal/java.base/LICENSE").resolve(strict=True)
+        (runtime / "bin/java.exe").resolve(strict=True)
+        env = dict(os.environ, JAVA_HOME="missing", PATH=os.environ["SystemRoot"] + r"\System32")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -66,7 +68,10 @@ def main():
             print("Session sync and journal passed")
         finally:
             if server.poll() is None:
-                subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"], check=True)
+                if os.name != "nt":
+                    server.terminate()
+                else:
+                    subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"], check=True)
             try:
                 server.wait(timeout=5)
             except subprocess.TimeoutExpired:

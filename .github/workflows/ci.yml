@@ -16,8 +16,8 @@ permissions:
   packages: read
 
 jobs:
-  build:
-    runs-on: windows-latest
+  test:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout Server
         uses: actions/checkout@v6
@@ -28,10 +28,29 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21.0.13.1+2'
+          java-version: '21'
           cache: gradle
 
       - name: Verify dependencies, run tests and smoke-test the Server ZIP
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ./scripts/verify.ps1
+        run: ./scripts/verify.sh
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21.0.13.1+2'
+          cache: gradle
+
+      - name: Package and smoke-test Windows ZIP
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./scripts/package-windows.ps1
