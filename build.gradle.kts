@@ -10,6 +10,10 @@ version = providers.gradleProperty("version").orNull
     ?.takeIf { it != "unspecified" }
     ?: "0.1.0-SNAPSHOT"
 
+tasks.jar {
+    manifest.attributes("Implementation-Version" to project.version.toString())
+}
+
 kotlin {
     jvmToolchain(21)
 }

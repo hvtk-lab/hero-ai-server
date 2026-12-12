@@ -13,6 +13,7 @@ import io.github.hvtklab.heroai.server.service.SocialOverviewService
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import java.io.File
+import kotlinx.coroutines.runBlocking
 
 private const val DEFAULT_PORT = 18420
 
@@ -28,6 +29,8 @@ fun main(args: Array<String>) {
         },
     )
 
+    // Room opens lazily. Finish migrations before binding the HTTP listener.
+    runBlocking { database.bridgeSessionDao().active() }
     val transactionRunner = RoomTransactionRunner(database)
     val sessionService = SessionService(
         campaignDao = database.campaignDao(),
@@ -59,7 +62,7 @@ fun main(args: Array<String>) {
     val socialOverviewService = SocialOverviewService(
         sessionService, database.bridgeSessionDao(), database.relationshipDao(), database.memoryDao(), transactionRunner,
     )
-    embeddedServer(CIO, host = "127.0.0.1", port = port) {
+    val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
         heroAiModule(
             sessionService = sessionService,
             eventIngestionService = eventIngestionService,
@@ -67,7 +70,19 @@ fun main(args: Array<String>) {
             socialOverviewService = socialOverviewService,
             dashboardDirectory = dashboardDirectory,
         )
-    }.start(wait = true)
+    }
+    if ("--stop-on-stdin-close" !in args) {
+        server.start(wait = true)
+        return
+    }
+
+    server.start(wait = false)
+    try {
+        // Only the launching host holds the write end of this pipe.
+        System.`in`.transferTo(java.io.OutputStream.nullOutputStream())
+    } finally {
+        server.stop(1_000, 5_000)
+    }
 }
 
 private fun parseArg(args: Array<String>, flag: String): String? {

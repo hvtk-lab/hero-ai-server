@@ -49,11 +49,19 @@ def main():
 
     with tempfile.TemporaryDirectory() as work:
         command = [launcher, "--port", str(port), "--db", str(Path(work) / "smoke.db")]
-        server = subprocess.Popen(command, cwd=work, env=env)
+        server = subprocess.Popen(command + ["--stop-on-stdin-close"], cwd=work, env=env, stdin=subprocess.PIPE)
         try:
             check_health(server, port)
             client = build_opener(ProxyHandler({}))
-            base = f"http://127.0.0.1:{port}/api/v1"
+            root = f"http://127.0.0.1:{port}"
+            version = launcher.parents[1].name.removeprefix("hero-ai-server-")
+            with client.open(root + "/ready", timeout=2) as response:
+                identity = json.load(response)
+            expected = dict(application="hero-ai-server", version=version, protocolVersion=1, status="ready")
+            if identity != expected:
+                sys.exit(f"Unexpected identity: {identity}, expected {expected}")
+            print(f"GET /ready returned {identity}")
+            base = root + "/api/v1"
             request = dict(schemaVersion=1, sessionEpoch=1,
                            campaign=dict(playerId="a", scenarioId="test", playerName="Test", birthYear=155),
                            currentDate=dict(year=190, month=3, day=15),
@@ -65,7 +73,13 @@ def main():
             query = f"campaignKey={session['campaignKey']}&sessionEpoch={session['sessionEpoch']}"
             with client.open(base + "/social/journal?" + query, timeout=10) as response:
                 json.load(response)
+            if session["serverVersion"] != version:
+                sys.exit("Session version differs from the distribution")
             print("Session sync and journal passed")
+            server.stdin.close()
+            if server.wait(timeout=15) != 0:
+                sys.exit("Server failed to exit cleanly on stdin EOF")
+            print("Host pipe closed, server exited cleanly")
         finally:
             if server.poll() is None:
                 if os.name != "nt":

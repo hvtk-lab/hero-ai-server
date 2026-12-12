@@ -77,11 +77,26 @@ class ServerRoutesTest {
             assertEquals(HttpStatusCode.OK, healthResponse.status)
             assertTrue(healthResponse.bodyAsText().contains("ok"))
 
+            val ready = client.get("/ready")
+            assertEquals(HttpStatusCode.OK, ready.status)
+            val identity = ContractJson.decodeFromString<ServerIdentity>(ready.bodyAsText())
+            assertEquals("hero-ai-server", identity.application)
+            assertEquals("ready", identity.status)
+            assertTrue(identity.version.isNotBlank())
+
             val syncReq = SessionSyncRequest(
                 campaign = CampaignRef(HeroId("hero_caocao"), ScenarioId("scenario_190"), "Cao Cao", 155),
                 currentDate = GameDate(190, 3, 15),
                 playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
             )
+            assertEquals(syncReq.schemaVersion, identity.protocolVersion)
+            val incompatible = client.post("/api/v1/session/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(syncReq.copy(schemaVersion = identity.protocolVersion + 1)))
+            }
+            assertEquals(HttpStatusCode.Conflict, incompatible.status)
+            assertTrue(incompatible.bodyAsText().contains("unsupported_protocol"))
+
             val syncResponse = client.post("/api/v1/session/sync") {
                 contentType(ContentType.Application.Json)
                 setBody(ContractJson.encodeToString(syncReq))
