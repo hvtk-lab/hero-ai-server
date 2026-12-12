@@ -42,3 +42,16 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+// Release builds supply the Windows image created by jlink.
+providers.gradleProperty("windowsRuntime").orNull?.let { image ->
+    tasks.distZip {
+        from(image) { into("${project.name}-$version/runtime") }
+    }
+    tasks.startScripts {
+        doLast {
+            val script = windowsScript.readText()
+            windowsScript.writeText("@setlocal\r\n@set \"JAVA_HOME=%~dp0..\\runtime\"\r\n" + script)
+        }
+    }
+}

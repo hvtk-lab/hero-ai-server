@@ -1,6 +1,7 @@
 """Run the extracted distribution against an isolated database on loopback."""
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -8,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 
 def check_health(server, port):
@@ -35,18 +36,37 @@ def check_health(server, port):
 
 
 def main():
-    launcher = Path(sys.argv[1]).resolve(strict=True)
+    root = Path(sys.argv[1]).resolve(strict=True)
+    launcher = (root / "bin/hero-ai-server.bat").resolve(strict=True)
+    (root / "runtime/legal/java.base/LICENSE").resolve(strict=True)
+    (root / "runtime/bin/java.exe").resolve(strict=True)
+    env = dict(os.environ, JAVA_HOME="missing", PATH=os.environ["SystemRoot"] + r"\System32")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
 
     with tempfile.TemporaryDirectory() as work:
         command = [launcher, "--port", str(port), "--db", str(Path(work) / "smoke.db")]
-        server = subprocess.Popen(command, cwd=work)
+        server = subprocess.Popen(command, cwd=work, env=env)
         try:
             check_health(server, port)
+            client = build_opener(ProxyHandler({}))
+            base = f"http://127.0.0.1:{port}/api/v1"
+            request = dict(schemaVersion=1, sessionEpoch=1,
+                           campaign=dict(playerId="a", scenarioId="test", playerName="Test", birthYear=155),
+                           currentDate=dict(year=190, month=3, day=15),
+                           playerHero=dict(heroId="a", name="Test", factionId="wei"))
+            sync = Request(base + "/session/sync", json.dumps(request).encode(),
+                           {"Content-Type": "application/json"})
+            with client.open(sync, timeout=10) as response:
+                session = json.load(response)
+            query = f"campaignKey={session['campaignKey']}&sessionEpoch={session['sessionEpoch']}"
+            with client.open(base + "/social/journal?" + query, timeout=10) as response:
+                json.load(response)
+            print("Session sync and journal passed")
         finally:
-            server.terminate()
+            if server.poll() is None:
+                subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"], check=True)
             try:
                 server.wait(timeout=5)
             except subprocess.TimeoutExpired:
