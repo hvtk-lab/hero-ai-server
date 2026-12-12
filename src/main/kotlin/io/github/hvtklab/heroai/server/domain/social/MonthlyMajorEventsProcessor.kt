@@ -40,6 +40,7 @@ class MonthlyMajorEventsProcessor(
         existingRelationships: Map<HeroPair, Relationship>,
         playerHeroId: HeroId?,
         activePendingChoices: List<PendingChoiceContext> = emptyList(),
+        playerBondsSynced: Boolean = false,
     ): MonthlyMajorEventsResult {
         val heroById = event.heroes.associateBy { it.heroId }
         val working = existingRelationships.toMutableMap()
@@ -51,14 +52,11 @@ class MonthlyMajorEventsProcessor(
         val currentMonthIndex = event.date.inWholeMonths
         val playerHero = playerHeroId?.let { heroById[it] }
 
-        if (playerHeroId != null) {
-            syncNativePlayerBonds(
-                heroes = event.heroes,
-                playerHeroId = playerHeroId,
-                working = working,
-                modifiedPairs = modifiedPairs,
-                gameDay = gameDay,
-            )
+        if (playerHeroId != null && !playerBondsSynced) {
+            for (bond in nativePlayerBonds(event.heroes, playerHeroId, working)) {
+                working[bond.pair] = bond
+                modifiedPairs += bond.pair
+            }
         }
 
         val pendingProposalNpcs = activePendingChoices
@@ -137,56 +135,6 @@ class MonthlyMajorEventsProcessor(
             pendingChoices = pendingChoices,
             memories = memories,
         )
-    }
-
-    private fun syncNativePlayerBonds(
-        heroes: List<HeroSnapshot>,
-        playerHeroId: HeroId,
-        working: MutableMap<HeroPair, Relationship>,
-        modifiedPairs: MutableSet<HeroPair>,
-        gameDay: Int,
-    ) {
-        for (npc in heroes) {
-            if (npc.heroId == playerHeroId) continue
-            val nativeTotal = npc.nativePlayerMetrics.total
-            val isNativeMilestone = npc.playerRelation == HeroRelationType.LOVER ||
-                npc.playerRelation == HeroRelationType.SWORN_SIBLING ||
-                npc.playerRelation == HeroRelationType.SPOUSE
-            if (nativeTotal < MIN_CANDIDATE_POINTS && !isNativeMilestone) continue
-
-            val pair = HeroPair.of(playerHeroId, npc.heroId)
-            val existing = working[pair] ?: Relationship(pair = pair)
-            var updated = existing
-
-            if (nativeTotal > existing.metrics.total) {
-                val deficit = nativeTotal - existing.metrics.total
-                updated = updated.copy(
-                    metrics = updated.metrics.copy(favor = updated.metrics.favor + deficit),
-                    lastInteractionDay = maxOf(updated.lastInteractionDay, gameDay),
-                )
-            }
-            updated = when {
-                npc.playerRelation == HeroRelationType.SPOUSE -> {
-                    updated.copy(type = HeroRelationType.SPOUSE)
-                }
-
-                npc.playerRelation == HeroRelationType.SWORN_SIBLING && updated.type != HeroRelationType.SPOUSE -> {
-                    updated.copy(type = HeroRelationType.SWORN_SIBLING)
-                }
-
-                npc.playerRelation == HeroRelationType.LOVER &&
-                    FriendshipStageUpdater.isMutableFriendshipStage(updated.type) -> {
-                    updated.copy(type = HeroRelationType.LOVER)
-                }
-
-                else -> FriendshipStageUpdater.updateStage(updated)
-            }
-
-            if (updated != existing) {
-                working[pair] = updated
-                modifiedPairs += pair
-            }
-        }
     }
 
     private fun tryEvaluateRomanceOrMarriage(

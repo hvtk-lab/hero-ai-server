@@ -3,7 +3,11 @@ package io.github.hvtklab.heroai.server.service
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import io.github.hvtklab.heroai.contract.ContractJson
+import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.bridge.command.BridgeCommandAckRequest
+import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
+import io.github.hvtklab.heroai.contract.common.HeroPair
+import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
 import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
 import io.github.hvtklab.heroai.contract.bridge.event.BattleEndedEvent
 import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
@@ -14,6 +18,8 @@ import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.HeroRef
+import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.common.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -46,6 +52,60 @@ class BridgeTimelineTest {
     private val partner = HeroId("partner")
     private val start = GameDate(190, 3, 15)
     private val later = start.copy(day = 19)
+
+    @Test
+    fun nativePlayerCountersReplaceSeedAndSurviveReloadAndRewind() = runTest {
+        val directory = Files.createTempDirectory("native-bonds").toFile()
+        val path = directory.resolve("memory.db").absolutePath
+        try {
+            suspend fun snapshot(epoch: Long, date: GameDate, metrics: RelationMetrics, expected: RelationMetrics = metrics) {
+                withDatabase(path) { db ->
+                    val services = Services(db)
+                    val key = services.session.syncSession(sync(epoch, date)).campaignKey
+                    val sworn = HeroRelationType.SWORN_SIBLING
+                    val roster = listOf(
+                        HeroSnapshot(hero, "Player", nativeRelations = mapOf(partner to sworn)),
+                        HeroSnapshot(partner, "Partner", playerRelation = sworn, nativePlayerMetrics = metrics),
+                    )
+                    services.ingestion.ingest(
+                        BridgeEventBatchRequest(
+                            campaignKey = key,
+                            events = listOf(DayTickEvent(date, roster)),
+                            sessionEpoch = epoch,
+                            batchSequence = 1,
+                        ),
+                    )
+                    val row = db.relationshipDao().findActiveByCampaign(key.value).single()
+                    assertEquals(sworn, row.relationType)
+                    assertEquals(expected, RelationMetrics(row.favor, row.respect, row.gratitude, row.approval))
+                }
+            }
+
+            snapshot(1, start, RelationMetrics(902, 97, 101, 100))
+            snapshot(2, start, RelationMetrics(901, 98, 101, 100))
+            snapshot(3, later, RelationMetrics(950, 99, 101, 100))
+            snapshot(4, start, RelationMetrics(400, 12, 5, 0))
+            val pending = AdjustRelationMetricsCommand(
+                CommandId("pending"), HeroPair.of(hero, partner), RelationMetrics(favor = 10),
+            )
+            val campaign = withDatabase(path) { db ->
+                val key = db.bridgeSessionDao().active()!!.campaignKey
+                val command = PendingCommandEntity(
+                    commandId = "pending",
+                    campaignKey = key,
+                    gameDay = start.gameDay,
+                    payloadJson = ContractJson.encodeToString<ServerCommand>(pending),
+                )
+                db.pendingCommandDao().insertAll(listOf(command))
+                key
+            }
+            snapshot(5, start, RelationMetrics(390, 12, 5, 0), expected = RelationMetrics(400, 12, 5, 0))
+            withDatabase(path) { db -> db.pendingCommandDao().markAcked(campaign, listOf("pending")) }
+            snapshot(6, start, RelationMetrics())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 
     @Test
     fun durableReceiptsFenceOldTimelinesAndKeepOverviewCampaignScoped() = runTest {
