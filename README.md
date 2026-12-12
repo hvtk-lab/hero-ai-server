@@ -23,10 +23,15 @@ For intentional upgrades, run `./gradlew --write-verification-metadata sha256 te
 locally and with `-PusePublishedContract=true` and package read access.
 Review new hashes against trusted artifacts before committing the metadata.
 
-Both workflows extract the ZIP on Ubuntu and check the Windows launcher is
-present. Python 3 starts the packaged Unix launcher with a temporary database
-and loopback port, requires HTTP 200 and JSON status `ok` from `/health`,
-then stops the process.
+Ubuntu runs `scripts/verify.sh` for Kotlin tests and a JVM distribution smoke test.
+Windows then runs `scripts/package-windows.ps1` with the same package credentials.
+To package locally with a sibling Contract and JAVA_HOME set to a Windows x64 JDK 21,
+run `./gradlew.bat distZip "-PbundleWindowsRuntime=true"`. Gradle runs createRuntime
+to link the JVM and include its module notices under runtime/legal.
+
+Both jobs check health, session sync and journal access on a temporary database.
+Windows runs the batch launcher without system Java on PATH and with invalid JAVA_HOME.
+On tags, Ubuntu downloads the tested Windows ZIP for attestation and release.
 
 A version tag such as `v1.2.3` on a commit in main history runs the same
 checks, attests the distribution and releases `hero-ai-server-1.2.3.zip`.
