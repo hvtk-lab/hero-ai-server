@@ -94,4 +94,18 @@ class DailySocialPacingAndWeightTest {
         )
         assertEquals(1, outcomes.size)
     }
+
+    @Test
+    fun schedulesMissedSevenDayStepsAndCapsCatchUp() {
+        val processor = DailySocialProcessor(random = Random(1))
+
+        assertEquals(emptyList(), processor.scheduledGameDays(currentGameDay = 106, lastSocialGameDay = 100))
+        assertEquals(listOf(107), processor.scheduledGameDays(currentGameDay = 107, lastSocialGameDay = 100))
+        assertEquals(listOf(107, 114), processor.scheduledGameDays(currentGameDay = 117, lastSocialGameDay = 100))
+        assertEquals(listOf(107, 114, 121), processor.scheduledGameDays(currentGameDay = 121, lastSocialGameDay = 100))
+        assertEquals(
+            listOf(149, 156, 163, 170, 177, 184, 191, 198),
+            processor.scheduledGameDays(currentGameDay = 200, lastSocialGameDay = 100),
+        )
+    }
 }
