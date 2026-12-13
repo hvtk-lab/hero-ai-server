@@ -13,7 +13,11 @@ import kotlin.uuid.Uuid
 @OptIn(ExperimentalUuidApi::class)
 class MonthlyDecayProcessor(
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
+    private val settings: SocialSettings? = null,
 ) {
+    internal fun withSettings(snapshot: SocialSettings) =
+        MonthlyDecayProcessor(nextCommandId, snapshot)
+
     /**
      * Evaluates monthly per-metric affinity decay for non-protected pairs inactive for more than
      * [INACTIVITY_DAYS_THRESHOLD] days (12 full `GameDate` months).
@@ -25,6 +29,9 @@ class MonthlyDecayProcessor(
         relationships: List<Relationship>,
         playerHeroId: HeroId? = null,
     ): List<MonthlyDecayOutcome> {
+        val ratePercent = settings?.annualDecayRatePercent ?: DEFAULT_ANNUAL_DECAY_RATE_PERCENT
+        if (ratePercent <= 0) return emptyList()
+        val annualRate = ratePercent / 100.0
         val outcomes = mutableListOf<MonthlyDecayOutcome>()
 
         for (relationship in relationships) {
@@ -33,10 +40,10 @@ class MonthlyDecayProcessor(
             if ((currentGameDay - relationship.lastInteractionDay) <= INACTIVITY_DAYS_THRESHOLD) continue
 
             val metrics = relationship.metrics
-            val favorDrop = decayMetric(metrics.favor)
-            val respectDrop = decayMetric(metrics.respect)
-            val gratitudeDrop = decayMetric(metrics.gratitude)
-            val approvalDrop = decayMetric(metrics.approval)
+            val favorDrop = decayMetric(metrics.favor, annualRate)
+            val respectDrop = decayMetric(metrics.respect, annualRate)
+            val gratitudeDrop = decayMetric(metrics.gratitude, annualRate)
+            val approvalDrop = decayMetric(metrics.approval, annualRate)
             if (favorDrop == 0 && respectDrop == 0 && gratitudeDrop == 0 && approvalDrop == 0) continue
 
             val delta = RelationMetrics(
@@ -72,17 +79,18 @@ class MonthlyDecayProcessor(
         return outcomes
     }
 
-    private fun decayMetric(value: Int): Int {
+    private fun decayMetric(value: Int, annualRate: Double): Int {
         if (value <= 0) return 0
         val planned = maxOf(
             MIN_METRIC_MONTHLY_DECAY,
-            (value * ANNUAL_DECAY_RATE / 12.0).roundToInt(),
+            (value * annualRate / 12.0).roundToInt(),
         )
         return minOf(value, planned)
     }
 
     companion object {
         const val INACTIVITY_DAYS_THRESHOLD = 372
+        const val DEFAULT_ANNUAL_DECAY_RATE_PERCENT = 5
         const val ANNUAL_DECAY_RATE = 0.05
         const val MIN_METRIC_MONTHLY_DECAY = 1
 

@@ -18,10 +18,10 @@ class DailySocialPacingAndWeightTest {
     fun runsOnlyAfterConfiguredSevenDayInterval() {
         val processor = DailySocialProcessor(random = Random(1))
 
-        assertFalse(processor.shouldRun(currentGameDay = 100, lastSocialGameDay = 100))
-        assertFalse(processor.shouldRun(currentGameDay = 106, lastSocialGameDay = 100))
-        assertTrue(processor.shouldRun(currentGameDay = 107, lastSocialGameDay = 100))
-        assertTrue(processor.shouldRun(currentGameDay = 120, lastSocialGameDay = 100))
+        assertFalse(processor.scheduledGameDays(currentGameDay = 100, lastSocialGameDay = 100).isNotEmpty())
+        assertFalse(processor.scheduledGameDays(currentGameDay = 106, lastSocialGameDay = 100).isNotEmpty())
+        assertTrue(processor.scheduledGameDays(currentGameDay = 107, lastSocialGameDay = 100).isNotEmpty())
+        assertTrue(processor.scheduledGameDays(currentGameDay = 120, lastSocialGameDay = 100).isNotEmpty())
     }
 
     @Test
@@ -30,8 +30,8 @@ class DailySocialPacingAndWeightTest {
 
         assertEquals(0, processor.computePairQuota(1))
         assertEquals(1, processor.computePairQuota(2))
-        // 300 heroes * 12 / (2 * (360/7)) = 3600 / 102.857 = 35
-        assertEquals(35, processor.computePairQuota(300))
+        // 300 heroes * 15 / (2 * (360/7)) = 4500 / 102.857 = 44
+        assertEquals(44, processor.computePairQuota(300))
     }
 
     @Test

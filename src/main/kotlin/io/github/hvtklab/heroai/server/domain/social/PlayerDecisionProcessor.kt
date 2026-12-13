@@ -29,7 +29,11 @@ class PlayerDecisionProcessor(
     private val random: Random = Random.Default,
     private val maxSwornSiblings: Int = MonthlyMajorEventsProcessor.DEFAULT_MAX_SWORN_SIBLINGS,
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
+    private val settings: SocialSettings? = null,
 ) {
+    internal fun withSettings(snapshot: SocialSettings) =
+        PlayerDecisionProcessor(random, maxSwornSiblings, nextCommandId, snapshot)
+
     fun process(
         context: PendingChoiceContext,
         choiceIndex: Int,
@@ -356,7 +360,8 @@ class PlayerDecisionProcessor(
     ): Boolean = when (kind) {
         ProposalKind.SWORN -> {
             if (existing.type == HeroRelationType.SWORN_SIBLING) return false
-            val maxSworn = maxSwornSiblings.coerceIn(1, 3)
+            val maxSworn = (settings?.maxSwornSiblings ?: maxSwornSiblings)
+                .coerceIn(SocialSettings.MIN_SWORN_SIBLINGS, SocialSettings.MAX_SWORN_SIBLINGS)
             val npcSwornCount = countSwornSiblings(npcId, relationships)
             npcSwornCount < maxSworn
         }

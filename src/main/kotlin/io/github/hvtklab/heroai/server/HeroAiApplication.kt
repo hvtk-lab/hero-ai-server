@@ -4,6 +4,7 @@ import io.github.hvtklab.heroai.server.api.config.heroAiModule
 import io.github.hvtklab.heroai.server.domain.social.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.MonthlyDecayProcessor
+import io.github.hvtklab.heroai.server.domain.social.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
@@ -34,6 +35,7 @@ fun main(args: Array<String>) {
         pendingChoiceDao = database.pendingChoiceDao(),
         bridgeSessionDao = database.bridgeSessionDao(),
     )
+    val socialSettingsStore = SocialSettingsStore()
     val eventIngestionService = EventIngestionService(
         campaignDao = database.campaignDao(),
         memoryDao = database.memoryDao(),
@@ -43,6 +45,7 @@ fun main(args: Array<String>) {
         dailySocialProcessor = DailySocialProcessor(),
         monthlyDecayProcessor = MonthlyDecayProcessor(),
         transactionRunner = transactionRunner,
+        socialSettingsStore = socialSettingsStore,
         pendingChoiceDao = database.pendingChoiceDao(),
         bridgeSessionDao = database.bridgeSessionDao(),
     )
@@ -62,6 +65,7 @@ fun main(args: Array<String>) {
             commandQueueService = commandQueueService,
             socialOverviewService = socialOverviewService,
             dashboardDirectory = dashboardDirectory,
+            socialSettingsStore = socialSettingsStore,
         )
     }
     if ("--stop-on-stdin-close" !in args) {
