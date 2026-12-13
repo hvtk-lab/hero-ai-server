@@ -25,10 +25,15 @@ class SessionService(
     private val relationshipDao: RelationshipDao,
     private val pendingCommandDao: PendingCommandDao,
     private val transactionRunner: TransactionRunner,
-    private val serverVersion: String = "0.1.0",
+    private val serverVersion: String = BUILD_VERSION,
     private val pendingChoiceDao: PendingChoiceDao? = null,
     private val bridgeSessionDao: BridgeSessionDao? = null,
 ) {
+    internal companion object {
+        const val PROTOCOL_VERSION = 1
+        val BUILD_VERSION = SessionService::class.java.`package`.implementationVersion ?: "dev"
+    }
+
     private val activeCampaignKey = AtomicReference<CampaignKey?>(null)
 
     /**
@@ -38,6 +43,7 @@ class SessionService(
      * `K_rev` future rows); `O(log C)` when advancing forward (`C` = campaigns).
      */
     suspend fun syncSession(request: SessionSyncRequest): SessionSyncResponse {
+        if (request.schemaVersion != PROTOCOL_VERSION) throw BridgeSessionConflict("unsupported_protocol")
         val key = CampaignKeyHasher.hash(request.campaign)
         val incomingDay = request.currentDate.gameDay
         val incomingMonthIndex = request.currentDate.inWholeMonths
