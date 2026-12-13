@@ -16,13 +16,6 @@ via `GITHUB_ACTOR` and `GITHUB_TOKEN`. This selects `-PusePublishedContract=true
 and the `contract` bundle in `gradle/libs.versions.toml`. Update
 `[versions].contract` there to upgrade all three modules.
 
-Gradle strictly checks dependency and plugin artifacts (JAR and KLIB) against
-SHA-256 digests in `gradle/verification-metadata.xml`. The project excludes
-POM and Gradle module metadata from checksum verification.
-For intentional upgrades, run `./gradlew --write-verification-metadata sha256 test distZip`
-locally and with `-PusePublishedContract=true` and package read access.
-Review new hashes against trusted artifacts before committing the metadata.
-
 Ubuntu runs `scripts/verify.sh` for Kotlin tests and a JVM distribution smoke test.
 Windows then runs `scripts/package-windows.ps1` with the same package credentials.
 To package locally with a sibling Contract and JAVA_HOME set to a Windows x64 JDK 21,

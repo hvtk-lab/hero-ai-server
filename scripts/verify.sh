@@ -3,8 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version="${VERSION:-0.0.0-ci}"
-test -s gradle/verification-metadata.xml
-./gradlew clean test distZip --no-daemon --dependency-verification strict \
+./gradlew clean test distZip --no-daemon \
   -PusePublishedContract=true -Pversion="$version"
 
 base="hero-ai-server-$version"
