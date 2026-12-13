@@ -232,37 +232,43 @@ class EventIngestionService(
             }
         }
 
-        if (dailySocialProcessor.shouldRun(gameDay, nextSocialGameDay)) {
+        val scheduledSocialDays = dailySocialProcessor.scheduledGameDays(gameDay, nextSocialGameDay)
+        if (scheduledSocialDays.isNotEmpty()) {
             val relationships = relationshipDao.findActiveByCampaign(campaign.campaignKey)
                 .associate { entity ->
                     val pair = HeroPair(HeroId(entity.heroAId), HeroId(entity.heroBId))
                     pair to entity.toRelationship(pair)
                 }
-            val outcomes = dailySocialProcessor.process(
-                event = event,
-                existingRelationships = relationships,
-                playerHeroId = playerHeroId,
-            )
-            for (outcome in outcomes) {
-                relationshipDao.upsert(
-                    outcome.updated.toEntity(
+                .toMutableMap()
+            for (stepDay in scheduledSocialDays) {
+                val outcomes = dailySocialProcessor.process(
+                    event = event,
+                    existingRelationships = relationships,
+                    playerHeroId = playerHeroId,
+                    overrideGameDay = stepDay,
+                )
+                for (outcome in outcomes) {
+                    relationships[outcome.updated.pair] = outcome.updated
+                    relationshipDao.upsert(
+                        outcome.updated.toEntity(
+                            campaignKey = campaign.campaignKey,
+                            gameDay = stepDay,
+                        ),
+                    )
+                    insertMemory(
                         campaignKey = campaign.campaignKey,
-                        gameDay = gameDay,
-                    ),
-                )
-                insertMemory(
-                    campaignKey = campaign.campaignKey,
-                    gameDay = gameDay,
-                    source = MemorySource.MOD_SIMULATION,
-                    category = outcome.memoryCategory,
-                    cityId = outcome.cityId?.value,
-                    content = outcome.memoryContent,
-                    participantIds = outcome.updated.pair.toList(),
-                    primaryCandidate = playerHeroId,
-                )
-                queued += enqueueCommands(campaign.campaignKey, gameDay, outcome.commands)
+                        gameDay = stepDay,
+                        source = MemorySource.MOD_SIMULATION,
+                        category = outcome.memoryCategory,
+                        cityId = outcome.cityId?.value,
+                        content = outcome.memoryContent,
+                        participantIds = outcome.updated.pair.toList(),
+                        primaryCandidate = playerHeroId,
+                    )
+                    queued += enqueueCommands(campaign.campaignKey, stepDay, outcome.commands)
+                }
+                nextSocialGameDay = stepDay
             }
-            nextSocialGameDay = gameDay
         }
 
         if (currentMonthIndex > nextDecayMonthIndex) {

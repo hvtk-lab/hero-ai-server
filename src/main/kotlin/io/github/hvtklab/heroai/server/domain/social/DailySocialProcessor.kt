@@ -34,6 +34,20 @@ class DailySocialProcessor(
         lastSocialGameDay: Int,
     ): Boolean = currentGameDay > lastSocialGameDay && (currentGameDay - lastSocialGameDay) >= intervalDays
 
+    fun scheduledGameDays(
+        currentGameDay: Int,
+        lastSocialGameDay: Int,
+        maxSteps: Int = MAX_CATCHUP_STEPS_PER_TICK,
+    ): List<Int> {
+        val step = intervalDays.coerceAtLeast(1)
+        if (currentGameDay <= lastSocialGameDay) return emptyList()
+        val totalSteps = (currentGameDay - lastSocialGameDay) / step
+        if (totalSteps <= 0) return emptyList()
+        val boundedSteps = minOf(totalSteps, maxSteps.coerceAtLeast(1))
+        val firstIndex = totalSteps - boundedSteps + 1
+        return (firstIndex..totalSteps).map { idx -> lastSocialGameDay + idx * step }
+    }
+
     fun computePairQuota(eligibleHeroCount: Int): Int {
         if (eligibleHeroCount < 2) return 0
         val stepsPerYear = DAYS_PER_YEAR / intervalDays.coerceAtLeast(1)
@@ -89,6 +103,7 @@ class DailySocialProcessor(
         event: DayTickEvent,
         existingRelationships: Map<HeroPair, Relationship>,
         playerHeroId: HeroId? = null,
+        overrideGameDay: Int = event.date.gameDay,
     ): List<SocialInteractionOutcome> {
         val byProvince = event.heroes
             .filter { it.provinceId != null }
@@ -103,7 +118,7 @@ class DailySocialProcessor(
 
         val busyThisTick = hashSetOf<HeroId>()
         val outcomes = mutableListOf<SocialInteractionOutcome>()
-        val gameDay = event.date.gameDay
+        val gameDay = overrideGameDay
 
         RandomSampling.forEachPartialShuffled(eligibleHeroes, random) { heroA ->
             if (heroA.heroId in busyThisTick) return@forEachPartialShuffled true
@@ -374,6 +389,7 @@ class DailySocialProcessor(
 
     companion object {
         const val DEFAULT_INTERVAL_DAYS = 7
+        const val MAX_CATCHUP_STEPS_PER_TICK = 8
         const val DEFAULT_INTERACTIONS_PER_HERO_PER_YEAR = 12
         const val DAYS_PER_YEAR = 360.0
         const val SAME_CITY_WEIGHT_MULTIPLIER = 1.5

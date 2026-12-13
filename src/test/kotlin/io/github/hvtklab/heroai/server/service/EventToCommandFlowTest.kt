@@ -187,4 +187,92 @@ class EventToCommandFlowTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun catchesUpMissedSevenDaySocialStepsWhenDayTickSkipsDays() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-catchup-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+            )
+            var cmdSeq = 0
+            val eventService = EventIngestionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                battleBondProcessor = BattleBondProcessor(
+                    random = Random(99),
+                    nextCommandId = { CommandId("cmd-${++cmdSeq}") },
+                ),
+                dailySocialProcessor = DailySocialProcessor(
+                    random = Random(99),
+                    nextCommandId = { CommandId("cmd-${++cmdSeq}") },
+                ),
+                monthlyDecayProcessor = MonthlyDecayProcessor(
+                    nextCommandId = { CommandId("cmd-${++cmdSeq}") },
+                ),
+                transactionRunner = tx,
+            )
+
+            val campaignRef = CampaignRef(
+                playerId = HeroId("hero_caocao"),
+                scenarioId = ScenarioId("scenario_190"),
+                playerName = "Cao Cao",
+                birthYear = 155,
+            )
+            val startDate = GameDate(190, 6, 1)
+            val sync = sessionService.syncSession(
+                SessionSyncRequest(
+                    campaign = campaignRef,
+                    currentDate = startDate,
+                    playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
+                ),
+            )
+
+            val prov = ProvinceId("prov_yan")
+            val heroes = listOf(
+                HeroSnapshot(heroId = HeroId("hero_caocao"), name = "Cao Cao", provinceId = prov),
+                HeroSnapshot(heroId = HeroId("hero_xiahou"), name = "Xiahou Dun", provinceId = prov),
+            )
+
+            // Jump +17 days (190-06-18): catches up +7 (06-08) and +14 (06-15), keeping phase at +14
+            eventService.ingest(
+                BridgeEventBatchRequest(
+                    campaignKey = sync.campaignKey,
+                    events = listOf(DayTickEvent(date = GameDate(190, 6, 18), heroes = heroes)),
+                ),
+            )
+            val afterJump = db.campaignDao().findByKey(sync.campaignKey.value)!!
+            assertEquals(startDate.gameDay + 14, afterJump.lastSocialGameDay)
+            val jumpMemories = db.memoryDao().findActiveByCampaign(sync.campaignKey.value)
+                .map { it.gameDay }
+                .sorted()
+            assertEquals(listOf(startDate.gameDay + 7, startDate.gameDay + 14), jumpMemories)
+
+            // Follow-up +4 days (190-06-22 = +21 from start) triggers the next 7-day step at +21
+            eventService.ingest(
+                BridgeEventBatchRequest(
+                    campaignKey = sync.campaignKey,
+                    events = listOf(DayTickEvent(date = GameDate(190, 6, 22), heroes = heroes)),
+                ),
+            )
+            val afterFollowUp = db.campaignDao().findByKey(sync.campaignKey.value)!!
+            assertEquals(startDate.gameDay + 21, afterFollowUp.lastSocialGameDay)
+            val allMemories = db.memoryDao().findActiveByCampaign(sync.campaignKey.value)
+                .map { it.gameDay }
+                .sorted()
+            assertEquals(listOf(startDate.gameDay + 7, startDate.gameDay + 14, startDate.gameDay + 21), allMemories)
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
 }
