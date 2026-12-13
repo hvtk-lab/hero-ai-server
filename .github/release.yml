@@ -1,0 +1,19 @@
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: New
+      labels:
+        - enhancement
+        - feat
+    - title: Changed
+      labels:
+        - change
+    - title: Fixed
+      labels:
+        - bug
+        - fix
+    - title: Other
+      labels:
+        - "*"
