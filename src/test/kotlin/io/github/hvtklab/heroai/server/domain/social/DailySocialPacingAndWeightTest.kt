@@ -30,8 +30,8 @@ class DailySocialPacingAndWeightTest {
 
         assertEquals(0, processor.computePairQuota(1))
         assertEquals(1, processor.computePairQuota(2))
-        // 300 heroes * 12 / (2 * (360/7)) = 3600 / 102.857 = 35
-        assertEquals(35, processor.computePairQuota(300))
+        // 300 heroes * 15 / (2 * (360/7)) = 4500 / 102.857 = 44
+        assertEquals(44, processor.computePairQuota(300))
     }
 
     @Test

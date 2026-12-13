@@ -28,16 +28,23 @@ class DailySocialProcessor(
     private val intervalDays: Int = DEFAULT_INTERVAL_DAYS,
     private val interactionsPerHeroPerYear: Int = DEFAULT_INTERACTIONS_PER_HERO_PER_YEAR,
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
+    private val settingsProvider: () -> SocialSettings? = { null },
 ) {
+    private fun effectiveIntervalDays(): Int =
+        (settingsProvider()?.socialIntervalDays ?: intervalDays).coerceAtLeast(1)
+
+    private fun effectiveInteractionsPerYear(): Int =
+        (settingsProvider()?.interactionsPerHeroPerYear ?: interactionsPerHeroPerYear).coerceAtLeast(1)
+
     fun shouldRun(
         currentGameDay: Int,
         lastSocialGameDay: Int,
-    ): Boolean = currentGameDay > lastSocialGameDay && (currentGameDay - lastSocialGameDay) >= intervalDays
+    ): Boolean = currentGameDay > lastSocialGameDay && (currentGameDay - lastSocialGameDay) >= effectiveIntervalDays()
 
     fun computePairQuota(eligibleHeroCount: Int): Int {
         if (eligibleHeroCount < 2) return 0
-        val stepsPerYear = DAYS_PER_YEAR / intervalDays.coerceAtLeast(1)
-        val raw = ((eligibleHeroCount * interactionsPerHeroPerYear) / (2.0 * stepsPerYear)).roundToInt()
+        val stepsPerYear = DAYS_PER_YEAR / effectiveIntervalDays()
+        val raw = ((eligibleHeroCount * effectiveInteractionsPerYear()) / (2.0 * stepsPerYear)).roundToInt()
         return raw.coerceIn(1, eligibleHeroCount / 2)
     }
 
@@ -74,7 +81,9 @@ class DailySocialProcessor(
         val base = baseArgueChance(totalCompat)
         val relationMod = relationArgueModifier(relationship.type, maxOf(relationship.metrics.total, 0))
         val traitMod = traitArgueModifier(heroA) + traitArgueModifier(heroB)
-        return (base + relationMod + traitMod).coerceIn(MIN_ARGUE_CHANCE_PERCENT, MAX_ARGUE_CHANCE_PERCENT)
+        val multiplier = (settingsProvider()?.conflictLevel ?: ConflictLevel.NORMAL).multiplier
+        val scaled = ((base + relationMod + traitMod) * multiplier).roundToInt()
+        return scaled.coerceIn(MIN_ARGUE_CHANCE_PERCENT, MAX_ARGUE_CHANCE_PERCENT)
     }
 
     /**
@@ -374,7 +383,7 @@ class DailySocialProcessor(
 
     companion object {
         const val DEFAULT_INTERVAL_DAYS = 7
-        const val DEFAULT_INTERACTIONS_PER_HERO_PER_YEAR = 12
+        const val DEFAULT_INTERACTIONS_PER_HERO_PER_YEAR = 15
         const val DAYS_PER_YEAR = 360.0
         const val SAME_CITY_WEIGHT_MULTIPLIER = 1.5
         const val SAME_FACTION_WEIGHT_MULTIPLIER = 1.35

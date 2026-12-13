@@ -4,6 +4,9 @@ import io.github.hvtklab.heroai.server.api.config.heroAiModule
 import io.github.hvtklab.heroai.server.domain.social.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.MonthlyDecayProcessor
+import io.github.hvtklab.heroai.server.domain.social.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
+import io.github.hvtklab.heroai.server.domain.social.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
@@ -34,15 +37,19 @@ fun main(args: Array<String>) {
         pendingChoiceDao = database.pendingChoiceDao(),
         bridgeSessionDao = database.bridgeSessionDao(),
     )
+    val socialSettingsStore = SocialSettingsStore()
+    val settingsProvider = { socialSettingsStore.current() }
     val eventIngestionService = EventIngestionService(
         campaignDao = database.campaignDao(),
         memoryDao = database.memoryDao(),
         relationshipDao = database.relationshipDao(),
         pendingCommandDao = database.pendingCommandDao(),
         battleBondProcessor = BattleBondProcessor(),
-        dailySocialProcessor = DailySocialProcessor(),
-        monthlyDecayProcessor = MonthlyDecayProcessor(),
+        dailySocialProcessor = DailySocialProcessor(settingsProvider = settingsProvider),
+        monthlyDecayProcessor = MonthlyDecayProcessor(settingsProvider = settingsProvider),
         transactionRunner = transactionRunner,
+        monthlyMajorEventsProcessor = MonthlyMajorEventsProcessor(settingsProvider = settingsProvider),
+        playerDecisionProcessor = PlayerDecisionProcessor(settingsProvider = settingsProvider),
         pendingChoiceDao = database.pendingChoiceDao(),
         bridgeSessionDao = database.bridgeSessionDao(),
     )
@@ -62,6 +69,7 @@ fun main(args: Array<String>) {
             commandQueueService = commandQueueService,
             socialOverviewService = socialOverviewService,
             dashboardDirectory = dashboardDirectory,
+            socialSettingsStore = socialSettingsStore,
         )
     }
     if ("--stop-on-stdin-close" !in args) {

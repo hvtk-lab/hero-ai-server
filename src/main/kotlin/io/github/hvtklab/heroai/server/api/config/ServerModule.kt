@@ -6,7 +6,9 @@ import io.github.hvtklab.heroai.server.api.route.eventRoutes
 import io.github.hvtklab.heroai.server.api.route.readinessRoutes
 import io.github.hvtklab.heroai.server.api.route.sessionRoutes
 import io.github.hvtklab.heroai.server.api.route.socialRoutes
+import io.github.hvtklab.heroai.server.api.route.socialSettingsRoutes
 import io.github.hvtklab.heroai.server.api.route.statusRoutes
+import io.github.hvtklab.heroai.server.domain.social.SocialSettingsStore
 import io.github.hvtklab.heroai.server.service.CommandQueueService
 import io.github.hvtklab.heroai.server.service.EventIngestionService
 import io.github.hvtklab.heroai.server.service.SessionService
@@ -25,6 +27,7 @@ fun Application.heroAiModule(
     commandQueueService: CommandQueueService,
     socialOverviewService: SocialOverviewService? = null,
     dashboardDirectory: File? = null,
+    socialSettingsStore: SocialSettingsStore? = null,
 ) {
     install(ContentNegotiation) {
         json(ContractJson)
@@ -37,6 +40,7 @@ fun Application.heroAiModule(
         eventRoutes(eventIngestionService)
         commandRoutes(commandQueueService)
         socialOverviewService?.let { socialRoutes(it) }
+        socialSettingsStore?.let { socialSettingsRoutes(it) }
         dashboardDirectory?.let { staticFiles("/dashboard", it) }
     }
 }

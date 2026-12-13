@@ -27,6 +27,7 @@ class MonthlyMajorEventsProcessor(
     private val random: Random = Random.Default,
     private val maxSwornSiblings: Int = DEFAULT_MAX_SWORN_SIBLINGS,
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
+    private val settingsProvider: () -> SocialSettings? = { null },
 ) {
     /**
      * Evaluates monthly major relationship milestones (Sworn Brotherhood, Confession, Marriage,
@@ -167,7 +168,8 @@ class MonthlyMajorEventsProcessor(
         ) {
             return false
         }
-        if (heroA.age != null && heroB.age != null && abs(heroA.age!! - heroB.age!!) > MAX_ROMANCE_AGE_GAP) {
+        val maxAgeGap = settingsProvider()?.maxRomanceAgeGap ?: MAX_ROMANCE_AGE_GAP
+        if (heroA.age != null && heroB.age != null && abs(heroA.age!! - heroB.age!!) > maxAgeGap) {
             return false
         }
 
@@ -376,7 +378,8 @@ class MonthlyMajorEventsProcessor(
 
         val playerPartner = getPlayerNpcPartner(heroA, heroB, playerHeroId)
         val involvesPlayer = playerPartner != null
-        val maxSworn = maxSwornSiblings.coerceIn(1, 3)
+        val maxSworn = (settingsProvider()?.maxSwornSiblings ?: maxSwornSiblings)
+            .coerceIn(SocialSettings.MIN_SWORN_SIBLINGS, SocialSettings.MAX_SWORN_SIBLINGS)
 
         if ((heroA.heroId != playerHeroId && countTotalSwornSiblings(heroA, working, playerHeroId) >= maxSworn) ||
             (heroB.heroId != playerHeroId && countTotalSwornSiblings(heroB, working, playerHeroId) >= maxSworn)
