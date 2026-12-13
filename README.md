@@ -29,7 +29,7 @@ To package locally with a sibling Contract and JAVA_HOME set to a Windows x64 JD
 run `./gradlew.bat distZip "-PbundleWindowsRuntime=true"`. Gradle runs createRuntime
 to link the JVM and include its module notices under runtime/legal.
 
-Both jobs check health, readiness, session sync, journal access and graceful shutdown on a temporary database.
+Both jobs check readiness, session sync, journal access and graceful shutdown on a temporary database.
 Windows runs the batch launcher without system Java on PATH and with invalid JAVA_HOME.
 On tags, Ubuntu downloads the tested Windows ZIP for attestation and release.
 
@@ -43,7 +43,6 @@ versions as prereleases. Artifact versions omit the leading `v`.
 ## Local sidecar lifecycle
 
 The server opens Room and runs migrations before listening on loopback.
-`GET /health` keeps its existing `{"status":"ok"}` response.
 `GET /ready` returns the running build identity, for example:
 
 ```json

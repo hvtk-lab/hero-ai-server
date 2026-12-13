@@ -4,6 +4,7 @@ import io.github.hvtklab.heroai.server.api.config.heroAiModule
 import io.github.hvtklab.heroai.server.domain.social.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.MonthlyDecayProcessor
+import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import io.github.hvtklab.heroai.server.service.CommandQueueService
@@ -22,15 +23,7 @@ fun main(args: Array<String>) {
     val dbPath = parseArg(args, "--db") ?: defaultDbPath()
     val dashboardDirectory = parseArg(args, "--dashboard-dir")?.let(::File)
 
-    val database = openHeroAiDatabase(dbPath)
-    Runtime.getRuntime().addShutdownHook(
-        Thread {
-            database.close()
-        },
-    )
-
-    // Room opens lazily. Finish migrations before binding the HTTP listener.
-    runBlocking { database.bridgeSessionDao().active() }
+    val database = initializeDatabase(dbPath)
     val transactionRunner = RoomTransactionRunner(database)
     val sessionService = SessionService(
         campaignDao = database.campaignDao(),
@@ -83,6 +76,19 @@ fun main(args: Array<String>) {
     } finally {
         server.stop(1_000, 5_000)
     }
+}
+
+private fun initializeDatabase(dbPath: String): HeroAiDatabase {
+    val database = openHeroAiDatabase(dbPath)
+    Runtime.getRuntime().addShutdownHook(
+        Thread {
+            database.close()
+        },
+    )
+
+    // Room opens lazily. Finish migrations before binding the HTTP listener.
+    runBlocking { database.bridgeSessionDao().active() }
+    return database
 }
 
 private fun parseArg(args: Array<String>, flag: String): String? {

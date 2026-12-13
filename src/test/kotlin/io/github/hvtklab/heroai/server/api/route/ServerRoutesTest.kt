@@ -42,7 +42,7 @@ import kotlin.test.assertTrue
 
 class ServerRoutesTest {
     @Test
-    fun healthSyncEventCommandAndStatusEndpointsWorkEndToEnd() = testApplication {
+    fun readinessSyncEventCommandAndStatusEndpointsWorkEndToEnd() = testApplication {
         val tempDir = Files.createTempDirectory("hero-ai-routes-test").toFile()
         val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
 
@@ -72,10 +72,6 @@ class ServerRoutesTest {
             application {
                 heroAiModule(sessionService, eventIngestionService, commandQueueService)
             }
-
-            val healthResponse = client.get("/health")
-            assertEquals(HttpStatusCode.OK, healthResponse.status)
-            assertTrue(healthResponse.bodyAsText().contains("ok"))
 
             val ready = client.get("/ready")
             assertEquals(HttpStatusCode.OK, ready.status)

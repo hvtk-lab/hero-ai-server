@@ -3,7 +3,7 @@ package io.github.hvtklab.heroai.server.api.config
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.server.api.route.commandRoutes
 import io.github.hvtklab.heroai.server.api.route.eventRoutes
-import io.github.hvtklab.heroai.server.api.route.healthRoutes
+import io.github.hvtklab.heroai.server.api.route.readinessRoutes
 import io.github.hvtklab.heroai.server.api.route.sessionRoutes
 import io.github.hvtklab.heroai.server.api.route.socialRoutes
 import io.github.hvtklab.heroai.server.api.route.statusRoutes
@@ -31,7 +31,7 @@ fun Application.heroAiModule(
     }
 
     routing {
-        healthRoutes()
+        readinessRoutes()
         sessionRoutes(sessionService)
         statusRoutes(sessionService)
         eventRoutes(eventIngestionService)

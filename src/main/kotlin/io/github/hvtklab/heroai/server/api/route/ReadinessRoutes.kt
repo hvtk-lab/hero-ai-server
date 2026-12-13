@@ -14,7 +14,7 @@ internal data class ServerIdentity(
     val status: String,
 )
 
-fun Route.healthRoutes() {
+fun Route.readinessRoutes() {
     val identity = ServerIdentity(
         application = "hero-ai-server",
         version = SessionService.BUILD_VERSION,
@@ -23,8 +23,5 @@ fun Route.healthRoutes() {
     )
     get("/ready") {
         call.respond(identity)
-    }
-    get("/health") {
-        call.respond(mapOf("status" to "ok"))
     }
 }
