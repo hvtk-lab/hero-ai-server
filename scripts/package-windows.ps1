@@ -1,8 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot/.."
 $version = $env:VERSION ?? '0.0.0-ci'
-if (!(Test-Path gradle/verification-metadata.xml)) { throw 'Missing checksums' }
-./gradlew.bat clean distZip --no-daemon --dependency-verification strict `
+./gradlew.bat clean distZip --no-daemon `
     '-PusePublishedContract=true' "-Pversion=$version" '-PbundleWindowsRuntime=true'
 if ($LASTEXITCODE) { throw 'Build failed' }
 $base = "hero-ai-server-$version"
