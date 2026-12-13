@@ -230,6 +230,40 @@ class BridgeTimelineTest {
     }
 
     @Test
+    fun versionThreeJournalKeepsOriginalRewindDates() = runTest {
+        val directory = Files.createTempDirectory("journal-migration").toFile()
+        val path = directory.resolve("memory.db").absolutePath
+        try {
+            val key = withDatabase(path) { db ->
+                val key = Services(db).session.syncSession(sync(1, start)).campaignKey.value
+                for (day in start.gameDay..start.gameDay + 1) {
+                    db.memoryDao().insert(
+                        MemoryEntity(
+                            campaignKey = key,
+                            gameDay = day,
+                            source = MemorySource.MOD_SIMULATION,
+                            category = MemoryCategory.SOCIAL,
+                            content = "Existing journal entry",
+                        ),
+                    )
+                }
+                key
+            }
+            BundledSQLiteDriver().open(path).use { connection ->
+                connection.execSQL("ALTER TABLE memories DROP COLUMN recorded_game_day")
+                connection.execSQL("PRAGMA user_version = 3")
+            }
+            withDatabase(path) { db ->
+                assertEquals(2, db.memoryDao().findActiveByCampaign(key).size)
+                db.memoryDao().markRevertedAfter(key, start.gameDay)
+                assertEquals(start.gameDay, db.memoryDao().findActiveByCampaign(key).single().gameDay)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun migrationPreservesCampaignsFromThePreviousSchema() = runTest {
         val directory = Files.createTempDirectory("bridge-migration").toFile()
         val path = directory.resolve("memory.db").absolutePath
@@ -239,6 +273,7 @@ class BridgeTimelineTest {
                 connection.execSQL("DROP TABLE bridge_session")
                 connection.execSQL("ALTER TABLE pending_commands DROP COLUMN applied_game_day")
                 connection.execSQL("ALTER TABLE pending_choices DROP COLUMN resolved_game_day")
+                connection.execSQL("ALTER TABLE memories DROP COLUMN recorded_game_day")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN localized_description_json")
                 connection.execSQL("PRAGMA user_version = 1")
             }

@@ -240,6 +240,8 @@ class EventIngestionService(
                     pair to entity.toRelationship(pair)
                 }
                 .toMutableMap()
+            // All rounds use the destination roster. Only the journal and interaction dates are historical.
+            val changedPairs = mutableSetOf<HeroPair>()
             for (stepDay in scheduledSocialDays) {
                 val outcomes = dailySocialProcessor.process(
                     event = event,
@@ -249,15 +251,11 @@ class EventIngestionService(
                 )
                 for (outcome in outcomes) {
                     relationships[outcome.updated.pair] = outcome.updated
-                    relationshipDao.upsert(
-                        outcome.updated.toEntity(
-                            campaignKey = campaign.campaignKey,
-                            gameDay = stepDay,
-                        ),
-                    )
+                    changedPairs += outcome.updated.pair
                     insertMemory(
                         campaignKey = campaign.campaignKey,
                         gameDay = stepDay,
+                        recordedGameDay = gameDay,
                         source = MemorySource.MOD_SIMULATION,
                         category = outcome.memoryCategory,
                         cityId = outcome.cityId?.value,
@@ -265,9 +263,14 @@ class EventIngestionService(
                         participantIds = outcome.updated.pair.toList(),
                         primaryCandidate = playerHeroId,
                     )
-                    queued += enqueueCommands(campaign.campaignKey, stepDay, outcome.commands)
+                    queued += enqueueCommands(campaign.campaignKey, gameDay, outcome.commands)
                 }
                 nextSocialGameDay = stepDay
+            }
+            if (changedPairs.isNotEmpty()) {
+                relationshipDao.upsertAll(changedPairs.map { pair ->
+                    relationships.getValue(pair).toEntity(campaign.campaignKey, gameDay)
+                })
             }
         }
 
@@ -442,11 +445,13 @@ class EventIngestionService(
         content: LocalizedText,
         participantIds: List<HeroId>,
         primaryCandidate: HeroId,
+        recordedGameDay: Int = gameDay,
     ) {
         val memoryId = memoryDao.insert(
             MemoryEntity(
                 campaignKey = campaignKey,
                 gameDay = gameDay,
+                recordedGameDay = recordedGameDay.takeIf { it != gameDay },
                 source = source,
                 category = category,
                 cityId = cityId,

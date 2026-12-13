@@ -29,4 +29,7 @@ data class MemoryEntity(
     val isReverted: Boolean = false,
     @ColumnInfo(name = "localized_description_json")
     val localizedDescriptionJson: String? = null,
+    // Backdated journal entries depend on a later snapshot. Other rows use gameDay.
+    @ColumnInfo(name = "recorded_game_day")
+    val recordedGameDay: Int? = null,
 )
