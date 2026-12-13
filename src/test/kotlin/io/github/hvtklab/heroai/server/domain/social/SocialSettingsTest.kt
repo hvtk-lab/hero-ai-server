@@ -32,13 +32,13 @@ class SocialSettingsTest {
     }
 
     @Test
-    fun dailySocialProcessorReadsUpdatedSettingsLive() {
+    fun dailySocialProcessorKeepsSnapshotUntilNextTick() {
         val store = SocialSettingsStore()
-        val processor = DailySocialProcessor(random = Random(1), settingsProvider = { store.current() })
+        val processor = DailySocialProcessor(random = Random(1)).withSettings(store.current())
 
         assertEquals(15, store.current().interactionsPerHeroPerYear)
         assertEquals(44, processor.computePairQuota(300))
-        assertFalse(processor.shouldRun(currentGameDay = 104, lastSocialGameDay = 100))
+        assertFalse(processor.scheduledGameDays(currentGameDay = 104, lastSocialGameDay = 100).isNotEmpty())
 
         store.update(
             SocialSettings(
@@ -48,22 +48,24 @@ class SocialSettingsTest {
             ),
         )
 
-        assertTrue(processor.shouldRun(currentGameDay = 104, lastSocialGameDay = 100))
-        assertEquals(40, processor.computePairQuota(300))
+        val updated = processor.withSettings(store.current())
+        assertEquals(44, processor.computePairQuota(300))
+        assertTrue(updated.scheduledGameDays(currentGameDay = 104, lastSocialGameDay = 100).isNotEmpty())
+        assertEquals(40, updated.computePairQuota(300))
 
         val heroA = HeroSnapshot(heroId = HeroId("a"), name = "A")
         val heroB = HeroSnapshot(heroId = HeroId("b"), name = "B")
         val rel = Relationship(pair = HeroPair.of(heroA.heroId, heroB.heroId), type = HeroRelationType.STRANGER)
-        val highChance = processor.computeArgueChance(heroA, heroB, rel, totalCompat = 0)
+        val highChance = updated.computeArgueChance(heroA, heroB, rel, totalCompat = 0)
         store.update(SocialSettings(conflictLevel = ConflictLevel.LOW))
-        val lowChance = processor.computeArgueChance(heroA, heroB, rel, totalCompat = 0)
+        val lowChance = processor.withSettings(store.current()).computeArgueChance(heroA, heroB, rel, totalCompat = 0)
         assertTrue(highChance > lowChance)
     }
 
     @Test
     fun monthlyDecayStopsWhenAnnualDecayRateIsZero() {
         val store = SocialSettingsStore()
-        val processor = MonthlyDecayProcessor(settingsProvider = { store.current() })
+        val processor = MonthlyDecayProcessor()
         val rel = Relationship(
             pair = HeroPair.of(HeroId("a"), HeroId("b")),
             type = HeroRelationType.FRIEND,
@@ -73,6 +75,6 @@ class SocialSettingsTest {
 
         assertEquals(1, processor.process(currentGameDay = 600, relationships = listOf(rel)).size)
         store.update(SocialSettings(annualDecayRatePercent = 0))
-        assertTrue(processor.process(currentGameDay = 600, relationships = listOf(rel)).isEmpty())
+        assertTrue(processor.withSettings(store.current()).process(currentGameDay = 600, relationships = listOf(rel)).isEmpty())
     }
 }

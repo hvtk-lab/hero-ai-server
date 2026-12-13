@@ -13,8 +13,11 @@ import kotlin.uuid.Uuid
 @OptIn(ExperimentalUuidApi::class)
 class MonthlyDecayProcessor(
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
-    private val settingsProvider: () -> SocialSettings? = { null },
+    private val settings: SocialSettings? = null,
 ) {
+    internal fun withSettings(snapshot: SocialSettings) =
+        MonthlyDecayProcessor(nextCommandId, snapshot)
+
     /**
      * Evaluates monthly per-metric affinity decay for non-protected pairs inactive for more than
      * [INACTIVITY_DAYS_THRESHOLD] days (12 full `GameDate` months).
@@ -26,7 +29,7 @@ class MonthlyDecayProcessor(
         relationships: List<Relationship>,
         playerHeroId: HeroId? = null,
     ): List<MonthlyDecayOutcome> {
-        val ratePercent = settingsProvider()?.annualDecayRatePercent ?: DEFAULT_ANNUAL_DECAY_RATE_PERCENT
+        val ratePercent = settings?.annualDecayRatePercent ?: DEFAULT_ANNUAL_DECAY_RATE_PERCENT
         if (ratePercent <= 0) return emptyList()
         val annualRate = ratePercent / 100.0
         val outcomes = mutableListOf<MonthlyDecayOutcome>()

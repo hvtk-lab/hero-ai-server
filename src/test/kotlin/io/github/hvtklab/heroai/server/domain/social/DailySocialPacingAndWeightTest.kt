@@ -18,10 +18,10 @@ class DailySocialPacingAndWeightTest {
     fun runsOnlyAfterConfiguredSevenDayInterval() {
         val processor = DailySocialProcessor(random = Random(1))
 
-        assertFalse(processor.shouldRun(currentGameDay = 100, lastSocialGameDay = 100))
-        assertFalse(processor.shouldRun(currentGameDay = 106, lastSocialGameDay = 100))
-        assertTrue(processor.shouldRun(currentGameDay = 107, lastSocialGameDay = 100))
-        assertTrue(processor.shouldRun(currentGameDay = 120, lastSocialGameDay = 100))
+        assertFalse(processor.scheduledGameDays(currentGameDay = 100, lastSocialGameDay = 100).isNotEmpty())
+        assertFalse(processor.scheduledGameDays(currentGameDay = 106, lastSocialGameDay = 100).isNotEmpty())
+        assertTrue(processor.scheduledGameDays(currentGameDay = 107, lastSocialGameDay = 100).isNotEmpty())
+        assertTrue(processor.scheduledGameDays(currentGameDay = 120, lastSocialGameDay = 100).isNotEmpty())
     }
 
     @Test
@@ -93,5 +93,19 @@ class DailySocialPacingAndWeightTest {
             existingRelationships = pairs,
         )
         assertEquals(1, outcomes.size)
+    }
+
+    @Test
+    fun schedulesMissedSevenDayStepsAndCapsCatchUp() {
+        val processor = DailySocialProcessor(random = Random(1))
+
+        assertEquals(emptyList(), processor.scheduledGameDays(currentGameDay = 106, lastSocialGameDay = 100))
+        assertEquals(listOf(107), processor.scheduledGameDays(currentGameDay = 107, lastSocialGameDay = 100))
+        assertEquals(listOf(107, 114), processor.scheduledGameDays(currentGameDay = 117, lastSocialGameDay = 100))
+        assertEquals(listOf(107, 114, 121), processor.scheduledGameDays(currentGameDay = 121, lastSocialGameDay = 100))
+        assertEquals(
+            listOf(149, 156, 163, 170, 177, 184, 191, 198),
+            processor.scheduledGameDays(currentGameDay = 200, lastSocialGameDay = 100),
+        )
     }
 }

@@ -18,11 +18,12 @@ interface MemoryDao {
     suspend fun insertParticipants(participants: List<MemoryParticipantEntity>)
 
     /**
-     * Complexity: Time `O(log M + K)` via `(campaign_key, is_reverted, game_day)` index range update (`K` = reverted rows).
+     * Rewind by the snapshot that produced each entry, even if the displayed date is earlier.
      */
     @Query(
         "UPDATE memories SET is_reverted = 1 " +
-            "WHERE campaign_key = :campaignKey AND is_reverted = 0 AND game_day > :cutoffGameDay",
+            "WHERE campaign_key = :campaignKey AND is_reverted = 0 " +
+            "AND COALESCE(recorded_game_day, game_day) > :cutoffGameDay",
     )
     suspend fun markRevertedAfter(campaignKey: String, cutoffGameDay: Int)
 

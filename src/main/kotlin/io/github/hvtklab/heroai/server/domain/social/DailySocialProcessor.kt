@@ -28,18 +28,30 @@ class DailySocialProcessor(
     private val intervalDays: Int = DEFAULT_INTERVAL_DAYS,
     private val interactionsPerHeroPerYear: Int = DEFAULT_INTERACTIONS_PER_HERO_PER_YEAR,
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
-    private val settingsProvider: () -> SocialSettings? = { null },
+    private val settings: SocialSettings? = null,
 ) {
+    internal fun withSettings(snapshot: SocialSettings) =
+        DailySocialProcessor(random, intervalDays, interactionsPerHeroPerYear, nextCommandId, snapshot)
+
     private fun effectiveIntervalDays(): Int =
-        (settingsProvider()?.socialIntervalDays ?: intervalDays).coerceAtLeast(1)
+        (settings?.socialIntervalDays ?: intervalDays).coerceAtLeast(1)
 
     private fun effectiveInteractionsPerYear(): Int =
-        (settingsProvider()?.interactionsPerHeroPerYear ?: interactionsPerHeroPerYear).coerceAtLeast(1)
+        (settings?.interactionsPerHeroPerYear ?: interactionsPerHeroPerYear).coerceAtLeast(1)
 
-    fun shouldRun(
+    fun scheduledGameDays(
         currentGameDay: Int,
         lastSocialGameDay: Int,
-    ): Boolean = currentGameDay > lastSocialGameDay && (currentGameDay - lastSocialGameDay) >= effectiveIntervalDays()
+        maxSteps: Int = MAX_CATCHUP_STEPS_PER_TICK,
+    ): List<Int> {
+        val step = effectiveIntervalDays()
+        if (currentGameDay <= lastSocialGameDay) return emptyList()
+        val totalSteps = (currentGameDay - lastSocialGameDay) / step
+        if (totalSteps <= 0) return emptyList()
+        val boundedSteps = minOf(totalSteps, maxSteps.coerceAtLeast(1))
+        val firstIndex = totalSteps - boundedSteps + 1
+        return (firstIndex..totalSteps).map { idx -> lastSocialGameDay + idx * step }
+    }
 
     fun computePairQuota(eligibleHeroCount: Int): Int {
         if (eligibleHeroCount < 2) return 0
@@ -81,7 +93,7 @@ class DailySocialProcessor(
         val base = baseArgueChance(totalCompat)
         val relationMod = relationArgueModifier(relationship.type, maxOf(relationship.metrics.total, 0))
         val traitMod = traitArgueModifier(heroA) + traitArgueModifier(heroB)
-        val multiplier = (settingsProvider()?.conflictLevel ?: ConflictLevel.NORMAL).multiplier
+        val multiplier = (settings?.conflictLevel ?: ConflictLevel.NORMAL).multiplier
         val scaled = ((base + relationMod + traitMod) * multiplier).roundToInt()
         return scaled.coerceIn(MIN_ARGUE_CHANCE_PERCENT, MAX_ARGUE_CHANCE_PERCENT)
     }
@@ -98,6 +110,7 @@ class DailySocialProcessor(
         event: DayTickEvent,
         existingRelationships: Map<HeroPair, Relationship>,
         playerHeroId: HeroId? = null,
+        overrideGameDay: Int = event.date.gameDay,
     ): List<SocialInteractionOutcome> {
         val byProvince = event.heroes
             .filter { it.provinceId != null }
@@ -112,7 +125,7 @@ class DailySocialProcessor(
 
         val busyThisTick = hashSetOf<HeroId>()
         val outcomes = mutableListOf<SocialInteractionOutcome>()
-        val gameDay = event.date.gameDay
+        val gameDay = overrideGameDay
 
         RandomSampling.forEachPartialShuffled(eligibleHeroes, random) { heroA ->
             if (heroA.heroId in busyThisTick) return@forEachPartialShuffled true
@@ -383,6 +396,7 @@ class DailySocialProcessor(
 
     companion object {
         const val DEFAULT_INTERVAL_DAYS = 7
+        const val MAX_CATCHUP_STEPS_PER_TICK = 8
         const val DEFAULT_INTERACTIONS_PER_HERO_PER_YEAR = 15
         const val DAYS_PER_YEAR = 360.0
         const val SAME_CITY_WEIGHT_MULTIPLIER = 1.5

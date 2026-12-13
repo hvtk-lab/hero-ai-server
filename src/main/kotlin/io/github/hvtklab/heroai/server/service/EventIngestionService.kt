@@ -26,6 +26,7 @@ import io.github.hvtklab.heroai.server.domain.social.MonthlyMajorEventsProcessor
 import io.github.hvtklab.heroai.server.domain.social.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
 import io.github.hvtklab.heroai.server.domain.social.Relationship
+import io.github.hvtklab.heroai.server.domain.social.SocialSettingsStore
 import io.github.hvtklab.heroai.server.domain.social.nativePlayerBonds
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
@@ -59,6 +60,7 @@ class EventIngestionService(
     private val pendingChoiceDao: PendingChoiceDao? = null,
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
     private val bridgeSessionDao: BridgeSessionDao? = null,
+    private val socialSettingsStore: SocialSettingsStore? = null,
 ) {
     /**
      * Ingests a batch of bridge events atomically inside a single database transaction.
@@ -232,37 +234,49 @@ class EventIngestionService(
             }
         }
 
-        if (dailySocialProcessor.shouldRun(gameDay, nextSocialGameDay)) {
+        // Keep one immutable configuration across all catch-up rounds and monthly processing.
+        val settings = socialSettingsStore?.current()
+        val daily = settings?.let(dailySocialProcessor::withSettings) ?: dailySocialProcessor
+        val scheduledSocialDays = daily.scheduledGameDays(gameDay, nextSocialGameDay)
+        if (scheduledSocialDays.isNotEmpty()) {
             val relationships = relationshipDao.findActiveByCampaign(campaign.campaignKey)
                 .associate { entity ->
                     val pair = HeroPair(HeroId(entity.heroAId), HeroId(entity.heroBId))
                     pair to entity.toRelationship(pair)
                 }
-            val outcomes = dailySocialProcessor.process(
-                event = event,
-                existingRelationships = relationships,
-                playerHeroId = playerHeroId,
-            )
-            for (outcome in outcomes) {
-                relationshipDao.upsert(
-                    outcome.updated.toEntity(
+                .toMutableMap()
+            // All rounds use the destination roster. Only the journal and interaction dates are historical.
+            val changedPairs = mutableSetOf<HeroPair>()
+            for (stepDay in scheduledSocialDays) {
+                val outcomes = daily.process(
+                    event = event,
+                    existingRelationships = relationships,
+                    playerHeroId = playerHeroId,
+                    overrideGameDay = stepDay,
+                )
+                for (outcome in outcomes) {
+                    relationships[outcome.updated.pair] = outcome.updated
+                    changedPairs += outcome.updated.pair
+                    insertMemory(
                         campaignKey = campaign.campaignKey,
-                        gameDay = gameDay,
-                    ),
-                )
-                insertMemory(
-                    campaignKey = campaign.campaignKey,
-                    gameDay = gameDay,
-                    source = MemorySource.MOD_SIMULATION,
-                    category = outcome.memoryCategory,
-                    cityId = outcome.cityId?.value,
-                    content = outcome.memoryContent,
-                    participantIds = outcome.updated.pair.toList(),
-                    primaryCandidate = playerHeroId,
-                )
-                queued += enqueueCommands(campaign.campaignKey, gameDay, outcome.commands)
+                        gameDay = stepDay,
+                        recordedGameDay = gameDay,
+                        source = MemorySource.MOD_SIMULATION,
+                        category = outcome.memoryCategory,
+                        cityId = outcome.cityId?.value,
+                        content = outcome.memoryContent,
+                        participantIds = outcome.updated.pair.toList(),
+                        primaryCandidate = playerHeroId,
+                    )
+                    queued += enqueueCommands(campaign.campaignKey, gameDay, outcome.commands)
+                }
+                nextSocialGameDay = stepDay
             }
-            nextSocialGameDay = gameDay
+            if (changedPairs.isNotEmpty()) {
+                relationshipDao.upsertAll(changedPairs.map { pair ->
+                    relationships.getValue(pair).toEntity(campaign.campaignKey, gameDay)
+                })
+            }
         }
 
         if (currentMonthIndex > nextDecayMonthIndex) {
@@ -272,7 +286,8 @@ class EventIngestionService(
                     pair to entity.toRelationship(pair)
                 }
                 .toMutableMap()
-            val decays = monthlyDecayProcessor.process(
+            val decayProcessor = settings?.let(monthlyDecayProcessor::withSettings) ?: monthlyDecayProcessor
+            val decays = decayProcessor.process(
                 currentGameDay = gameDay,
                 relationships = relationshipMap.values.toList(),
                 playerHeroId = playerHeroId,
@@ -294,7 +309,8 @@ class EventIngestionService(
                 val activeChoices = pendingChoiceDao?.findActiveUnresolved(campaign.campaignKey)
                     ?.map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
                     ?: emptyList()
-                val majorResult = monthlyMajorEventsProcessor.process(
+                val majorProcessor = settings?.let(monthlyMajorEventsProcessor::withSettings) ?: monthlyMajorEventsProcessor
+                val majorResult = majorProcessor.process(
                     event = event,
                     existingRelationships = relationshipMap,
                     playerHeroId = playerHeroId,
@@ -389,7 +405,8 @@ class EventIngestionService(
                 pair to row.toRelationship(pair)
             }
 
-        val result = playerDecisionProcessor.process(
+        val decisionProcessor = socialSettingsStore?.current()?.let(playerDecisionProcessor::withSettings) ?: playerDecisionProcessor
+        val result = decisionProcessor.process(
             context = context,
             choiceIndex = event.choiceIndex,
             playerHeroId = playerHeroId,
@@ -436,11 +453,13 @@ class EventIngestionService(
         content: LocalizedText,
         participantIds: List<HeroId>,
         primaryCandidate: HeroId,
+        recordedGameDay: Int = gameDay,
     ) {
         val memoryId = memoryDao.insert(
             MemoryEntity(
                 campaignKey = campaignKey,
                 gameDay = gameDay,
+                recordedGameDay = recordedGameDay.takeIf { it != gameDay },
                 source = source,
                 category = category,
                 cityId = cityId,

@@ -35,7 +35,7 @@ import kotlinx.coroutines.Dispatchers
         PendingChoiceEntity::class,
         BridgeSessionEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class HeroAiDatabase : RoomDatabase() {
@@ -67,13 +67,19 @@ private val migration2To3 = object : Migration(2, 3) {
     }
 }
 
+private val migration3To4 = object : Migration(3, 4) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE memories ADD COLUMN recorded_game_day INTEGER")
+    }
+}
+
 fun openHeroAiDatabase(dbPath: String): HeroAiDatabase {
     val dbFile = File(dbPath)
     dbFile.parentFile?.mkdirs()
 
     return Room.databaseBuilder<HeroAiDatabase>(name = dbFile.absolutePath)
         .setDriver(BundledSQLiteDriver())
-        .addMigrations(migration1To2, migration2To3)
+        .addMigrations(migration1To2, migration2To3, migration3To4)
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()

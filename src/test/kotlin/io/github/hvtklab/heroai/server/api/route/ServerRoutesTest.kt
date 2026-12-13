@@ -5,6 +5,8 @@ import io.github.hvtklab.heroai.contract.bridge.command.BridgeCommandAckRequest
 import io.github.hvtklab.heroai.contract.bridge.command.ServerCommandBatchResponse
 import io.github.hvtklab.heroai.contract.bridge.event.BattleEndedEvent
 import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
+import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
 import io.github.hvtklab.heroai.contract.bridge.event.ServerEventAckResponse
 import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
 import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncResponse
@@ -13,12 +15,15 @@ import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.HeroRef
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.common.id.ProvinceId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
 import io.github.hvtklab.heroai.contract.dashboard.ServerStatusDto
 import io.github.hvtklab.heroai.server.api.config.heroAiModule
 import io.github.hvtklab.heroai.server.domain.social.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.MonthlyDecayProcessor
+import io.github.hvtklab.heroai.server.domain.social.SocialSettings
+import io.github.hvtklab.heroai.server.domain.social.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import io.github.hvtklab.heroai.server.service.CommandQueueService
@@ -26,6 +31,7 @@ import io.github.hvtklab.heroai.server.service.EventIngestionService
 import io.github.hvtklab.heroai.server.service.SessionService
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -55,6 +61,7 @@ class ServerRoutesTest {
                 pendingCommandDao = db.pendingCommandDao(),
                 transactionRunner = tx,
             )
+            val settings = SocialSettingsStore()
             val eventIngestionService = EventIngestionService(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
@@ -62,6 +69,7 @@ class ServerRoutesTest {
                 pendingCommandDao = db.pendingCommandDao(),
                 battleBondProcessor = BattleBondProcessor(random = Random(1)),
                 dailySocialProcessor = DailySocialProcessor(random = Random(1)),
+                socialSettingsStore = settings,
                 monthlyDecayProcessor = MonthlyDecayProcessor(),
                 transactionRunner = tx,
             )
@@ -70,7 +78,7 @@ class ServerRoutesTest {
                 transactionRunner = tx,
             )
             application {
-                heroAiModule(sessionService, eventIngestionService, commandQueueService)
+                heroAiModule(sessionService, eventIngestionService, commandQueueService, socialSettingsStore = settings)
             }
 
             val ready = client.get("/ready")
@@ -149,6 +157,30 @@ class ServerRoutesTest {
             val afterAckResponse = client.get("/api/v1/commands?campaignKey=${syncDto.campaignKey.value}")
             val afterAckBatch = ContractJson.decodeFromString<ServerCommandBatchResponse>(afterAckResponse.bodyAsText())
             assertTrue(afterAckBatch.commands.isEmpty())
+
+            val configured = SocialSettings(socialIntervalDays = 3)
+            val updated = client.put("/api/v1/social/settings") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(configured))
+            }
+            assertEquals(HttpStatusCode.OK, updated.status)
+            assertEquals(configured, ContractJson.decodeFromString<SocialSettings>(updated.bodyAsText()))
+            val province = ProvinceId("yan")
+            val heroes = listOf(
+                HeroSnapshot(HeroId("hero_caocao"), "Cao Cao", provinceId = province),
+                HeroSnapshot(HeroId("hero_xiahou"), "Xiahou Dun", provinceId = province),
+            )
+            val jump = eventBatch.copy(events = listOf(DayTickEvent(GameDate(190, 3, 21), heroes)))
+            val tick = client.post("/api/v1/events/batch") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(jump))
+            }
+            assertEquals(HttpStatusCode.Accepted, tick.status)
+            val journal = db.memoryDao().findActiveByCampaign(syncDto.campaignKey.value)
+            assertEquals(listOf(18, 21).map { GameDate(190, 3, it).gameDay },
+                journal.map { it.gameDay }.filter { it > syncReq.currentDate.gameDay }.sorted())
+            val commands = client.get("/api/v1/commands?campaignKey=${syncDto.campaignKey.value}")
+            assertTrue(ContractJson.decodeFromString<ServerCommandBatchResponse>(commands.bodyAsText()).commands.isNotEmpty())
         } finally {
             db.close()
             tempDir.deleteRecursively()
