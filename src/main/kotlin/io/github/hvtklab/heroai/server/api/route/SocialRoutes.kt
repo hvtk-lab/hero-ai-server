@@ -1,8 +1,8 @@
 package io.github.hvtklab.heroai.server.api.route
 
 import io.github.hvtklab.heroai.contract.common.id.HeroId
-import io.github.hvtklab.heroai.server.domain.social.SocialSettings
-import io.github.hvtklab.heroai.server.domain.social.SocialSettingsStore
+import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
+import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.service.SocialOverviewService
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.receive

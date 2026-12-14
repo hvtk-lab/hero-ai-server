@@ -1,0 +1,258 @@
+package io.github.hvtklab.heroai.server.domain.social.feature.rivalry
+
+import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
+import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.common.HeroPair
+import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
+import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
+import io.github.hvtklab.heroai.contract.common.id.CommandId
+import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.social.model.BondRules
+import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
+import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
+import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
+import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
+import io.github.hvtklab.heroai.server.domain.social.model.PlayerDecisionResult
+import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import kotlin.random.Random
+
+internal class LoveRivalDecisionHandler(
+    private val random: Random,
+    private val nextCommandId: () -> CommandId,
+) {
+    fun resolve(
+        context: PendingChoiceContext.LoveRival,
+        choiceIndex: Int,
+        playerHeroId: HeroId,
+        relationships: Map<HeroPair, Relationship>,
+        gameDay: Int,
+        monthIndex: Int,
+    ): PlayerDecisionResult {
+        val suitorCrushPair = HeroPair.of(context.suitorId, context.crushId)
+        val suitorCrushRel = relationships[suitorCrushPair] ?: Relationship(pair = suitorCrushPair)
+        val playerSuitorPair = HeroPair.of(playerHeroId, context.suitorId)
+        val playerCrushPair = HeroPair.of(playerHeroId, context.crushId)
+
+        val updatedRelationships = mutableListOf<Relationship>()
+        val commands = mutableListOf<ServerCommand>()
+        val memories = mutableListOf<MajorEventMemory>()
+
+        when (choiceIndex) {
+            2 -> {
+                val suitorDelta = RelationMetrics(favor = 100, respect = 50)
+                val crushDelta = RelationMetrics(favor = 60, respect = 30)
+                updatedRelationships += applyPlayerDelta(
+                    relationships[playerSuitorPair] ?: Relationship(pair = playerSuitorPair),
+                    suitorDelta,
+                    gameDay,
+                    commands,
+                )
+                updatedRelationships += applyPlayerDelta(
+                    relationships[playerCrushPair] ?: Relationship(pair = playerCrushPair),
+                    crushDelta,
+                    gameDay,
+                    commands,
+                )
+                commands += AdjustRelationMetricsCommand(nextCommandId(), playerSuitorPair, suitorDelta)
+                commands += AdjustRelationMetricsCommand(nextCommandId(), playerCrushPair, crushDelta)
+                updatedRelationships += completeSuitorRomance(context, suitorCrushRel, gameDay, commands)
+                memories += MajorEventMemory(
+                    category = MemoryCategory.ROMANCE,
+                    content = JournalMessages.bless(
+                        suitor = HeroParam(context.suitorId, context.suitorName),
+                        crush = HeroParam(context.crushId, context.crushName),
+                    ),
+                    cityId = context.cityId,
+                    participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                )
+            }
+
+            1 -> {
+                val playerScore = context.playerContestScore + context.playerCrushFavor / 2 + random.nextInt(0, 140)
+                val suitorScore = context.suitorContestScore + context.pairPoints / 2 + random.nextInt(0, 130)
+                if (playerScore >= suitorScore) {
+                    val downgradedType = if (suitorCrushRel.type == HeroRelationType.LOVER) {
+                        HeroRelationType.CLOSE_FRIEND
+                    } else {
+                        suitorCrushRel.type
+                    }
+                    val reducedFavor = (suitorCrushRel.metrics.favor - 150).coerceAtLeast(0)
+                    val updatedPair = FriendshipStages.updateStage(
+                        suitorCrushRel.copy(
+                            type = downgradedType,
+                            metrics = suitorCrushRel.metrics.copy(favor = reducedFavor),
+                            cooldownUntilMonthIndex = monthIndex + RIVAL_CONTEST_LOSS_COOLDOWN_MONTHS,
+                            lastInteractionDay = gameDay,
+                        ),
+                    )
+                    updatedRelationships += updatedPair
+                    FriendshipStages.transitionCommand(suitorCrushRel, updatedPair, nextCommandId)?.let {
+                        commands += it
+                    }
+                    val crushDelta = RelationMetrics(favor = 80, respect = 40)
+                    updatedRelationships += applyPlayerDelta(
+                        relationships[playerCrushPair] ?: Relationship(pair = playerCrushPair),
+                        crushDelta,
+                        gameDay,
+                        commands,
+                    )
+                    commands += AdjustRelationMetricsCommand(nextCommandId(), playerCrushPair, crushDelta)
+                    commands += ShowNotificationCommand(
+                        commandId = nextCommandId(),
+                        title = LocalizedText("social.rival.won.title", fallbackText = "Rival Defeated"),
+                        message = LocalizedText(
+                            templateKey = "social.rival.won.body",
+                            params = mapOf(
+                                "suitor" to HeroParam(context.suitorId, context.suitorName),
+                                "crush" to HeroParam(context.crushId, context.crushName),
+                            ),
+                            fallbackText = "You defeated ${context.suitorName} in ${context.contestModeLabel}; ${context.crushName} chose you!",
+                        ),
+                        importance = NotificationImportance.HIGH,
+                        subjectHeroId = context.crushId,
+                    )
+                    memories += MajorEventMemory(
+                        category = MemoryCategory.ROMANCE,
+                        content = JournalMessages.rivalContest(
+                            suitor = HeroParam(context.suitorId, context.suitorName),
+                            crush = HeroParam(context.crushId, context.crushName),
+                            mode = context.contestMode,
+                            modeLabel = context.contestModeLabel,
+                            playerScore = playerScore,
+                            rivalScore = suitorScore,
+                            playerWon = true,
+                        ),
+                        cityId = context.cityId,
+                        participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                    )
+                } else {
+                    updatedRelationships += completeSuitorRomance(context, suitorCrushRel, gameDay, commands)
+                    memories += MajorEventMemory(
+                        category = MemoryCategory.ROMANCE,
+                        content = JournalMessages.rivalContest(
+                            suitor = HeroParam(context.suitorId, context.suitorName),
+                            crush = HeroParam(context.crushId, context.crushName),
+                            mode = context.contestMode,
+                            modeLabel = context.contestModeLabel,
+                            playerScore = playerScore,
+                            rivalScore = suitorScore,
+                            playerWon = false,
+                        ),
+                        cityId = context.cityId,
+                        participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                    )
+                }
+            }
+
+            else -> {
+                val playerScore = context.playerCrushFavor + context.playerBaseCompat * 8
+                val suitorScore = context.pairPoints + context.totalCompat * 8
+                if (playerScore >= suitorScore) {
+                    updatedRelationships += suitorCrushRel.copy(
+                        cooldownUntilMonthIndex = monthIndex + RIVAL_DECLINE_COOLDOWN_MONTHS,
+                        lastInteractionDay = gameDay,
+                    )
+                    val crushDelta = RelationMetrics(favor = 50, respect = 25)
+                    updatedRelationships += applyPlayerDelta(
+                        relationships[playerCrushPair] ?: Relationship(pair = playerCrushPair),
+                        crushDelta,
+                        gameDay,
+                        commands,
+                    )
+                    commands += AdjustRelationMetricsCommand(nextCommandId(), playerCrushPair, crushDelta)
+                    memories += MajorEventMemory(
+                        category = MemoryCategory.ROMANCE,
+                        content = JournalMessages.rivalDeclined(
+                            suitor = HeroParam(context.suitorId, context.suitorName),
+                            crush = HeroParam(context.crushId, context.crushName),
+                        ),
+                        cityId = context.cityId,
+                        participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                    )
+                } else {
+                    updatedRelationships += completeSuitorRomance(context, suitorCrushRel, gameDay, commands)
+                    memories += MajorEventMemory(
+                        category = MemoryCategory.ROMANCE,
+                        content = JournalMessages.rivalChosen(
+                            suitor = HeroParam(context.suitorId, context.suitorName),
+                            crush = HeroParam(context.crushId, context.crushName),
+                        ),
+                        cityId = context.cityId,
+                        participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                    )
+                }
+            }
+        }
+
+        return PlayerDecisionResult(
+            updatedRelationships = updatedRelationships,
+            commands = commands,
+            memories = memories,
+        )
+    }
+
+    private fun applyPlayerDelta(
+        relationship: Relationship,
+        delta: RelationMetrics,
+        gameDay: Int,
+        commands: MutableList<ServerCommand>,
+    ): Relationship {
+        val updated = FriendshipStages.updateStage(
+            relationship.copy(
+                metrics = relationship.metrics + delta,
+                lastInteractionDay = gameDay,
+            ),
+        )
+        FriendshipStages.transitionCommand(relationship, updated, nextCommandId)?.let { commands += it }
+        return updated
+    }
+
+    private fun completeSuitorRomance(
+        context: PendingChoiceContext.LoveRival,
+        suitorCrushRel: Relationship,
+        gameDay: Int,
+        commands: MutableList<ServerCommand>,
+    ): Relationship {
+        val nextType = if (context.isMarriage) HeroRelationType.SPOUSE else HeroRelationType.LOVER
+        val updatedMetrics = if (context.isMarriage) {
+            val deficit = BondRules.MILESTONE_POINTS - suitorCrushRel.metrics.total
+            if (deficit > 0) suitorCrushRel.metrics.copy(favor = suitorCrushRel.metrics.favor + deficit) else suitorCrushRel.metrics
+        } else {
+            suitorCrushRel.metrics.copy(favor = suitorCrushRel.metrics.favor + BondRules.CONFESSION_FAVOR_BONUS)
+        }
+        commands += SetRelationCommand(nextCommandId(), suitorCrushRel.pair, nextType)
+        commands += ShowNotificationCommand(
+            commandId = nextCommandId(),
+            title = LocalizedText(
+                templateKey = if (context.isMarriage) "social.marriage.title" else "social.confession.title",
+                fallbackText = if (context.isMarriage) "Marriage" else "New Lovers",
+            ),
+            message = LocalizedText(
+                templateKey = if (context.isMarriage) "social.marriage.body" else "social.confession.body",
+                params = mapOf(
+                    "suitor" to HeroParam(context.suitorId, context.suitorName),
+                    "target" to HeroParam(context.crushId, context.crushName),
+                ),
+                fallbackText = "${context.suitorName} and ${context.crushName} became ${if (context.isMarriage) "spouses" else "lovers"}.",
+            ),
+            importance = NotificationImportance.HIGH,
+            subjectHeroId = context.crushId,
+        )
+        return suitorCrushRel.copy(
+            type = nextType,
+            metrics = updatedMetrics,
+            lastInteractionDay = gameDay,
+        )
+    }
+
+    private companion object {
+        const val RIVAL_CONTEST_LOSS_COOLDOWN_MONTHS = 12
+        const val RIVAL_DECLINE_COOLDOWN_MONTHS = 9
+    }
+}

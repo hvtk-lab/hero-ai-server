@@ -1,10 +1,10 @@
 package io.github.hvtklab.heroai.server
 
 import io.github.hvtklab.heroai.server.api.config.heroAiModule
-import io.github.hvtklab.heroai.server.domain.social.BattleBondProcessor
-import io.github.hvtklab.heroai.server.domain.social.DailySocialProcessor
-import io.github.hvtklab.heroai.server.domain.social.MonthlyDecayProcessor
-import io.github.hvtklab.heroai.server.domain.social.SocialSettingsStore
+import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
