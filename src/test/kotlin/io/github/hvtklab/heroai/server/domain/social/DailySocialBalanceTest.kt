@@ -143,7 +143,7 @@ class DailySocialBalanceTest {
         assertEquals(20, freshArgue)
         assertEquals(16, bondedArgue) // totalCompat=18 -> base 8% + proud(+4) + hotTempered(+4) = 16%
         assertTrue(bondedArgue < freshArgue)
-        assertTrue(bondedArgue >= DailySocialProcessor.MIN_ARGUE_CHANCE_PERCENT)
+        assertTrue(bondedArgue >= SocialInteractionResolver.MIN_ARGUE_CHANCE_PERCENT)
 
         // Extreme clash (-46 base) even with MAX_BATTLE (+18) => -28 totalCompat -> still hits 50% cap
         val extremeArgue = processor.computeArgueChance(
@@ -152,6 +152,6 @@ class DailySocialBalanceTest {
             battleBondedRel,
             totalCompat = -46 + DynamicCompatibility.MAX_BATTLE,
         )
-        assertEquals(DailySocialProcessor.MAX_ARGUE_CHANCE_PERCENT, extremeArgue)
+        assertEquals(SocialInteractionResolver.MAX_ARGUE_CHANCE_PERCENT, extremeArgue)
     }
 }

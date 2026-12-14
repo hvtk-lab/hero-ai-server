@@ -12,8 +12,8 @@ enum class ConflictLevel(val multiplier: Double) {
 
 @Serializable
 data class SocialSettings(
-    val interactionsPerHeroPerYear: Int = DailySocialProcessor.DEFAULT_INTERACTIONS_PER_HERO_PER_YEAR,
-    val socialIntervalDays: Int = DailySocialProcessor.DEFAULT_INTERVAL_DAYS,
+    val interactionsPerHeroPerYear: Int = SocialSchedule.DEFAULT_INTERACTIONS_PER_HERO_PER_YEAR,
+    val socialIntervalDays: Int = SocialSchedule.DEFAULT_INTERVAL_DAYS,
     val maxSwornSiblings: Int = MonthlyMajorEventsProcessor.DEFAULT_MAX_SWORN_SIBLINGS,
     val maxRomanceAgeGap: Int = MonthlyMajorEventsProcessor.MAX_ROMANCE_AGE_GAP,
     val annualDecayRatePercent: Int = MonthlyDecayProcessor.DEFAULT_ANNUAL_DECAY_RATE_PERCENT,
