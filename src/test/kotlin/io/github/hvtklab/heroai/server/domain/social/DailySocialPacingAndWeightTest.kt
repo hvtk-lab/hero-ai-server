@@ -5,6 +5,7 @@ import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.HeroPair
 import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
 import kotlin.random.Random
@@ -14,6 +15,37 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DailySocialPacingAndWeightTest {
+    @Test
+    fun catchUpPreservesPairOrderRollsAndPlayerCommands() {
+        val heroes = (1..6).map {
+            HeroSnapshot(heroId = HeroId("h$it"), name = "Officer $it", provinceId = ProvinceId("p1"))
+        }
+        var id = 0
+        val processor = DailySocialProcessor(Random(40), nextCommandId = { CommandId("cmd-${++id}") })
+            .withSettings(SocialSettings(socialIntervalDays = 15, interactionsPerHeroPerYear = 24, conflictLevel = ConflictLevel.HIGH))
+        val event = DayTickEvent(GameDate(190, 4, 15), heroes)
+        val bonds = mutableMapOf<HeroPair, Relationship>()
+        val rounds = processor.scheduledGameDays(130, 100).flatMap { day ->
+            processor.process(event, bonds, heroes.first().heroId, day).onEach { bonds[it.updated.pair] = it.updated }
+        }
+        val trace = rounds.map {
+            val pair = it.updated.pair
+            val commands = it.commands.joinToString { cmd -> "${cmd.commandId.value} ${cmd::class.simpleName}" }
+            "${it.updated.lastInteractionDay} ${pair.heroA.value}/${pair.heroB.value} ${it.delta.favor} [$commands]"
+        }
+        assertEquals(
+            listOf(
+                "115 h1/h4 33 [cmd-1 AdjustRelationMetricsCommand, cmd-2 ShowNotificationCommand]",
+                "115 h5/h6 32 []",
+                "115 h2/h3 0 []",
+                "130 h3/h4 37 []",
+                "130 h5/h6 -15 []",
+                "130 h1/h2 34 [cmd-3 AdjustRelationMetricsCommand, cmd-4 ShowNotificationCommand]",
+            ),
+            trace,
+        )
+    }
+
     @Test
     fun runsOnlyAfterConfiguredSevenDayInterval() {
         val processor = DailySocialProcessor(random = Random(1))

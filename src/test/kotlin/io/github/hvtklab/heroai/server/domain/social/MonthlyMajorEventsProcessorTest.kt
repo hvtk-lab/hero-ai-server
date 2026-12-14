@@ -47,8 +47,8 @@ class MonthlyMajorEventsProcessorTest {
             traits = listOf("LikeWine"),
         )
         val pair = HeroPair.of(a.heroId, b.heroId)
-        val result = processor.process(
-            event = DayTickEvent(GameDate(190, 6, 1), listOf(a, b)),
+        fun evaluate(second: HeroSnapshot) = processor.process(
+            event = DayTickEvent(GameDate(190, 6, 1), listOf(a, second)),
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
@@ -60,6 +60,14 @@ class MonthlyMajorEventsProcessorTest {
             playerHeroId = null,
         )
 
+        // A reverse-only native tie must suppress an otherwise eligible oath.
+        for (tie in listOf(HeroRelationType.SIBLING, HeroRelationType.SWORN_SIBLING, HeroRelationType.SPOUSE)) {
+            val blocked = evaluate(b.copy(nativeRelations = mapOf(a.heroId to tie)))
+            assertTrue(blocked.commands.isEmpty())
+            assertTrue(blocked.updatedRelationships.isEmpty())
+            assertTrue(blocked.memories.isEmpty())
+        }
+        val result = evaluate(b)
         val updated = result.updatedRelationships.single()
         assertEquals(HeroRelationType.SWORN_SIBLING, updated.type)
         val setCmd = result.commands.filterIsInstance<SetRelationCommand>().single()
