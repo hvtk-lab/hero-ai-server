@@ -1,7 +1,5 @@
 package io.github.hvtklab.heroai.server.domain.social.settings
 
-import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
-import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
 import io.github.hvtklab.heroai.server.domain.social.scheduling.SocialSchedule
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.serialization.Serializable
@@ -17,9 +15,9 @@ enum class ConflictLevel(val multiplier: Double) {
 data class SocialSettings(
     val interactionsPerHeroPerYear: Int = SocialSchedule.DEFAULT_INTERACTIONS_PER_HERO_PER_YEAR,
     val socialIntervalDays: Int = SocialSchedule.DEFAULT_INTERVAL_DAYS,
-    val maxSwornSiblings: Int = MonthlyMajorEventsProcessor.DEFAULT_MAX_SWORN_SIBLINGS,
-    val maxRomanceAgeGap: Int = MonthlyMajorEventsProcessor.MAX_ROMANCE_AGE_GAP,
-    val annualDecayRatePercent: Int = MonthlyDecayProcessor.DEFAULT_ANNUAL_DECAY_RATE_PERCENT,
+    val maxSwornSiblings: Int = DEFAULT_MAX_SWORN_SIBLINGS,
+    val maxRomanceAgeGap: Int = DEFAULT_ROMANCE_AGE_GAP,
+    val annualDecayRatePercent: Int = DEFAULT_ANNUAL_DECAY_RATE_PERCENT,
     val conflictLevel: ConflictLevel = ConflictLevel.NORMAL,
 ) {
     fun normalized(): SocialSettings = copy(
@@ -31,6 +29,9 @@ data class SocialSettings(
     )
 
     companion object {
+        const val DEFAULT_MAX_SWORN_SIBLINGS = 3
+        const val DEFAULT_ROMANCE_AGE_GAP = 15
+        const val DEFAULT_ANNUAL_DECAY_RATE_PERCENT = 5
         const val MIN_INTERACTIONS_PER_YEAR = 6
         const val MAX_INTERACTIONS_PER_YEAR = 30
         const val MIN_INTERVAL_DAYS = 3

@@ -3,7 +3,7 @@ package io.github.hvtklab.heroai.server.domain.social.seeding
 import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
 import io.github.hvtklab.heroai.contract.common.HeroPair
 import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
+import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 
 class HistoricalRelationSeeder {
@@ -83,7 +83,7 @@ class HistoricalRelationSeeder {
         HeroRelationType.CHILD,
         HeroRelationType.SIBLING,
         -> {
-            if (FriendshipStageUpdater.isMutableFriendshipStage(current.type)) {
+            if (FriendshipStages.isMutableFriendshipStage(current.type)) {
                 current.copy(
                     type = relationType,
                     lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
@@ -94,7 +94,7 @@ class HistoricalRelationSeeder {
         }
 
         HeroRelationType.LOVER -> {
-            if (FriendshipStageUpdater.isMutableFriendshipStage(current.type)) {
+            if (FriendshipStages.isMutableFriendshipStage(current.type)) {
                 current.copy(
                     type = HeroRelationType.LOVER,
                     metrics = ensureMinTotalPoints(current, LOVER_MIN_POINTS),
@@ -150,7 +150,7 @@ class HistoricalRelationSeeder {
                     ),
                     lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
                 )
-                FriendshipStageUpdater.updateStage(withMetrics)
+                FriendshipStages.updateStage(withMetrics)
             }
 
             score in RIVAL_SCORE_MIN..RIVAL_SCORE_MAX -> {

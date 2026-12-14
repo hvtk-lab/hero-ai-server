@@ -93,7 +93,7 @@ class MonthlyDecayProcessor(
 
     companion object {
         const val INACTIVITY_DAYS_THRESHOLD = 372
-        const val DEFAULT_ANNUAL_DECAY_RATE_PERCENT = 5
+        const val DEFAULT_ANNUAL_DECAY_RATE_PERCENT = SocialSettings.DEFAULT_ANNUAL_DECAY_RATE_PERCENT
         const val ANNUAL_DECAY_RATE = 0.05
         const val MIN_METRIC_MONTHLY_DECAY = 1
 

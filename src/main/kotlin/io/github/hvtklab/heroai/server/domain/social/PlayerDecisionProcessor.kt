@@ -14,7 +14,7 @@ import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
-import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
@@ -35,7 +35,7 @@ data class PlayerDecisionResult(
 @OptIn(ExperimentalUuidApi::class)
 class PlayerDecisionProcessor(
     private val random: Random = Random.Default,
-    private val maxSwornSiblings: Int = MonthlyMajorEventsProcessor.DEFAULT_MAX_SWORN_SIBLINGS,
+    private val maxSwornSiblings: Int = SocialSettings.DEFAULT_MAX_SWORN_SIBLINGS,
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
     private val settings: SocialSettings? = null,
 ) {
@@ -96,7 +96,7 @@ class PlayerDecisionProcessor(
 
         if (!accepted) {
             val declined = existing.copy(
-                cooldownUntilMonthIndex = monthIndex + MonthlyMajorEventsProcessor.PLAYER_PROPOSAL_COOLDOWN_MONTHS,
+                cooldownUntilMonthIndex = monthIndex + BondRules.PLAYER_PROPOSAL_COOLDOWN_MONTHS,
             )
             val category = if (context.kind == ProposalKind.SWORN) MemoryCategory.MILESTONE else MemoryCategory.ROMANCE
             memories += MajorEventMemory(
@@ -128,7 +128,7 @@ class PlayerDecisionProcessor(
         val basePoints = maxOf(existing.metrics.total, context.effectivePoints)
         val currentDeficit = basePoints - existing.metrics.total
         val minMilestone = if (nextType == HeroRelationType.SWORN_SIBLING || nextType == HeroRelationType.SPOUSE) {
-            MonthlyMajorEventsProcessor.SWORN_MILESTONE_POINTS
+            BondRules.MILESTONE_POINTS
         } else {
             0
         }
@@ -427,10 +427,10 @@ class PlayerDecisionProcessor(
     ): Relationship {
         val nextType = if (context.isMarriage) HeroRelationType.SPOUSE else HeroRelationType.LOVER
         val updatedMetrics = if (context.isMarriage) {
-            val deficit = MonthlyMajorEventsProcessor.SWORN_MILESTONE_POINTS - suitorCrushRel.metrics.total
+            val deficit = BondRules.MILESTONE_POINTS - suitorCrushRel.metrics.total
             if (deficit > 0) suitorCrushRel.metrics.copy(favor = suitorCrushRel.metrics.favor + deficit) else suitorCrushRel.metrics
         } else {
-            suitorCrushRel.metrics.copy(favor = suitorCrushRel.metrics.favor + MonthlyMajorEventsProcessor.CONFESSION_FAVOR_BONUS)
+            suitorCrushRel.metrics.copy(favor = suitorCrushRel.metrics.favor + BondRules.CONFESSION_FAVOR_BONUS)
         }
         commands += SetRelationCommand(nextCommandId(), suitorCrushRel.pair, nextType)
         commands += ShowNotificationCommand(

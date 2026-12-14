@@ -4,7 +4,7 @@ import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
 import io.github.hvtklab.heroai.contract.common.HeroPair
 import io.github.hvtklab.heroai.contract.common.HeroRelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
-import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
+import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 
 internal fun nativePlayerBonds(
@@ -27,11 +27,11 @@ internal fun nativePlayerBonds(
             }
 
             npc.playerRelation == HeroRelationType.LOVER &&
-                FriendshipStageUpdater.isMutableFriendshipStage(native.type) -> {
+                FriendshipStages.isMutableFriendshipStage(native.type) -> {
                 native.copy(type = HeroRelationType.LOVER)
             }
 
-            else -> FriendshipStageUpdater.updateStage(native)
+            else -> FriendshipStages.updateStage(native)
         }
 
         if (updated != existing) add(updated)

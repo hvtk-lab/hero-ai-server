@@ -4,7 +4,7 @@ import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
 import io.github.hvtklab.heroai.contract.common.HeroPair
 import io.github.hvtklab.heroai.contract.common.HeroRelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
-import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
+import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 
 /** Reads current native and simulated ties without consuming random draws or changing the monthly working set. */
@@ -16,7 +16,7 @@ internal object MilestoneEligibility {
     )
 
     fun isMajorEventEligibleStage(type: HeroRelationType): Boolean =
-        FriendshipStageUpdater.isMutableFriendshipStage(type) || type == HeroRelationType.LOVER
+        FriendshipStages.isMutableFriendshipStage(type) || type == HeroRelationType.LOVER
 
     fun areBloodRelatives(
         heroA: HeroSnapshot,

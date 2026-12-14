@@ -1,6 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social.model
 
 import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
+import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.common.HeroPair
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -82,3 +84,39 @@ data class MonthlyMajorEventsResult(
     val pendingChoices: List<PendingChoiceContext> = emptyList(),
     val memories: List<MajorEventMemory> = emptyList(),
 )
+
+internal object BondRules {
+    const val CONFESSION_MIN_POINTS = 600
+    const val CONFESSION_FAVOR_BONUS = 80
+    const val MILESTONE_POINTS = 1100
+    const val REJECTION_COOLDOWN_MONTHS = 3
+    const val PLAYER_PROPOSAL_COOLDOWN_MONTHS = 6
+}
+
+/** Ordered output buffers and current relationships for one monthly pass. */
+internal class MonthlyRound(
+    event: DayTickEvent,
+    existingRelationships: Map<HeroPair, Relationship>,
+    val playerHeroId: HeroId?,
+    activePendingChoices: List<PendingChoiceContext>,
+    val nextCommandId: () -> CommandId,
+) {
+    val heroes = event.heroes
+    val heroById = heroes.associateBy { it.heroId }
+    val working = existingRelationships.toMutableMap()
+    val modifiedPairs = linkedSetOf<HeroPair>()
+    val commands = mutableListOf<ServerCommand>()
+    val pendingChoices = mutableListOf<PendingChoiceContext>()
+    val memories = mutableListOf<MajorEventMemory>()
+    val gameDay = event.date.gameDay
+    val currentMonthIndex = event.date.inWholeMonths
+    val playerHero = playerHeroId?.let { heroById[it] }
+
+    val pendingProposalNpcs = activePendingChoices
+        .filterIsInstance<PendingChoiceContext.Proposal>()
+        .mapTo(hashSetOf()) { it.npcId }
+    val pendingRivalPairs = activePendingChoices
+        .filterIsInstance<PendingChoiceContext.LoveRival>()
+        .mapTo(hashSetOf()) { it.suitorId to it.crushId }
+
+}
