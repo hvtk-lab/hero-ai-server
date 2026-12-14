@@ -25,7 +25,6 @@ import kotlin.random.Random
 internal class LoveRivalDecisionHandler(
     private val random: Random,
     private val nextCommandId: () -> CommandId,
-    private val transitionCommand: (Relationship, Relationship, () -> CommandId) -> SetRelationCommand?,
 ) {
     fun resolve(
         context: PendingChoiceContext.LoveRival,
@@ -93,7 +92,7 @@ internal class LoveRivalDecisionHandler(
                         ),
                     )
                     updatedRelationships += updatedPair
-                    transitionCommand(suitorCrushRel, updatedPair, nextCommandId)?.let {
+                    FriendshipStages.transitionCommand(suitorCrushRel, updatedPair, nextCommandId)?.let {
                         commands += it
                     }
                     val crushDelta = RelationMetrics(favor = 80, respect = 40)
@@ -210,7 +209,7 @@ internal class LoveRivalDecisionHandler(
                 lastInteractionDay = gameDay,
             ),
         )
-        transitionCommand(relationship, updated, nextCommandId)?.let { commands += it }
+        FriendshipStages.transitionCommand(relationship, updated, nextCommandId)?.let { commands += it }
         return updated
     }
 

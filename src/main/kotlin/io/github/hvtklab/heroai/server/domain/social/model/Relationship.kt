@@ -1,15 +1,16 @@
 package io.github.hvtklab.heroai.server.domain.social.model
 
+import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.common.HeroPair
 import io.github.hvtklab.heroai.contract.common.HeroRelationType
 import io.github.hvtklab.heroai.contract.common.RelationMetrics
-import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompatibility
+import io.github.hvtklab.heroai.contract.common.id.CommandId
 
 data class Relationship(
     val pair: HeroPair,
     val type: HeroRelationType = HeroRelationType.STRANGER,
     val metrics: RelationMetrics = RelationMetrics(),
-    val compatibility: DynamicCompatibility = DynamicCompatibility(),
+    val compatibility: CompatibilityScores = CompatibilityScores(),
     val lastInteractionDay: Int = 0,
     val cooldownUntilMonthIndex: Int = 0,
 )
@@ -60,5 +61,33 @@ internal object FriendshipStages {
         }
         val nextType = stageForPoints(relationship.metrics.total)
         return if (nextType == relationship.type) relationship else relationship.copy(type = nextType)
+    }
+
+    fun transitionCommand(
+        previous: Relationship,
+        updated: Relationship,
+        nextCommandId: () -> CommandId,
+    ): SetRelationCommand? {
+        if (updated.type == previous.type) return null
+        return SetRelationCommand(
+            commandId = nextCommandId(),
+            pair = updated.pair,
+            relationType = updated.type,
+        )
+    }
+}
+
+data class CompatibilityScores(
+    val battle: Int = 0,
+    val social: Int = 0,
+) {
+    val total: Int
+        get() = battle + social
+
+    companion object {
+        const val MIN_BATTLE = 0
+        const val MAX_BATTLE = 18
+        const val MIN_SOCIAL = -10
+        const val MAX_SOCIAL = 6
     }
 }

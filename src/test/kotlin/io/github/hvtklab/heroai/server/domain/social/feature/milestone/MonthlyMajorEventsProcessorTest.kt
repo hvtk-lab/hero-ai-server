@@ -24,6 +24,35 @@ import kotlin.test.assertTrue
 
 class MonthlyMajorEventsProcessorTest {
     @Test
+    fun shufflesCandidatesOnceBeforeRollingForEachOath() {
+        val rolls = mutableListOf<Int>()
+        val random = object : Random() {
+            override fun nextBits(bitCount: Int): Int = error("Unexpected random draw")
+            override fun nextInt(until: Int): Int {
+                rolls += until
+                return 0
+            }
+        }
+        val heroes = (1..4).map {
+            HeroSnapshot(
+                heroId = HeroId("hero_$it"), name = "Officer $it", age = 25,
+                gender = HeroGender.MALE, factionId = FactionId("shu"),
+                stats = HeroStats(valor = 90), traits = listOf("LikeWine"),
+            )
+        }
+        val pairs = heroes.chunked(2).map { (a, b) -> HeroPair.of(a.heroId, b.heroId) }
+        val bonds = pairs.associateWith {
+            Relationship(it, HeroRelationType.CLOSE_FRIEND, RelationMetrics(favor = 1250),
+                DynamicCompatibility(battle = 9, social = 3))
+        }
+        val result = MonthlyMajorEventsProcessor(random).process(
+            DayTickEvent(GameDate(190, 6, 1), heroes), bonds, playerHeroId = null,
+        )
+        assertEquals(listOf(2, 100, 100), rolls)
+        assertEquals(pairs.reversed(), result.updatedRelationships.map { it.pair })
+    }
+
+    @Test
     fun emitsPlayerProposalChoiceWhenNpcProposesToPlayer() {
         var seq = 0
         val processor = MonthlyMajorEventsProcessor(

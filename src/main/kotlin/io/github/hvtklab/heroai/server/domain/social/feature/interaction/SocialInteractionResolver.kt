@@ -13,8 +13,9 @@ import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.social.compatibility.addSocial
 import io.github.hvtklab.heroai.server.domain.social.compatibility.PairCompatibility
-import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
+import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.settings.ConflictLevel
@@ -79,7 +80,7 @@ internal class SocialInteractionResolver(
             favor = updatedFavor,
         )
         val updatedCompat = relationship.compatibility.addSocial(ARGUE_SOCIAL_COMPAT_DELTA)
-        val updated = FriendshipStageUpdater.updateStage(
+        val updated = FriendshipStages.updateStage(
             relationship.copy(
                 metrics = updatedMetrics,
                 compatibility = updatedCompat,
@@ -88,7 +89,7 @@ internal class SocialInteractionResolver(
         )
 
         val commands = mutableListOf<ServerCommand>()
-        FriendshipStageUpdater.transitionCommand(relationship, updated, nextCommandId)?.let { commands += it }
+        FriendshipStages.transitionCommand(relationship, updated, nextCommandId)?.let { commands += it }
         if (involvesPlayer) {
             if (appliedFavorDelta != 0) {
                 commands += AdjustRelationMetricsCommand(
@@ -156,7 +157,7 @@ internal class SocialInteractionResolver(
         } else {
             relationship.compatibility
         }
-        val updated = FriendshipStageUpdater.updateStage(
+        val updated = FriendshipStages.updateStage(
             relationship.copy(
                 metrics = updatedMetrics,
                 compatibility = updatedCompat,
@@ -165,7 +166,7 @@ internal class SocialInteractionResolver(
         )
 
         val commands = mutableListOf<ServerCommand>()
-        FriendshipStageUpdater.transitionCommand(relationship, updated, nextCommandId)?.let { commands += it }
+        FriendshipStages.transitionCommand(relationship, updated, nextCommandId)?.let { commands += it }
         if (involvesPlayer) {
             commands += AdjustRelationMetricsCommand(
                 commandId = nextCommandId(),

@@ -17,6 +17,9 @@ import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemorySource
 import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
+import io.github.hvtklab.heroai.server.domain.social.SocialChange
+import io.github.hvtklab.heroai.server.domain.social.SocialClock
+import io.github.hvtklab.heroai.server.domain.social.SocialDayTickCoordinator
 import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompatibility
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
@@ -26,7 +29,6 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMa
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
-import io.github.hvtklab.heroai.server.domain.social.seeding.nativePlayerBonds
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
@@ -50,17 +52,21 @@ class EventIngestionService(
     private val relationshipDao: RelationshipDao,
     private val pendingCommandDao: PendingCommandDao,
     private val battleBondProcessor: BattleBondProcessor,
-    private val dailySocialProcessor: DailySocialProcessor,
-    private val monthlyDecayProcessor: MonthlyDecayProcessor,
+    dailySocialProcessor: DailySocialProcessor,
+    monthlyDecayProcessor: MonthlyDecayProcessor,
     private val transactionRunner: TransactionRunner,
-    private val historicalRelationSeeder: HistoricalRelationSeeder = HistoricalRelationSeeder(),
-    private val monthlyMajorEventsProcessor: MonthlyMajorEventsProcessor = MonthlyMajorEventsProcessor(),
+    historicalRelationSeeder: HistoricalRelationSeeder = HistoricalRelationSeeder(),
+    monthlyMajorEventsProcessor: MonthlyMajorEventsProcessor = MonthlyMajorEventsProcessor(),
     private val playerDecisionProcessor: PlayerDecisionProcessor = PlayerDecisionProcessor(),
     private val pendingChoiceDao: PendingChoiceDao? = null,
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
     private val bridgeSessionDao: BridgeSessionDao? = null,
     private val socialSettingsStore: SocialSettingsStore? = null,
 ) {
+    private val socialDays = SocialDayTickCoordinator(
+        historicalRelationSeeder, dailySocialProcessor, monthlyDecayProcessor, monthlyMajorEventsProcessor,
+    )
+
     /**
      * Ingests a batch of bridge events atomically inside a single database transaction.
      *
@@ -172,13 +178,7 @@ class EventIngestionService(
                 heroBId = pair.heroB.value,
             )?.toRelationship(pair) ?: Relationship(pair = pair)
 
-            val updated = FriendshipStageUpdater.updateStage(
-                existing.copy(
-                    metrics = existing.metrics + delta,
-                    compatibility = existing.compatibility.addBattle(result.dynamicCompatDelta),
-                    lastInteractionDay = gameDay,
-                ),
-            )
+            val updated = FriendshipStageUpdater.afterBattle(existing, delta, result.dynamicCompatDelta, gameDay)
             FriendshipStageUpdater.transitionCommand(existing, updated, nextCommandId)?.let { stageCommands += it }
             relationshipDao.upsert(updated.toEntity(campaignKey = campaignKey, gameDay = gameDay))
         }
@@ -200,159 +200,30 @@ class EventIngestionService(
         event: DayTickEvent,
     ): Pair<CampaignEntity, Int> {
         val gameDay = event.date.gameDay
-        val currentMonthIndex = event.date.inWholeMonths
-        var nextSocialGameDay = campaign.lastSocialGameDay
-        var nextDecayMonthIndex = campaign.lastDecayMonthIndex
-        var nextHistoricalSeeded = campaign.historicalSeeded
-        var queued = 0
-
-        if (event.heroes.isNotEmpty()) {
-            val existing = relationshipDao.findActiveByCampaign(
-                campaign.campaignKey,
-                participant = if (nextHistoricalSeeded) playerHeroId.value else null,
-            ).associate { entity ->
-                val pair = HeroPair(HeroId(entity.heroAId), HeroId(entity.heroBId))
-                pair to entity.toRelationship(pair)
-            }
-            val changes = linkedMapOf<HeroPair, Relationship>()
-            if (!nextHistoricalSeeded) {
-                historicalRelationSeeder.seed(event.heroes, existing, gameDay).associateByTo(changes) { it.pair }
-                nextHistoricalSeeded = true
-            }
-            // Reconcile once before simulation. Later commands on this tick are newer than the snapshot.
-            val baseline = if (changes.isEmpty()) existing else existing + changes
-            // Bridge may sample the roster before applying a queued change. Never add the delta twice.
-            val pendingPairs = pendingCommandDao.findUnacked(campaign.campaignKey).mapNotNullTo(hashSetOf()) {
+        val clock = SocialClock(campaign.lastSocialGameDay, campaign.lastDecayMonthIndex, campaign.historicalSeeded)
+        val tick = socialDays.plan(event, clock, socialSettingsStore?.current())
+        val key = campaign.campaignKey
+        val existing = if (tick.needsAllBonds || tick.hasRoster) {
+            relationshipDao.findActiveByCampaign(key, participant = if (tick.needsAllBonds) null else playerHeroId.value)
+                .associate { entity ->
+                    val pair = HeroPair(HeroId(entity.heroAId), HeroId(entity.heroBId))
+                    pair to entity.toRelationship(pair)
+                }
+        } else emptyMap()
+        val pendingPairs = if (tick.hasRoster) {
+            pendingCommandDao.findUnacked(key).mapNotNullTo(hashSetOf()) {
                 (ContractJson.decodeFromString<ServerCommand>(it.payloadJson) as? AdjustRelationMetricsCommand)?.pair
             }
-            for (bond in nativePlayerBonds(event.heroes, playerHeroId, baseline)) {
-                if (bond.pair !in pendingPairs) changes[bond.pair] = bond
-            }
-            if (changes.isNotEmpty()) {
-                relationshipDao.upsertAll(changes.values.map { it.toEntity(campaign.campaignKey, gameDay) })
-            }
-        }
+        } else emptySet()
+        val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {
+            pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
+        } else emptyList()
 
-        // Keep one immutable configuration across all catch-up rounds and monthly processing.
-        val settings = socialSettingsStore?.current()
-        val daily = settings?.let(dailySocialProcessor::withSettings) ?: dailySocialProcessor
-        val scheduledSocialDays = daily.scheduledGameDays(gameDay, nextSocialGameDay)
-        if (scheduledSocialDays.isNotEmpty()) {
-            val relationships = relationshipDao.findActiveByCampaign(campaign.campaignKey)
-                .associate { entity ->
-                    val pair = HeroPair(HeroId(entity.heroAId), HeroId(entity.heroBId))
-                    pair to entity.toRelationship(pair)
-                }
-                .toMutableMap()
-            // All rounds use the destination roster. Only the journal and interaction dates are historical.
-            val changedPairs = mutableSetOf<HeroPair>()
-            for (stepDay in scheduledSocialDays) {
-                val outcomes = daily.process(
-                    event = event,
-                    existingRelationships = relationships,
-                    playerHeroId = playerHeroId,
-                    overrideGameDay = stepDay,
-                )
-                for (outcome in outcomes) {
-                    relationships[outcome.updated.pair] = outcome.updated
-                    changedPairs += outcome.updated.pair
-                    insertMemory(
-                        campaignKey = campaign.campaignKey,
-                        gameDay = stepDay,
-                        recordedGameDay = gameDay,
-                        source = MemorySource.MOD_SIMULATION,
-                        category = outcome.memoryCategory,
-                        cityId = outcome.cityId?.value,
-                        content = outcome.memoryContent,
-                        participantIds = outcome.updated.pair.toList(),
-                        primaryCandidate = playerHeroId,
-                    )
-                    queued += enqueueCommands(campaign.campaignKey, gameDay, outcome.commands)
-                }
-                nextSocialGameDay = stepDay
-            }
-            if (changedPairs.isNotEmpty()) {
-                relationshipDao.upsertAll(changedPairs.map { pair ->
-                    relationships.getValue(pair).toEntity(campaign.campaignKey, gameDay)
-                })
-            }
-        }
-
-        if (currentMonthIndex > nextDecayMonthIndex) {
-            val relationshipMap = relationshipDao.findActiveByCampaign(campaign.campaignKey)
-                .associate { entity ->
-                    val pair = HeroPair(HeroId(entity.heroAId), HeroId(entity.heroBId))
-                    pair to entity.toRelationship(pair)
-                }
-                .toMutableMap()
-            val decayProcessor = settings?.let(monthlyDecayProcessor::withSettings) ?: monthlyDecayProcessor
-            val decays = decayProcessor.process(
-                currentGameDay = gameDay,
-                relationships = relationshipMap.values.toList(),
-                playerHeroId = playerHeroId,
-            )
-            val decayCommands = mutableListOf<ServerCommand>()
-            for (decay in decays) {
-                relationshipDao.upsert(
-                    decay.updated.toEntity(
-                        campaignKey = campaign.campaignKey,
-                        gameDay = gameDay,
-                    ),
-                )
-                relationshipMap[decay.updated.pair] = decay.updated
-                decayCommands += decay.commands
-            }
-            queued += enqueueCommands(campaign.campaignKey, gameDay, decayCommands)
-
-            if (event.heroes.isNotEmpty()) {
-                val activeChoices = pendingChoiceDao?.findActiveUnresolved(campaign.campaignKey)
-                    ?.map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
-                    ?: emptyList()
-                val majorProcessor = settings?.let(monthlyMajorEventsProcessor::withSettings) ?: monthlyMajorEventsProcessor
-                val majorResult = majorProcessor.process(
-                    event = event,
-                    existingRelationships = relationshipMap,
-                    playerHeroId = playerHeroId,
-                    activePendingChoices = activeChoices,
-                    playerBondsSynced = true,
-                )
-                for (updated in majorResult.updatedRelationships) {
-                    relationshipDao.upsert(
-                        updated.toEntity(
-                            campaignKey = campaign.campaignKey,
-                            gameDay = gameDay,
-                        ),
-                    )
-                }
-                for (memory in majorResult.memories) {
-                    insertMemory(
-                        campaignKey = campaign.campaignKey,
-                        gameDay = gameDay,
-                        source = MemorySource.MOD_SIMULATION,
-                        category = memory.category,
-                        cityId = memory.cityId?.value,
-                        content = memory.content,
-                        participantIds = memory.participantIds,
-                        primaryCandidate = playerHeroId,
-                    )
-                }
-                if (majorResult.pendingChoices.isNotEmpty() && pendingChoiceDao != null) {
-                    pendingChoiceDao.upsertAll(
-                        majorResult.pendingChoices.map { ctx ->
-                            PendingChoiceEntity(
-                                campaignKey = campaign.campaignKey,
-                                commandId = ctx.commandId.value,
-                                gameDay = gameDay,
-                                payloadJson = ContractJson.encodeToString(ctx),
-                            )
-                        },
-                    )
-                }
-                queued += enqueueCommands(campaign.campaignKey, gameDay, majorResult.commands)
-            }
-            nextDecayMonthIndex = currentMonthIndex
-        }
-
+        val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices)
+        val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
+        val nextSocialGameDay = diff.nextSocialGameDay
+        val nextDecayMonthIndex = diff.nextDecayMonthIndex
+        val nextHistoricalSeeded = diff.historicalSeeded
         val nextSeenGameDay = maxOf(campaign.lastSeenGameDay, gameDay)
         val updatedCampaign = if (
             nextSocialGameDay != campaign.lastSocialGameDay ||
@@ -376,6 +247,43 @@ class EventIngestionService(
         }
 
         return updatedCampaign to queued
+    }
+
+    private suspend fun persistSocialChanges(
+        key: String,
+        player: HeroId,
+        day: Int,
+        changes: List<SocialChange>,
+    ): Int {
+        var queued = 0
+        for (change in changes) {
+            when (change) {
+                is SocialChange.Bonds -> relationshipDao.upsertAll(change.updatedRelationships.map { it.toEntity(key, day) })
+                is SocialChange.Journal -> insertMemory(
+                    campaignKey = key,
+                    gameDay = change.day,
+                    recordedGameDay = day,
+                    source = MemorySource.MOD_SIMULATION,
+                    category = change.memory.category,
+                    cityId = change.memory.cityId?.value,
+                    content = change.memory.content,
+                    participantIds = change.memory.participantIds,
+                    primaryCandidate = player,
+                )
+                is SocialChange.Choices -> pendingChoiceDao?.upsertAll(
+                    change.pendingChoices.map { ctx ->
+                        PendingChoiceEntity(
+                            campaignKey = key,
+                            commandId = ctx.commandId.value,
+                            gameDay = day,
+                            payloadJson = ContractJson.encodeToString(ctx),
+                        )
+                    },
+                )
+                is SocialChange.Commands -> queued += enqueueCommands(key, day, change.commands)
+            }
+        }
+        return queued
     }
 
     private suspend fun handlePlayerDecision(

@@ -3,7 +3,6 @@ package io.github.hvtklab.heroai.server.domain.social
 import io.github.hvtklab.heroai.contract.common.HeroPair
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
-import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalDecisionHandler
 import io.github.hvtklab.heroai.server.domain.social.feature.rivalry.LoveRivalDecisionHandler
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
@@ -22,7 +21,7 @@ class PlayerDecisionProcessor(
     settings: SocialSettings? = null,
 ) {
     private val proposals = ProposalDecisionHandler(settings?.maxSwornSiblings ?: maxSwornSiblings, nextCommandId)
-    private val rivals = LoveRivalDecisionHandler(random, nextCommandId, FriendshipStageUpdater::transitionCommand)
+    private val rivals = LoveRivalDecisionHandler(random, nextCommandId)
 
     internal fun withSettings(snapshot: SocialSettings) =
         PlayerDecisionProcessor(random, maxSwornSiblings, nextCommandId, snapshot)

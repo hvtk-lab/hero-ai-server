@@ -6,7 +6,7 @@ import io.github.hvtklab.heroai.contract.common.HeroRelationType
 import io.github.hvtklab.heroai.contract.common.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
-import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
+import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
 import kotlin.math.roundToInt
@@ -55,7 +55,7 @@ class MonthlyDecayProcessor(
                 gratitude = -gratitudeDrop,
                 approval = -approvalDrop,
             )
-            val updated = FriendshipStageUpdater.updateStage(
+            val updated = FriendshipStages.updateStage(
                 relationship.copy(
                     metrics = metrics + delta,
                 ),
@@ -70,7 +70,7 @@ class MonthlyDecayProcessor(
                     delta = delta,
                 )
             }
-            FriendshipStageUpdater.transitionCommand(relationship, updated, nextCommandId)?.let { commands += it }
+            FriendshipStages.transitionCommand(relationship, updated, nextCommandId)?.let { commands += it }
 
             outcomes += MonthlyDecayOutcome(
                 updated = updated,
