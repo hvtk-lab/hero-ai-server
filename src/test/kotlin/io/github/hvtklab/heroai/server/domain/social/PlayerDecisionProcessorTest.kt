@@ -7,6 +7,10 @@ import io.github.hvtklab.heroai.contract.common.HeroRelationType
 import io.github.hvtklab.heroai.contract.common.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
+import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
+import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.RivalContestMode
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals

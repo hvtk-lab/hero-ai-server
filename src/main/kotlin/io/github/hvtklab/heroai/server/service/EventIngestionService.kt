@@ -2,7 +2,6 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
 import io.github.hvtklab.heroai.contract.bridge.event.BattleEndedEvent
 import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
@@ -11,25 +10,26 @@ import io.github.hvtklab.heroai.contract.bridge.event.PlayerDecisionEvent
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.HeroPair
 import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemorySource
 import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
-import io.github.hvtklab.heroai.server.domain.social.BattleBondProcessor
-import io.github.hvtklab.heroai.server.domain.social.DailySocialProcessor
-import io.github.hvtklab.heroai.server.domain.social.DynamicCompatibility
-import io.github.hvtklab.heroai.server.domain.social.FriendshipStageUpdater
-import io.github.hvtklab.heroai.server.domain.social.HistoricalRelationSeeder
-import io.github.hvtklab.heroai.server.domain.social.MonthlyDecayProcessor
-import io.github.hvtklab.heroai.server.domain.social.MonthlyMajorEventsProcessor
-import io.github.hvtklab.heroai.server.domain.social.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
-import io.github.hvtklab.heroai.server.domain.social.Relationship
-import io.github.hvtklab.heroai.server.domain.social.SocialSettingsStore
-import io.github.hvtklab.heroai.server.domain.social.nativePlayerBonds
-import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
+import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompatibility
+import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
+import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
+import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
+import io.github.hvtklab.heroai.server.domain.social.seeding.nativePlayerBonds
+import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
+import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
@@ -40,7 +40,6 @@ import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEn
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
-
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 

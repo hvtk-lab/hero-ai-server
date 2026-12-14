@@ -19,11 +19,11 @@ import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
-import io.github.hvtklab.heroai.server.domain.social.BattleBondProcessor
-import io.github.hvtklab.heroai.server.domain.social.DailySocialProcessor
-import io.github.hvtklab.heroai.server.domain.social.MonthlyDecayProcessor
-import io.github.hvtklab.heroai.server.domain.social.MonthlyMajorEventsProcessor
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File
