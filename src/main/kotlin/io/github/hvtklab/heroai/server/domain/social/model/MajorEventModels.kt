@@ -120,3 +120,10 @@ internal class MonthlyRound(
         .mapTo(hashSetOf()) { it.suitorId to it.crushId }
 
 }
+
+data class PlayerDecisionResult(
+    val updatedRelationships: List<Relationship> = emptyList(),
+    val commands: List<ServerCommand> = emptyList(),
+    val memories: List<MajorEventMemory> = emptyList(),
+    val resolved: Boolean = true,
+)
