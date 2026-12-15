@@ -1,15 +1,15 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.HeroStats
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -58,7 +58,7 @@ class SwornBrotherhoodHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1250),
                     compatibility = DynamicCompatibility(battle = 9, social = 3),
                 ),
@@ -67,7 +67,7 @@ class SwornBrotherhoodHandlerTest {
         )
 
         // A reverse-only native tie must suppress an otherwise eligible oath.
-        for (tie in listOf(HeroRelationType.SIBLING, HeroRelationType.SWORN_SIBLING, HeroRelationType.SPOUSE)) {
+        for (tie in listOf(RelationType.BROTHER, RelationType.SWORN_BOND, RelationType.SPOUSE)) {
             val blocked = evaluate(b.copy(nativeRelations = mapOf(a.heroId to tie)))
             assertTrue(blocked.commands.isEmpty())
             assertTrue(blocked.updatedRelationships.isEmpty())
@@ -75,9 +75,9 @@ class SwornBrotherhoodHandlerTest {
         }
         val result = evaluate(b)
         val updated = result.updatedRelationships.single()
-        assertEquals(HeroRelationType.SWORN_SIBLING, updated.type)
+        assertEquals(RelationType.SWORN_BOND, updated.type)
         val setCmd = result.commands.filterIsInstance<SetRelationCommand>().single()
-        assertEquals(HeroRelationType.SWORN_SIBLING, setCmd.relationType)
+        assertEquals(RelationType.SWORN_BOND, setCmd.relationType)
         assertEquals(1, result.memories.size)
     }
 
@@ -120,7 +120,7 @@ class SwornBrotherhoodHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = points),
                     compatibility = DynamicCompatibility(social = (targetCompat - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -168,7 +168,7 @@ class SwornBrotherhoodHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = points),
                     compatibility = DynamicCompatibility(social = (targetCompat - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -188,14 +188,14 @@ class SwornBrotherhoodHandlerTest {
         assertTrue(runWith(passingRandom, points = 999, targetCompat = 20).commands.isEmpty())
         assertTrue(runWith(passingRandom, points = 1000, targetCompat = 19).commands.isEmpty())
         assertEquals(
-            HeroRelationType.SWORN_SIBLING,
+            RelationType.SWORN_BOND,
             runWith(passingRandom, points = 1000, targetCompat = 20).updatedRelationships.single().type,
         )
 
         val missed = runWith(failingRandom, points = 1000, targetCompat = 20)
         assertTrue(missed.commands.isEmpty())
         val updated = missed.updatedRelationships.single()
-        assertEquals(HeroRelationType.CLOSE_FRIEND, updated.type)
+        assertEquals(RelationType.FRIEND, updated.type)
         assertEquals(date.inWholeMonths + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
 }

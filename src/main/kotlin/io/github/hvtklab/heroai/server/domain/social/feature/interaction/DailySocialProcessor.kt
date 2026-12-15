@@ -1,9 +1,9 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.interaction
 
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.common.random.RandomSampling
@@ -150,7 +150,7 @@ class DailySocialProcessor(
 
             val pair = HeroPair.of(heroA.heroId, heroB.heroId)
             val relationship = existingRelationships[pair]
-            val relationType = relationship?.type ?: HeroRelationType.STRANGER
+            val relationType = relationship?.type ?: RelationType.STRANGER
             val compatibility = PairCompatibility(
                 base = CompatibilityCalculator.evaluate(heroA, heroB),
                 dynamic = relationship?.compatibility ?: DynamicCompatibility(),
@@ -159,7 +159,7 @@ class DailySocialProcessor(
             val weight = computeCandidateWeight(
                 points = points,
                 totalCompat = compatibility.total,
-                isCourting = relationType == HeroRelationType.LOVER,
+                isCourting = relationType == RelationType.LOVER,
                 sameCity = heroA.cityId != null && heroA.cityId == heroB.cityId,
                 sameFaction = heroA.factionId != null && heroA.factionId == heroB.factionId,
             )

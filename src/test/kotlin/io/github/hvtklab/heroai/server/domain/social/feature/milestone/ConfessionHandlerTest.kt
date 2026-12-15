@@ -1,15 +1,15 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.HeroStats
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -61,7 +61,7 @@ class ConfessionHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1100),
                     compatibility = DynamicCompatibility(social = dynamicSocial),
                 ),
@@ -70,9 +70,9 @@ class ConfessionHandlerTest {
         )
 
         val updated = result.updatedRelationships.single()
-        assertEquals(HeroRelationType.LOVER, updated.type)
+        assertEquals(RelationType.LOVER, updated.type)
         val setCmd = result.commands.filterIsInstance<SetRelationCommand>().single()
-        assertEquals(HeroRelationType.LOVER, setCmd.relationType)
+        assertEquals(RelationType.LOVER, setCmd.relationType)
     }
 
     @Test
@@ -114,7 +114,7 @@ class ConfessionHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = points),
                     compatibility = DynamicCompatibility(social = (targetCompat - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -174,7 +174,7 @@ class ConfessionHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1050),
                     compatibility = DynamicCompatibility(social = (24 - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -221,7 +221,7 @@ class ConfessionHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = points),
                     compatibility = DynamicCompatibility(social = (targetCompat - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -241,14 +241,14 @@ class ConfessionHandlerTest {
         assertTrue(runWith(passingRandom, points = 900, targetCompat = 15).commands.isEmpty())
         assertTrue(runWith(passingRandom, points = 599, targetCompat = 22).commands.isEmpty())
         assertEquals(
-            HeroRelationType.LOVER,
+            RelationType.LOVER,
             runWith(passingRandom, points = 900, targetCompat = 16).updatedRelationships.single().type,
         )
 
         val missed = runWith(failingRandom, points = 900, targetCompat = 16)
         assertTrue(missed.commands.isEmpty())
         val updated = missed.updatedRelationships.single()
-        assertEquals(HeroRelationType.CLOSE_FRIEND, updated.type)
+        assertEquals(RelationType.FRIEND, updated.type)
         assertEquals(date.inWholeMonths + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
 }

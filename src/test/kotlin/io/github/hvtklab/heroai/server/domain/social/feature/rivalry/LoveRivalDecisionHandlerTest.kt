@@ -1,10 +1,10 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.rivalry
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
@@ -52,7 +52,7 @@ class LoveRivalDecisionHandlerTest {
             relationships = mapOf(
                 HeroPair.of(suitor, crush) to Relationship(
                     pair = HeroPair.of(suitor, crush),
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 850),
                 ),
             ),
@@ -61,7 +61,7 @@ class LoveRivalDecisionHandlerTest {
         )
         assertEquals(2, blessed.commands.filterIsInstance<AdjustRelationMetricsCommand>().size)
         val suitorCrushBlessed = blessed.updatedRelationships.first { it.pair == HeroPair.of(suitor, crush) }
-        assertEquals(HeroRelationType.LOVER, suitorCrushBlessed.type)
+        assertEquals(RelationType.LOVER, suitorCrushBlessed.type)
 
         val contestWon = processor.process(
             context = rivalCtx,
@@ -70,7 +70,7 @@ class LoveRivalDecisionHandlerTest {
             relationships = mapOf(
                 HeroPair.of(suitor, crush) to Relationship(
                     pair = HeroPair.of(suitor, crush),
-                    type = HeroRelationType.LOVER,
+                    type = RelationType.LOVER,
                     metrics = RelationMetrics(favor = 850),
                 ),
             ),
@@ -78,7 +78,7 @@ class LoveRivalDecisionHandlerTest {
             monthIndex = 2000,
         )
         val suitorCrushLost = contestWon.updatedRelationships.first { it.pair == HeroPair.of(suitor, crush) }
-        assertEquals(HeroRelationType.CLOSE_FRIEND, suitorCrushLost.type)
+        assertEquals(RelationType.FRIEND, suitorCrushLost.type)
         assertEquals(700, suitorCrushLost.metrics.favor)
         assertEquals(2012, suitorCrushLost.cooldownUntilMonthIndex)
     }
@@ -118,7 +118,7 @@ class LoveRivalDecisionHandlerTest {
             relationships = mapOf(
                 HeroPair.of(suitor, crush) to Relationship(
                     pair = HeroPair.of(suitor, crush),
-                    type = HeroRelationType.LOVER,
+                    type = RelationType.LOVER,
                     metrics = RelationMetrics(favor = 500),
                 ),
             ),
@@ -127,10 +127,10 @@ class LoveRivalDecisionHandlerTest {
         )
         val downgraded = contestWon.updatedRelationships.first { it.pair == HeroPair.of(suitor, crush) }
         assertEquals(350, downgraded.metrics.total)
-        assertEquals(HeroRelationType.FRIEND, downgraded.type)
+        assertEquals(RelationType.FRIEND, downgraded.type)
         assertTrue(
             contestWon.commands.filterIsInstance<SetRelationCommand>().any {
-                it.pair == HeroPair.of(suitor, crush) && it.relationType == HeroRelationType.FRIEND
+                it.pair == HeroPair.of(suitor, crush) && it.relationType == RelationType.FRIEND
             },
         )
 
@@ -149,7 +149,7 @@ class LoveRivalDecisionHandlerTest {
             relationships = mapOf(
                 HeroPair.of(HeroId("hero_npc2"), HeroId("s1")) to Relationship(
                     pair = HeroPair.of(HeroId("hero_npc2"), HeroId("s1")),
-                    type = HeroRelationType.SWORN_SIBLING,
+                    type = RelationType.SWORN_BOND,
                 ),
             ),
             gameDay = 1000,

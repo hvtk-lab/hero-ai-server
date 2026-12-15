@@ -1,9 +1,9 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.decay
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
@@ -97,12 +97,14 @@ class MonthlyDecayProcessor(
         const val ANNUAL_DECAY_RATE = 0.05
         const val MIN_METRIC_MONTHLY_DECAY = 1
 
-        private val protectedRelations: Set<HeroRelationType> = setOf(
-            HeroRelationType.SWORN_SIBLING,
-            HeroRelationType.SPOUSE,
-            HeroRelationType.PARENT,
-            HeroRelationType.CHILD,
-            HeroRelationType.SIBLING,
+        private val protectedRelations: Set<RelationType> = setOf(
+            RelationType.SWORN_BOND,
+            RelationType.SPOUSE,
+            RelationType.FATHER,
+            RelationType.MOTHER,
+            RelationType.CHILDREN,
+            RelationType.BROTHER,
+            RelationType.SISTER,
         )
     }
 }

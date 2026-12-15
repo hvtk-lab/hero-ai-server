@@ -1,6 +1,6 @@
 package io.github.hvtklab.heroai.server.domain.social.model
 
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 
 object OfficerProficiencyClassifier {
     private val statThresholds = intArrayOf(40, 55, 70, 85)

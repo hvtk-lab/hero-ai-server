@@ -1,14 +1,14 @@
 package io.github.hvtklab.heroai.server.domain.social.model
 
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 
 data class Relationship(
     val pair: HeroPair,
-    val type: HeroRelationType = HeroRelationType.STRANGER,
+    val type: RelationType = RelationType.STRANGER,
     val metrics: RelationMetrics = RelationMetrics(),
     val compatibility: CompatibilityScores = CompatibilityScores(),
     val lastInteractionDay: Int = 0,
@@ -31,27 +31,27 @@ internal object FriendshipStages {
         else -> 0
     }
 
-    fun stageForPoints(points: Int): HeroRelationType = when {
-        points >= CLOSE_FRIEND_THRESHOLD -> HeroRelationType.CLOSE_FRIEND
-        points >= FRIEND_THRESHOLD -> HeroRelationType.FRIEND
-        points >= ACQUAINTANCE_THRESHOLD -> HeroRelationType.ACQUAINTANCE
-        else -> HeroRelationType.STRANGER
+    fun stageForPoints(points: Int): RelationType = when {
+        points >= FRIEND_THRESHOLD -> RelationType.FRIEND
+        points >= ACQUAINTANCE_THRESHOLD -> RelationType.ACQUAINTED
+        else -> RelationType.STRANGER
     }
 
-    fun isMutableFriendshipStage(type: HeroRelationType): Boolean = when (type) {
-        HeroRelationType.STRANGER,
-        HeroRelationType.ACQUAINTANCE,
-        HeroRelationType.FRIEND,
-        HeroRelationType.CLOSE_FRIEND,
+    fun isMutableFriendshipStage(type: RelationType): Boolean = when (type) {
+        RelationType.STRANGER,
+        RelationType.ACQUAINTED,
+        RelationType.FRIEND,
         -> true
 
-        HeroRelationType.SWORN_SIBLING,
-        HeroRelationType.LOVER,
-        HeroRelationType.SPOUSE,
-        HeroRelationType.PARENT,
-        HeroRelationType.CHILD,
-        HeroRelationType.SIBLING,
-        HeroRelationType.RIVAL,
+        RelationType.SWORN_BOND,
+        RelationType.LOVER,
+        RelationType.SPOUSE,
+        RelationType.FATHER,
+        RelationType.MOTHER,
+        RelationType.CHILDREN,
+        RelationType.BROTHER,
+        RelationType.SISTER,
+        RelationType.HOSTILE,
         -> false
     }
 

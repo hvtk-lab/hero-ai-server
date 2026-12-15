@@ -1,13 +1,13 @@
 package io.github.hvtklab.heroai.server.service
 
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncResponse
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
+import io.github.hvtklab.heroai.contract.session.ServerSyncSessionResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
-import io.github.hvtklab.heroai.contract.dashboard.ServerStatusDto
+import io.github.hvtklab.heroai.contract.session.ServerStatusDto
 import io.github.hvtklab.heroai.server.domain.campaign.CampaignKeyHasher
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
@@ -62,7 +62,7 @@ class SessionService(
      * Complexity: Time `O(log M + log R + log Q + K_rev)` on rewind (indexed SQLite range updates across
      * `K_rev` future rows); `O(log C)` when advancing forward (`C` = campaigns).
      */
-    suspend fun syncSession(request: SessionSyncRequest): SessionSyncResponse {
+    suspend fun syncSession(request: BridgeSyncSessionRequest): ServerSyncSessionResponse {
         if (request.schemaVersion != PROTOCOL_VERSION) throw BridgeSessionConflict("unsupported_protocol")
         val key = CampaignKeyHasher.hash(request.campaign)
         val incomingDay = request.currentDate.gameDay
@@ -78,7 +78,7 @@ class SessionService(
                 if (epoch <= 0) throw BridgeSessionConflict("invalid_epoch")
                 if (active != null && epoch <= active.epoch) {
                     if (epoch == active.epoch && key.value == active.campaignKey) {
-                        return@inTransaction SessionSyncResponse(key, active.rewoundFromDay, active.serverVersion, epoch)
+                        return@inTransaction ServerSyncSessionResponse(key, active.rewoundFromDay, active.serverVersion, epoch)
                     }
                     throw BridgeSessionConflict("stale_session", active.epoch)
                 }
@@ -148,7 +148,7 @@ class SessionService(
                 ))
             }
             upsertMs = nanosToMs(nanoTime() - upsertStartNs)
-            SessionSyncResponse(key, rewoundFromDay, serverVersion, epoch)
+            ServerSyncSessionResponse(key, rewoundFromDay, serverVersion, epoch)
         }
         val totalMs = nanosToMs(nanoTime() - syncStartNs)
         if (totalMs >= slowSyncThresholdMs) {

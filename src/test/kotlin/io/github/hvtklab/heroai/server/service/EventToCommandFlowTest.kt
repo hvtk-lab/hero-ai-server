@@ -1,18 +1,18 @@
 package io.github.hvtklab.heroai.server.service
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.BridgeCommandAckRequest
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.BattleEndedEvent
-import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncResponse
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
+import io.github.hvtklab.heroai.contract.session.ServerSyncSessionResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroRef
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -79,7 +79,7 @@ class EventToCommandFlowTest {
                 birthYear = 155,
             )
             val sync1 = sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = campaignRef,
                     currentDate = GameDate(190, 5, 1),
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -89,7 +89,7 @@ class EventToCommandFlowTest {
             // 7 consecutive wins with the same pair -> battleCompat capped at +18 (7 * 3 = 21 -> 18)
             repeat(7) { idx ->
                 val result = eventService.ingest(
-                    BridgeEventBatchRequest(
+                    BridgeSendEventsRequest(
                         campaignKey = sync1.campaignKey,
                         events = listOf(
                             BattleEndedEvent(
@@ -122,7 +122,7 @@ class EventToCommandFlowTest {
             assertIs<ShowNotificationCommand>(batch1.commands[1])
 
             val acked = commandQueueService.ack(
-                BridgeCommandAckRequest(
+                BridgeAckCommandsRequest(
                     campaignKey = sync1.campaignKey,
                     commandIds = batch1.commands.map { it.commandId },
                 ),
@@ -132,14 +132,14 @@ class EventToCommandFlowTest {
 
             // Advance to future date and ingest another battle without acking yet
             sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = campaignRef,
                     currentDate = GameDate(190, 8, 10),
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
                 ),
             )
             eventService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(
                         BattleEndedEvent(
@@ -155,7 +155,7 @@ class EventToCommandFlowTest {
 
             // Rewind before month 8 -> Chibi memory, social pair, and pending commands are soft-reverted
             val rewind = sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = campaignRef,
                     currentDate = GameDate(190, 6, 1),
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -169,7 +169,7 @@ class EventToCommandFlowTest {
             // DayTick +7 days triggers weekly province social interaction
             val prov = ProvinceId("prov_yan")
             val dayTickAck = eventService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(
                         DayTickEvent(
@@ -203,7 +203,7 @@ class EventToCommandFlowTest {
 
         // Follow-up +4 days (190-06-22 = +21 from start) triggers the next 7-day step at +21
         eventService.ingest(
-            BridgeEventBatchRequest(
+            BridgeSendEventsRequest(
                 campaignKey = sync.campaignKey,
                 events = listOf(DayTickEvent(date = GameDate(190, 6, 22), heroes = heroes)),
             ),
@@ -234,7 +234,7 @@ class EventToCommandFlowTest {
         assertTrue(pending.size > 1)
         assertEquals(1, db.pendingCommandDao().markAcked(key, listOf(pending.first().commandId), destination))
         sessions.syncSession(
-            SessionSyncRequest(
+            BridgeSyncSessionRequest(
                 campaign = campaign,
                 currentDate = GameDate(190, 6, 11),
                 playerHero = HeroRef(campaign.playerId, "Cao Cao"),
@@ -250,7 +250,7 @@ class EventToCommandFlowTest {
         val sessions: SessionService,
         val eventService: EventIngestionService,
         val campaign: CampaignRef,
-        val sync: SessionSyncResponse,
+        val sync: ServerSyncSessionResponse,
         val heroes: List<HeroSnapshot>,
     )
 
@@ -295,7 +295,7 @@ class EventToCommandFlowTest {
             )
             val startDate = GameDate(190, 6, 1)
             val sync = sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = campaignRef,
                     currentDate = startDate,
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -315,7 +315,7 @@ class EventToCommandFlowTest {
 
             // Jump +17 days (190-06-18): catches up +7 (06-08) and +14 (06-15), keeping phase at +14
             eventService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(DayTickEvent(date = GameDate(190, 6, 18), heroes = heroes)),
                 ),
