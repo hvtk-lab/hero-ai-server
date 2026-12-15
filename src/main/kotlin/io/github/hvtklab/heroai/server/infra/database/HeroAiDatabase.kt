@@ -1,5 +1,6 @@
 package io.github.hvtklab.heroai.server.infra.database
 
+import androidx.room3.AutoMigration
 import androidx.room3.ColumnTypeConverters
 import androidx.room3.Database
 import androidx.room3.Room
@@ -13,6 +14,7 @@ import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
+import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
@@ -21,6 +23,7 @@ import io.github.hvtklab.heroai.server.infra.database.entity.MemoryFtsEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -35,9 +38,13 @@ import kotlinx.coroutines.Dispatchers
         PendingCommandEntity::class,
         PendingChoiceEntity::class,
         BridgeSessionEntity::class,
+        PlayerCrushEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
+    autoMigrations = [
+        AutoMigration(from = 4, to = 5),
+    ],
 )
 @ColumnTypeConverters(RelationTypeConverters::class)
 abstract class HeroAiDatabase : RoomDatabase() {
@@ -47,6 +54,7 @@ abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun pendingCommandDao(): PendingCommandDao
     abstract fun pendingChoiceDao(): PendingChoiceDao
     abstract fun bridgeSessionDao(): BridgeSessionDao
+    abstract fun playerCrushDao(): PlayerCrushDao
 }
 
 private val migration1To2 = object : Migration(1, 2) {

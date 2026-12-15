@@ -35,6 +35,7 @@ import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
+import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
@@ -81,6 +82,7 @@ class EventIngestionService(
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
     private val bridgeSessionDao: BridgeSessionDao? = null,
     private val socialSettingsStore: SocialSettingsStore? = null,
+    private val playerCrushDao: PlayerCrushDao? = null,
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
@@ -265,11 +267,13 @@ class EventIngestionService(
         val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
         } else emptyList()
+        val markedCrushes = if (tick.needsChoices && playerCrushDao != null) {
+            playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
+        } else emptySet()
         val afterLoadNs = nanoTime()
 
-        val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices)
+        val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices, markedCrushes)
         val afterEvalNs = nanoTime()
-
         val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
         val nextSocialGameDay = diff.nextSocialGameDay
         val nextDecayMonthIndex = diff.nextDecayMonthIndex

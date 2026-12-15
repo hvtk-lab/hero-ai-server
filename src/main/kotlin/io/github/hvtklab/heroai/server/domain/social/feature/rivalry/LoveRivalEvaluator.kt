@@ -8,6 +8,7 @@ import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
+import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.compatibility.CompatibilityCalculator
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.MonthlyRound
@@ -29,10 +30,10 @@ internal object LoveRivalEvaluator {
     ): Outcome = with(round) {
         val playerHero = round.playerHero ?: return Outcome.NO_RIVAL
         val rivalAndCrush = when {
-            isPlayerSharedCrush(target, playerHero, working) ->
+            isPlayerSharedCrush(target, playerHero, working, markedCrushes) ->
                 suitor to target
 
-            isPlayerSharedCrush(suitor, playerHero, working) ->
+            isPlayerSharedCrush(suitor, playerHero, working, markedCrushes) ->
                 target to suitor
 
             else -> null
@@ -80,6 +81,14 @@ internal object LoveRivalEvaluator {
                             fallbackText = "Challenge in ${contest.modeLabel}",
                         ),
                         LocalizedText("social.rival.choice.bless", fallbackText = "Bless their union"),
+                        LocalizedText(
+                            "social.rival.choice.reject",
+                            params = mapOf(
+                                "suitor" to HeroParam(rival.heroId, rival.name),
+                                "crush" to HeroParam(crush.heroId, crush.name),
+                            ),
+                            fallbackText = "Reject proposal",
+                        ),
                     ),
                 )
                 pendingChoices += PendingChoiceContext.LoveRival(
@@ -196,14 +205,15 @@ internal object LoveRivalEvaluator {
         target: HeroSnapshot,
         playerHero: HeroSnapshot,
         relationships: Map<HeroPair, Relationship>,
+        markedCrushes: Set<HeroId>,
     ): Boolean {
+        if (target.heroId in markedCrushes || target.isPlayerCrush) return true
         if (playerHero.gender == HeroGender.UNKNOWN ||
             target.gender == HeroGender.UNKNOWN ||
             playerHero.gender == target.gender
         ) {
             return false
         }
-        if (target.isPlayerCrush) return true
         if (target.nativePlayerMetrics.total >= BondRules.CONFESSION_MIN_POINTS) return true
         if (target.playerRelation == RelationType.LOVER ||
             (target.playerRelation == RelationType.FRIEND &&

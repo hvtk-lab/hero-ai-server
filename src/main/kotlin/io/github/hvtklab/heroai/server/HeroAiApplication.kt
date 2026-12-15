@@ -48,6 +48,7 @@ fun main(args: Array<String>) {
         socialSettingsStore = socialSettingsStore,
         pendingChoiceDao = database.pendingChoiceDao(),
         bridgeSessionDao = database.bridgeSessionDao(),
+        playerCrushDao = database.playerCrushDao(),
     )
     val commandQueueService = CommandQueueService(
         pendingCommandDao = database.pendingCommandDao(),
@@ -57,6 +58,7 @@ fun main(args: Array<String>) {
     )
     val socialOverviewService = SocialOverviewService(
         sessionService, database.bridgeSessionDao(), database.relationshipDao(), database.memoryDao(), transactionRunner,
+        database.playerCrushDao(),
     )
     val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
         heroAiModule(

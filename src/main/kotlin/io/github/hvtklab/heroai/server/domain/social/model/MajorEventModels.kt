@@ -125,6 +125,7 @@ internal class MonthlyRound(
     val playerHeroId: HeroId?,
     activePendingChoices: List<PendingChoiceContext>,
     val nextCommandId: () -> CommandId,
+    val markedCrushes: Set<HeroId> = emptySet(),
 ) {
     val heroes = event.heroes
     val heroById = heroes.associateBy { it.heroId }

@@ -83,7 +83,8 @@ class LoveRivalEvaluatorTest {
 
         val result = evaluate(emptyList())
         val prompt = assertIs<PromptPlayerChoiceCommand>(result.commands.single())
-        assertEquals(3, prompt.choices.size)
+        assertEquals(4, prompt.choices.size)
+        assertEquals("social.rival.choice.reject", prompt.choices[3].templateKey)
         val ctx = assertIs<PendingChoiceContext.LoveRival>(result.pendingChoices.single())
         assertEquals(RivalContestMode.DUEL, ctx.contestMode)
         assertEquals(suitor.heroId, ctx.suitorId)
@@ -93,5 +94,76 @@ class LoveRivalEvaluatorTest {
         assertEquals(emptyList(), duplicate.commands)
         // Two candidates per pass, including the native player bond. Shuffle only, no nextInt(100).
         assertEquals(listOf(2, 2), draws)
+    }
+
+    @Test
+    fun playerMarkedCrushInterceptsEvenWithZeroFavorAndUnknownPlayerGender() {
+        var seq = 0
+        val processor = MonthlyMajorEventsProcessor(
+            random = object : Random() {
+                override fun nextBits(bitCount: Int): Int = error("Unexpected random draw")
+                override fun nextInt(until: Int): Int = 0
+            },
+            nextCommandId = { CommandId("cmd-${++seq}") },
+        )
+        val faction = FactionId("han")
+        val player = HeroSnapshot(
+            heroId = HeroId("hero_player"),
+            name = "Player",
+            factionId = faction,
+            gender = HeroGender.UNKNOWN,
+            age = 25,
+            stats = HeroStats(valor = 90),
+        )
+        val suitor = HeroSnapshot(
+            heroId = HeroId("hero_lubu"),
+            name = "Lu Bu",
+            factionId = faction,
+            gender = HeroGender.MALE,
+            age = 28,
+            stats = HeroStats(valor = 100),
+            traits = listOf("LikeWine"),
+        )
+        val crush = HeroSnapshot(
+            heroId = HeroId("hero_diaochan"),
+            name = "Diao Chan",
+            factionId = faction,
+            gender = HeroGender.FEMALE,
+            age = 20,
+            isCivil = true,
+            stats = HeroStats(intelligence = 88, charm = 98),
+            traits = listOf("LikeWine"),
+            nativePlayerMetrics = RelationMetrics(),
+            playerRelation = RelationType.STRANGER,
+        )
+        val rivalPair = HeroPair.of(suitor.heroId, crush.heroId)
+        val relationships = mapOf(
+            rivalPair to Relationship(
+                pair = rivalPair,
+                type = RelationType.FRIEND,
+                metrics = RelationMetrics(favor = 900),
+                compatibility = DynamicCompatibility(social = 4),
+            ),
+        )
+
+        val unmarked = processor.process(
+            event = DayTickEvent(GameDate(192, 3, 1), listOf(player, suitor, crush)),
+            existingRelationships = relationships,
+            playerHeroId = player.heroId,
+            markedCrushes = emptySet(),
+        )
+        assertEquals(0, unmarked.pendingChoices.size)
+
+        val marked = processor.process(
+            event = DayTickEvent(GameDate(192, 4, 1), listOf(player, suitor, crush)),
+            existingRelationships = relationships,
+            playerHeroId = player.heroId,
+            markedCrushes = setOf(crush.heroId),
+        )
+        val prompt = assertIs<PromptPlayerChoiceCommand>(marked.commands.single())
+        assertEquals(4, prompt.choices.size)
+        val ctx = assertIs<PendingChoiceContext.LoveRival>(marked.pendingChoices.single())
+        assertEquals(crush.heroId, ctx.crushId)
+        assertEquals(suitor.heroId, ctx.suitorId)
     }
 }

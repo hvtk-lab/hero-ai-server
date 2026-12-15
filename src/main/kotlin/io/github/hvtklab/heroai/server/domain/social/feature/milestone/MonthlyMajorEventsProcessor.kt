@@ -40,8 +40,9 @@ class MonthlyMajorEventsProcessor(
         playerHeroId: HeroId?,
         activePendingChoices: List<PendingChoiceContext> = emptyList(),
         playerBondsSynced: Boolean = false,
+        markedCrushes: Set<HeroId> = emptySet(),
     ): MonthlyMajorEventsResult {
-        val round = MonthlyRound(event, existingRelationships, playerHeroId, activePendingChoices, nextCommandId)
+        val round = MonthlyRound(event, existingRelationships, playerHeroId, activePendingChoices, nextCommandId, markedCrushes)
         val romance = RomanceEligibility(random, settings?.maxRomanceAgeGap ?: SocialSettings.DEFAULT_ROMANCE_AGE_GAP)
         val sworn = SwornBrotherhoodHandler(random, settings?.maxSwornSiblings ?: maxSwornSiblings)
         val working = round.working

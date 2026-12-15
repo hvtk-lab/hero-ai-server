@@ -2,12 +2,14 @@ package io.github.hvtklab.heroai.server.domain.social.feature.rivalry
 
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
@@ -156,5 +158,68 @@ class LoveRivalDecisionHandlerTest {
             monthIndex = 2000,
         )
         assertTrue(blockedByCustomNpcCap.updatedRelationships.isEmpty())
+    }
+
+    @Test
+    fun loveRivalRejectChoiceBlocksSuitorSetsCooldownAndRecordsMemoryAndNotification() {
+        var seq = 0
+        val processor = PlayerDecisionProcessor(
+            random = Random(1),
+            nextCommandId = { CommandId("cmd-${++seq}") },
+        )
+        val player = HeroId("hero_player")
+        val suitor = HeroId("hero_lubu")
+        val crush = HeroId("hero_diaochan")
+        val pair = HeroPair.of(suitor, crush)
+
+        for (isMarriage in listOf(false, true)) {
+            val initialType = if (isMarriage) RelationType.LOVER else RelationType.FRIEND
+            val rivalCtx = PendingChoiceContext.LoveRival(
+                commandId = CommandId("cmd_reject_$isMarriage"),
+                suitorId = suitor,
+                suitorName = "Lu Bu",
+                crushId = crush,
+                crushName = "Diao Chan",
+                isMarriage = isMarriage,
+                pairPoints = 1050,
+                totalCompat = 20,
+                contestMode = RivalContestMode.DUEL,
+                contestModeLabel = "Duel",
+                playerContestScore = 500,
+                suitorContestScore = 900,
+                playerBaseCompat = 10,
+                playerCrushFavor = 0,
+            )
+
+            val rejected = processor.process(
+                context = rivalCtx,
+                choiceIndex = 3,
+                playerHeroId = player,
+                relationships = mapOf(
+                    pair to Relationship(
+                        pair = pair,
+                        type = initialType,
+                        metrics = RelationMetrics(favor = 1050),
+                    ),
+                ),
+                gameDay = 1000,
+                monthIndex = 2000,
+            )
+
+            assertTrue(rejected.resolved)
+            assertTrue(rejected.commands.filterIsInstance<SetRelationCommand>().isEmpty())
+            val updated = rejected.updatedRelationships.single()
+            assertEquals(initialType, updated.type)
+            assertEquals(2000 + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
+            assertEquals(1000, updated.lastInteractionDay)
+
+            val notice = rejected.commands.filterIsInstance<ShowNotificationCommand>().single()
+            assertEquals("social.rival.rejected.title", notice.title.templateKey)
+            assertEquals("social.rival.rejected.body", notice.message.templateKey)
+
+            val memory = rejected.memories.single()
+            assertEquals("journal.rival_rejected", memory.content.templateKey)
+            assertEquals(listOf(player, suitor, crush), memory.participantIds)
+        }
     }
 }
