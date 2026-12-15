@@ -7,7 +7,11 @@ import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import kotlin.math.roundToInt
 
 internal object MarriageHandler : RomanceHandler(HeroRelationType.SPOUSE) {
-    override fun eligible(points: Int, compatibility: Int) = points >= 1000 && compatibility >= 20
+    override fun eligible(points: Int, compatibility: Int) =
+        BondRules.MARRIAGE_NPC.isMet(points, compatibility)
+
+    override fun eligibleForPlayer(points: Int, compatibility: Int) =
+        BondRules.MARRIAGE_PLAYER.isMet(points, compatibility)
 
     override fun chance(points: Int, compatibility: Int, charmRatio: Double) =
         (100.0 * (points + compatibility * 10.0 - 1300.0) / 300.0 * charmRatio).roundToInt().coerceIn(0, 100)
