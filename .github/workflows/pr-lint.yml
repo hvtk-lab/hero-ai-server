@@ -1,0 +1,14 @@
+name: PR Lint
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, labeled, unlabeled, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-lint:
+    uses: hvtk-lab/.github/.github/workflows/pr-lint.yml@main
+    with:
+      require_changelog_label: true
