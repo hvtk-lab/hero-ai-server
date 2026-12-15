@@ -44,6 +44,36 @@ internal class LoveRivalDecisionHandler(
         val memories = mutableListOf<MajorEventMemory>()
 
         when (choiceIndex) {
+            3 -> {
+                updatedRelationships += suitorCrushRel.copy(
+                    cooldownUntilMonthIndex = monthIndex + BondRules.REJECTION_COOLDOWN_MONTHS,
+                    lastInteractionDay = gameDay,
+                )
+                commands += ShowNotificationCommand(
+                    commandId = nextCommandId(),
+                    title = LocalizedText("social.rival.rejected.title", fallbackText = "Proposal Rejected"),
+                    message = LocalizedText(
+                        templateKey = "social.rival.rejected.body",
+                        params = mapOf(
+                            "suitor" to HeroParam(context.suitorId, context.suitorName),
+                            "crush" to HeroParam(context.crushId, context.crushName),
+                        ),
+                        fallbackText = "You rejected ${context.suitorName}'s pursuit of ${context.crushName}.",
+                    ),
+                    importance = NotificationImportance.DEFAULT,
+                    subjectHeroId = context.crushId,
+                )
+                memories += MajorEventMemory(
+                    category = MemoryCategory.ROMANCE,
+                    content = JournalMessages.rivalRejected(
+                        suitor = HeroParam(context.suitorId, context.suitorName),
+                        crush = HeroParam(context.crushId, context.crushName),
+                    ),
+                    cityId = context.cityId,
+                    participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                )
+            }
+
             2 -> {
                 val suitorDelta = RelationMetrics(favor = 100, respect = 50)
                 val crushDelta = RelationMetrics(favor = 60, respect = 30)
@@ -150,7 +180,7 @@ internal class LoveRivalDecisionHandler(
                 }
             }
 
-            else -> {
+            0 -> {
                 val playerScore = context.playerCrushFavor + context.playerBaseCompat * 8
                 val suitorScore = context.pairPoints + context.totalCompat * 8
                 if (playerScore >= suitorScore) {

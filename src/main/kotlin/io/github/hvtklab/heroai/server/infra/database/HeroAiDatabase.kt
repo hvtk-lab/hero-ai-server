@@ -12,6 +12,7 @@ import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
+import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
@@ -20,6 +21,7 @@ import io.github.hvtklab.heroai.server.infra.database.entity.MemoryFtsEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -34,8 +36,9 @@ import kotlinx.coroutines.Dispatchers
         PendingCommandEntity::class,
         PendingChoiceEntity::class,
         BridgeSessionEntity::class,
+        PlayerCrushEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class HeroAiDatabase : RoomDatabase() {
@@ -45,6 +48,7 @@ abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun pendingCommandDao(): PendingCommandDao
     abstract fun pendingChoiceDao(): PendingChoiceDao
     abstract fun bridgeSessionDao(): BridgeSessionDao
+    abstract fun playerCrushDao(): PlayerCrushDao
 }
 
 private val migration1To2 = object : Migration(1, 2) {
@@ -73,13 +77,24 @@ private val migration3To4 = object : Migration(3, 4) {
     }
 }
 
+private val migration4To5 = object : Migration(4, 5) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+            """CREATE TABLE IF NOT EXISTS player_crushes (
+                campaign_key TEXT NOT NULL, hero_id TEXT NOT NULL, created_at_epoch_ms INTEGER NOT NULL,
+                PRIMARY KEY(campaign_key, hero_id)
+            )""",
+        )
+    }
+}
+
 fun openHeroAiDatabase(dbPath: String): HeroAiDatabase {
     val dbFile = File(dbPath)
     dbFile.parentFile?.mkdirs()
 
     return Room.databaseBuilder<HeroAiDatabase>(name = dbFile.absolutePath)
         .setDriver(BundledSQLiteDriver())
-        .addMigrations(migration1To2, migration2To3, migration3To4)
+        .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()

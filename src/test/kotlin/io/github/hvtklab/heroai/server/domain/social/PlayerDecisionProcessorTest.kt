@@ -87,17 +87,19 @@ class PlayerDecisionProcessorTest {
         )
 
         // Out-of-bounds choiceIndex is ignored safely and marked unresolved
-        val invalid = processor.process(
-            context = rivalCtx,
-            choiceIndex = 99,
-            playerHeroId = player,
-            relationships = emptyMap(),
-            gameDay = 1000,
-            monthIndex = 2000,
-        )
-        assertFalse(invalid.resolved)
-        assertTrue(invalid.updatedRelationships.isEmpty())
-        assertTrue(invalid.commands.isEmpty())
+        for (outOfBounds in listOf(-1, 4, 99)) {
+            val invalid = processor.process(
+                context = rivalCtx,
+                choiceIndex = outOfBounds,
+                playerHeroId = player,
+                relationships = emptyMap(),
+                gameDay = 1000,
+                monthIndex = 2000,
+            )
+            assertFalse(invalid.resolved)
+            assertTrue(invalid.updatedRelationships.isEmpty())
+            assertTrue(invalid.commands.isEmpty())
+        }
 
         // Player has unlimited sworn siblings, so accepting a 4th sworn sibling succeeds
         val swornCtx = PendingChoiceContext.Proposal(

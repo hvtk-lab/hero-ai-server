@@ -27,6 +27,7 @@ internal object JournalMessages {
         RIVAL_LOST("rival_lost"),
         RIVAL_DECLINED("rival_declined"),
         RIVAL_CHOSEN("rival_chosen"),
+        RIVAL_REJECTED("rival_rejected"),
     }
 
     fun conflict(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
@@ -101,6 +102,11 @@ internal object JournalMessages {
 
     fun rivalChosen(suitor: HeroParam, crush: HeroParam) = text(
         Template.RIVAL_CHOSEN, "${crush.fallbackName} chose ${suitor.fallbackName}.",
+        "suitor" to suitor, "crush" to crush,
+    )
+
+    fun rivalRejected(suitor: HeroParam, crush: HeroParam) = text(
+        Template.RIVAL_REJECTED, "You rejected ${suitor.fallbackName}'s pursuit of ${crush.fallbackName}.",
         "suitor" to suitor, "crush" to crush,
     )
 

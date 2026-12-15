@@ -28,7 +28,12 @@ import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import io.github.hvtklab.heroai.server.service.CommandQueueService
 import io.github.hvtklab.heroai.server.service.EventIngestionService
+import io.github.hvtklab.heroai.server.service.PlayerCrushStatusDto
+import io.github.hvtklab.heroai.server.service.PlayerCrushesDto
 import io.github.hvtklab.heroai.server.service.SessionService
+import io.github.hvtklab.heroai.server.service.SetPlayerCrushRequest
+import io.github.hvtklab.heroai.server.service.SocialJournalDto
+import io.github.hvtklab.heroai.server.service.SocialOverviewService
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.put
@@ -43,6 +48,7 @@ import java.nio.file.Files
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -181,6 +187,109 @@ class ServerRoutesTest {
                 journal.map { it.gameDay }.filter { it > syncReq.currentDate.gameDay }.sorted())
             val commands = client.get("/api/v1/commands?campaignKey=${syncDto.campaignKey.value}")
             assertTrue(ContractJson.decodeFromString<ServerCommandBatchResponse>(commands.bodyAsText()).commands.isNotEmpty())
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun socialCrushesAndLookupEndpointsSupportMarkingAndUnmarkingCrushes() = testApplication {
+        val tempDir = Files.createTempDirectory("hero-ai-crushes-route-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+            )
+            val eventIngestionService = EventIngestionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                battleBondProcessor = BattleBondProcessor(random = Random(1)),
+                dailySocialProcessor = DailySocialProcessor(random = Random(1)),
+                monthlyDecayProcessor = MonthlyDecayProcessor(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                playerCrushDao = db.playerCrushDao(),
+            )
+            val commandQueueService = CommandQueueService(
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                campaignDao = db.campaignDao(),
+            )
+            val socialOverviewService = SocialOverviewService(
+                sessionService = sessionService,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                relationshipDao = db.relationshipDao(),
+                memoryDao = db.memoryDao(),
+                transactionRunner = tx,
+                playerCrushDao = db.playerCrushDao(),
+            )
+            application {
+                heroAiModule(
+                    sessionService, eventIngestionService, commandQueueService,
+                    socialOverviewService = socialOverviewService,
+                )
+            }
+
+            val syncReq = SessionSyncRequest(
+                campaign = CampaignRef(HeroId("hero_caocao"), ScenarioId("scenario_190"), "Cao Cao", 155),
+                currentDate = GameDate(190, 3, 15),
+                playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
+                sessionEpoch = 1L,
+            )
+            val syncDto = ContractJson.decodeFromString<SessionSyncResponse>(
+                client.post("/api/v1/session/sync") {
+                    contentType(ContentType.Application.Json)
+                    setBody(ContractJson.encodeToString(syncReq))
+                }.bodyAsText(),
+            )
+
+            val missingQuery = client.get("/api/v1/social/crushes")
+            assertEquals(HttpStatusCode.BadRequest, missingQuery.status)
+
+            val crushesEmpty = client.get("/api/v1/social/crushes?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1")
+            assertEquals(HttpStatusCode.OK, crushesEmpty.status)
+            assertEquals(emptyList(), ContractJson.decodeFromString<PlayerCrushesDto>(crushesEmpty.bodyAsText()).crushHeroIds)
+
+            val selfCrush = client.put("/api/v1/social/crushes?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(SetPlayerCrushRequest("hero_caocao", true)))
+            }
+            assertEquals(HttpStatusCode.BadRequest, selfCrush.status)
+
+            val markCrush = client.put("/api/v1/social/crushes?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(SetPlayerCrushRequest("hero_diaochan", true)))
+            }
+            assertEquals(HttpStatusCode.OK, markCrush.status)
+            val marked = ContractJson.decodeFromString<PlayerCrushStatusDto>(markCrush.bodyAsText())
+            assertTrue(marked.isCrush)
+            assertEquals(listOf("hero_diaochan"), marked.crushHeroIds)
+
+            val lookupMarked = client.get(
+                "/api/v1/social/journal?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1&heroId=hero_diaochan",
+            )
+            assertEquals(HttpStatusCode.OK, lookupMarked.status)
+            assertTrue(ContractJson.decodeFromString<SocialJournalDto>(lookupMarked.bodyAsText()).isCrush)
+
+            val unmarkCrush = client.put("/api/v1/social/crushes?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(SetPlayerCrushRequest("hero_diaochan", false)))
+            }
+            assertEquals(HttpStatusCode.OK, unmarkCrush.status)
+            val unmarked = ContractJson.decodeFromString<PlayerCrushStatusDto>(unmarkCrush.bodyAsText())
+            assertFalse(unmarked.isCrush)
+            assertEquals(emptyList(), unmarked.crushHeroIds)
         } finally {
             db.close()
             tempDir.deleteRecursively()

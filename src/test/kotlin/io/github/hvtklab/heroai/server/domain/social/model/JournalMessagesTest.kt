@@ -34,6 +34,7 @@ class JournalMessagesTest {
             add(JournalMessages.bless(first, second))
             add(JournalMessages.rivalDeclined(first, second))
             add(JournalMessages.rivalChosen(first, second))
+            add(JournalMessages.rivalRejected(first, second))
             for (outcome in listOf(true, false)) {
                 add(JournalMessages.battle(outcome, 2, CityId("city"), "Sài Tang"))
                 add(JournalMessages.npcRomance(first, second, outcome))

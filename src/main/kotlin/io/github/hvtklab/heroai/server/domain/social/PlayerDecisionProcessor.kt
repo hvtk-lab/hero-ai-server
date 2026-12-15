@@ -50,7 +50,7 @@ class PlayerDecisionProcessor(
         }
 
         is PendingChoiceContext.LoveRival -> {
-            if (choiceIndex !in 0..2) {
+            if (choiceIndex !in 0..3) {
                 PlayerDecisionResult(resolved = false)
             } else {
                 rivals.resolve(
