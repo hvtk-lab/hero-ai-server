@@ -1,7 +1,7 @@
 [versions]
 kotlin = "2.4.0"
 ksp = "2.3.14"
-contract = "2.0.0"
+contract = "2.1.0"
 ktor = "3.6.2"
 room3 = "3.0.3"
 sqlite = "2.7.1"
@@ -25,7 +25,7 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
 
-# Single contract module in v2.0.0
+# Single contract module in v2.x
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
