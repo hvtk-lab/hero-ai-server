@@ -1,0 +1,275 @@
+package io.github.hvtklab.heroai.server.service
+
+import io.github.hvtklab.heroai.contract.ContractJson
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
+import io.github.hvtklab.heroai.contract.common.CampaignRef
+import io.github.hvtklab.heroai.contract.common.GameDate
+import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.common.id.ScenarioId
+import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
+import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
+
+class SocialOverviewServiceTest {
+    private val playerId = HeroId("hero_player")
+    private val targetId = HeroId("hero_diaochan")
+
+    @Test
+    fun journalReturnsNpcRelationshipsEvenWhenPlayerHasNoBondOrStrangerOnly() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-social-overview-npc-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+            )
+            val overviewService = SocialOverviewService(
+                sessionService = sessionService,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                relationshipDao = db.relationshipDao(),
+                memoryDao = db.memoryDao(),
+                transactionRunner = tx,
+                playerCrushDao = db.playerCrushDao(),
+            )
+
+            val sync = sessionService.syncSession(
+                BridgeSyncSessionRequest(
+                    campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(playerId, "Player"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey.value
+            db.bridgeSessionDao().upsert(
+                db.bridgeSessionDao().requireSession(1L, key).copy(
+                    latestRosterJson = ContractJson.encodeToString(
+                        mapOf(
+                            playerId.value to "Player",
+                            targetId.value to "Diao Chan",
+                            "hero_lubu" to "Lu Bu",
+                            "hero_wangyun" to "Wang Yun",
+                        ),
+                    ),
+                ),
+            )
+
+            db.relationshipDao().upsertAll(
+                listOf(
+                    // Player <-> Target is STRANGER -> must be excluded
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = playerId.value,
+                        gameDay = 10,
+                        favor = 20,
+                        relationType = RelationType.STRANGER,
+                    ),
+                    // NPC <-> NPC bonds
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "hero_lubu",
+                        gameDay = 10,
+                        favor = 400,
+                        respect = 200,
+                        relationType = RelationType.LOVER,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "hero_wangyun",
+                        gameDay = 10,
+                        favor = 250,
+                        respect = 250,
+                        relationType = RelationType.FATHER,
+                    ),
+                ),
+            )
+            db.playerCrushDao().upsert(PlayerCrushEntity(key, targetId.value, 1_000L))
+
+            val journal = overviewService.journal(key, 1L, targetId)
+            assertTrue(journal.isCrush)
+            assertEquals(listOf(targetId), journal.crushHeroIds)
+            assertEquals(listOf("hero_lubu", "hero_wangyun"), journal.relationships.map { it.heroB.heroId.value })
+            assertEquals(listOf("Lu Bu", "Wang Yun"), journal.relationships.map { it.heroB.name })
+            assertTrue(overviewService.journal(key, 1L, null).relationships.isEmpty())
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun journalOrdersPlayerFirstThenMajorBondsThenRemainingTiesByScoreDescending() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-social-overview-order-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+            )
+            val overviewService = SocialOverviewService(
+                sessionService = sessionService,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                relationshipDao = db.relationshipDao(),
+                memoryDao = db.memoryDao(),
+                transactionRunner = tx,
+                playerCrushDao = db.playerCrushDao(),
+            )
+
+            val sync = sessionService.syncSession(
+                BridgeSyncSessionRequest(
+                    campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(playerId, "Player"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey.value
+
+            db.relationshipDao().upsertAll(
+                listOf(
+                    // Tier 0: Player <-> Target even with low ACQUAINTANCE score
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = playerId.value,
+                        gameDay = 10,
+                        favor = 110,
+                        relationType = RelationType.ACQUAINTED,
+                    ),
+                    // Tier 1: Major bonds (sorted by score descending, then heroAId/heroBId ascending)
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "npc_spouse",
+                        gameDay = 10,
+                        favor = 900,
+                        relationType = RelationType.SPOUSE,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "npc_rival_b",
+                        gameDay = 10,
+                        favor = 500,
+                        relationType = RelationType.HOSTILE,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "npc_rival_a",
+                        gameDay = 10,
+                        favor = 500,
+                        relationType = RelationType.HOSTILE,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "npc_sibling",
+                        gameDay = 10,
+                        favor = 300,
+                        relationType = RelationType.BROTHER,
+                    ),
+                    // Tier 2: Remaining non-STRANGER ties (even if higher score than a major bond)
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "npc_close",
+                        gameDay = 10,
+                        favor = 700,
+                        relationType = RelationType.FRIEND,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "npc_friend",
+                        gameDay = 10,
+                        favor = 350,
+                        relationType = RelationType.FRIEND,
+                    ),
+                    // Excluded STRANGER
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "npc_stranger",
+                        gameDay = 10,
+                        favor = 50,
+                        relationType = RelationType.STRANGER,
+                    ),
+                ),
+            )
+
+            val journal = overviewService.journal(key, 1L, targetId)
+            val partners = journal.relationships.map {
+                if (it.heroA.heroId == targetId) it.heroB.heroId.value else it.heroA.heroId.value
+            }
+            assertEquals(
+                listOf(
+                    playerId.value,
+                    "npc_spouse",
+                    "npc_rival_a",
+                    "npc_rival_b",
+                    "npc_sibling",
+                    "npc_close",
+                    "npc_friend",
+                ),
+                partners,
+            )
+
+            // Self lookup (heroId == playerId) orders by major bonds first, then score descending
+            db.relationshipDao().upsertAll(
+                listOf(
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = playerId.value,
+                        heroBId = "npc_close",
+                        gameDay = 10,
+                        favor = 800,
+                        relationType = RelationType.FRIEND,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = playerId.value,
+                        heroBId = "npc_spouse",
+                        gameDay = 10,
+                        favor = 600,
+                        relationType = RelationType.SPOUSE,
+                    ),
+                ),
+            )
+            val selfJournal = overviewService.journal(key, 1L, playerId)
+            assertEquals(
+                listOf("npc_spouse", "npc_close", targetId.value),
+                selfJournal.relationships.map {
+                    if (it.heroA.heroId == playerId) it.heroB.heroId.value else it.heroA.heroId.value
+                },
+            )
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+}
