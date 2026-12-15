@@ -8,8 +8,10 @@ import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import org.slf4j.Logger
 
 @Serializable
 enum class ProposalKind {
@@ -85,12 +87,37 @@ data class MonthlyMajorEventsResult(
     val memories: List<MajorEventMemory> = emptyList(),
 )
 
+internal data class MilestoneThreshold(
+    val minPoints: Int,
+    val minCompat: Int,
+) {
+    fun isMet(points: Int, compatibility: Int): Boolean =
+        points >= minPoints && compatibility >= minCompat
+}
+
 internal object BondRules {
     const val CONFESSION_MIN_POINTS = 600
     const val CONFESSION_FAVOR_BONUS = 80
     const val MILESTONE_POINTS = 1100
     const val REJECTION_COOLDOWN_MONTHS = 3
     const val PLAYER_PROPOSAL_COOLDOWN_MONTHS = 6
+
+    private const val PLAYER_POINTS_OFFSET = 100
+    private const val PLAYER_COMPAT_OFFSET = 4
+
+    val CONFESSION_NPC = MilestoneThreshold(minPoints = CONFESSION_MIN_POINTS, minCompat = 16)
+    val CONFESSION_PLAYER = CONFESSION_NPC.forPlayer()
+
+    val SWORN_NPC = MilestoneThreshold(minPoints = 1000, minCompat = 20)
+    val SWORN_PLAYER = SWORN_NPC.forPlayer()
+
+    val MARRIAGE_NPC = MilestoneThreshold(minPoints = 1000, minCompat = 24)
+    val MARRIAGE_PLAYER = MARRIAGE_NPC.forPlayer()
+
+    private fun MilestoneThreshold.forPlayer() = MilestoneThreshold(
+        minPoints = minPoints + PLAYER_POINTS_OFFSET,
+        minCompat = minCompat + PLAYER_COMPAT_OFFSET,
+    )
 }
 
 /** Ordered output buffers and current relationships for one monthly pass. */
@@ -101,6 +128,7 @@ internal class MonthlyRound(
     activePendingChoices: List<PendingChoiceContext>,
     val nextCommandId: () -> CommandId,
     val markedCrushes: Set<HeroId> = emptySet(),
+    val log: Logger = DiagLog.social,
 ) {
     val heroes = event.heroes
     val heroById = heroes.associateBy { it.heroId }

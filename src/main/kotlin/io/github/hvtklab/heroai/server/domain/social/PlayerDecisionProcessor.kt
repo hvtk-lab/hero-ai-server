@@ -9,9 +9,11 @@ import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.PlayerDecisionResult
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.random.Random
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import org.slf4j.Logger
 
 @OptIn(ExperimentalUuidApi::class)
 class PlayerDecisionProcessor(
@@ -19,12 +21,13 @@ class PlayerDecisionProcessor(
     private val maxSwornSiblings: Int = SocialSettings.DEFAULT_MAX_SWORN_SIBLINGS,
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
     settings: SocialSettings? = null,
+    private val log: Logger = DiagLog.social,
 ) {
-    private val proposals = ProposalDecisionHandler(settings?.maxSwornSiblings ?: maxSwornSiblings, nextCommandId)
-    private val rivals = LoveRivalDecisionHandler(random, nextCommandId)
+    private val proposals = ProposalDecisionHandler(settings?.maxSwornSiblings ?: maxSwornSiblings, nextCommandId, log)
+    private val rivals = LoveRivalDecisionHandler(random, nextCommandId, log)
 
     internal fun withSettings(snapshot: SocialSettings) =
-        PlayerDecisionProcessor(random, maxSwornSiblings, nextCommandId, snapshot)
+        PlayerDecisionProcessor(random, maxSwornSiblings, nextCommandId, snapshot, log)
 
     fun process(
         context: PendingChoiceContext,
