@@ -11,6 +11,7 @@ import io.github.hvtklab.heroai.contract.dashboard.ServerStatusDto
 import io.github.hvtklab.heroai.contract.dashboard.SocialEventDto
 import io.github.hvtklab.heroai.contract.dashboard.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.dashboard.SocialRelationshipDto
+import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
@@ -161,6 +162,7 @@ class SocialOverviewService(
         HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
         relationType,
         RelationMetrics(favor, respect, gratitude, approval),
+        relationLevel = FriendshipStages.pointsToLevel(totalRelationPoints),
     )
 
     private fun MemoryEntity.toDto(): SocialEventDto {
@@ -185,6 +187,7 @@ class SocialOverviewService(
             HeroRelationType.CHILD,
             HeroRelationType.SIBLING,
             HeroRelationType.RIVAL,
+            HeroRelationType.HOSTILE,
         )
     }
 }

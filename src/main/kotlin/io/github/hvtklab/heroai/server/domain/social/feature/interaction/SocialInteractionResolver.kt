@@ -76,7 +76,12 @@ internal class SocialInteractionResolver(
         involvesPlayer: Boolean,
         partner: HeroSnapshot,
     ): SocialInteractionOutcome {
-        val updatedFavor = (relationship.metrics.favor + ARGUE_FAVOR_DELTA).coerceAtLeast(0)
+        val floor = if (relationship.metrics.favor < 0 || relationship.type == HeroRelationType.HOSTILE) {
+            MIN_NEGATIVE_FAVOR
+        } else {
+            0
+        }
+        val updatedFavor = (relationship.metrics.favor + ARGUE_FAVOR_DELTA).coerceAtLeast(floor)
         val appliedFavorDelta = updatedFavor - relationship.metrics.favor
         val delta = RelationMetrics(favor = appliedFavorDelta)
         val updatedMetrics = relationship.metrics.copy(
@@ -248,6 +253,7 @@ internal class SocialInteractionResolver(
         -> -(points / 250)
 
         HeroRelationType.RIVAL -> 15
+        HeroRelationType.HOSTILE -> 20
         HeroRelationType.ACQUAINTANCE,
         HeroRelationType.STRANGER,
         -> 0
@@ -270,6 +276,7 @@ internal class SocialInteractionResolver(
         const val HOT_TEMPERED_ARGUE_MODIFIER = 4
         const val CALM_ARGUE_MODIFIER = -2
         const val ARGUE_FAVOR_DELTA = -15
+        const val MIN_NEGATIVE_FAVOR = -900
         const val ARGUE_SOCIAL_COMPAT_DELTA = -2
 
         const val MIN_BASE_HARMONY_GAIN = 15

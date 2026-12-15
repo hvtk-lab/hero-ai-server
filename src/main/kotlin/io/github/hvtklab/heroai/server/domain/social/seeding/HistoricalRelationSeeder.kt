@@ -119,6 +119,20 @@ class HistoricalRelationSeeder {
             }
         }
 
+        HeroRelationType.HOSTILE -> {
+            if (FriendshipStages.isMutableFriendshipStage(current.type) || current.type == HeroRelationType.RIVAL) {
+                current.copy(
+                    type = HeroRelationType.HOSTILE,
+                    compatibility = current.compatibility.copy(
+                        social = minOf(current.compatibility.social, RIVAL_SOCIAL_COMPAT),
+                    ),
+                    lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
+                )
+            } else {
+                current
+            }
+        }
+
         HeroRelationType.STRANGER,
         HeroRelationType.ACQUAINTANCE,
         HeroRelationType.FRIEND,
@@ -135,7 +149,8 @@ class HistoricalRelationSeeder {
             current.type == HeroRelationType.SPOUSE ||
             current.type == HeroRelationType.PARENT ||
             current.type == HeroRelationType.CHILD ||
-            current.type == HeroRelationType.SIBLING
+            current.type == HeroRelationType.SIBLING ||
+            current.type == HeroRelationType.HOSTILE
         ) {
             return current
         }

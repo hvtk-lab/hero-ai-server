@@ -188,6 +188,14 @@ class SocialOverviewServiceTest {
                     RelationshipEntity(
                         campaignKey = key,
                         heroAId = targetId.value,
+                        heroBId = "npc_hostile",
+                        gameDay = 10,
+                        favor = -193,
+                        relationType = HeroRelationType.HOSTILE,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
                         heroBId = "npc_sibling",
                         gameDay = 10,
                         favor = 300,
@@ -233,11 +241,16 @@ class SocialOverviewServiceTest {
                     "npc_rival_a",
                     "npc_rival_b",
                     "npc_sibling",
+                    "npc_hostile",
                     "npc_close",
                     "npc_friend",
                 ),
                 partners,
             )
+            val hostileDto = journal.relationships.first { it.heroB.heroId.value == "npc_hostile" }
+            assertEquals(HeroRelationType.HOSTILE, hostileDto.relationType)
+            assertEquals(-193, hostileDto.metrics.total)
+            assertEquals(-2, hostileDto.relationLevel)
 
             // Self lookup (heroId == playerId) orders by major bonds first, then score descending
             db.relationshipDao().upsertAll(
