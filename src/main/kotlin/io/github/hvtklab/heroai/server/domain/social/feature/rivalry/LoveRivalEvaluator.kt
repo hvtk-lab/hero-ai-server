@@ -16,6 +16,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.RivalContestEvaluation
 import io.github.hvtklab.heroai.server.domain.social.model.RivalContestMode
+import io.github.hvtklab.heroai.server.logging.DiagLog
 
 internal object LoveRivalEvaluator {
     enum class Outcome { NO_RIVAL, ALREADY_PENDING, PROMPTED }
@@ -110,12 +111,45 @@ internal object LoveRivalEvaluator {
                     playerCrushFavor = playerCrushFavor,
                 )
                 pendingRivalPairs += rivalKey
+                val nextCooldown = currentMonthIndex + BondRules.REJECTION_COOLDOWN_MONTHS
                 working[relationship.pair] = relationship.copy(
-                    cooldownUntilMonthIndex = currentMonthIndex + BondRules.REJECTION_COOLDOWN_MONTHS,
+                    cooldownUntilMonthIndex = nextCooldown,
                 )
                 modifiedPairs += relationship.pair
+                log.info(
+                    DiagLog.line(
+                        "rival_prompt_queued",
+                        "commandId" to cmdId.value,
+                        "kind" to if (isMarriageStep) "MARRY" else "CONFESS",
+                        "suitorId" to rival.heroId.value,
+                        "suitorName" to rival.name,
+                        "crushId" to crush.heroId.value,
+                        "crushName" to crush.name,
+                        "effPts" to relationship.metrics.total,
+                        "totalCompat" to totalCompat,
+                        "contestMode" to contest.mode.name,
+                        "playerScore" to contest.playerContestScore,
+                        "suitorScore" to contest.suitorContestScore,
+                        "cooldownUntilMonthIndex" to nextCooldown,
+                        "involvesPlayer" to false,
+                    ),
+                )
                 return Outcome.PROMPTED
             }
+            log.info(
+                DiagLog.line(
+                    "milestone_blocked",
+                    "milestone" to if (isMarriageStep) "MARRY" else "CONFESS",
+                    "reason" to "rival_already_pending",
+                    "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                    "suitorId" to rival.heroId.value,
+                    "crushId" to crush.heroId.value,
+                    "involvesPlayer" to false,
+                    "effPts" to relationship.metrics.total,
+                    "totalCompat" to totalCompat,
+                    "cooldownUntilMonthIndex" to relationship.cooldownUntilMonthIndex,
+                ),
+            )
             return Outcome.ALREADY_PENDING
         }
 

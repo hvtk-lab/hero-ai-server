@@ -21,10 +21,13 @@ import io.github.hvtklab.heroai.server.domain.social.model.PlayerDecisionResult
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
+import io.github.hvtklab.heroai.server.logging.DiagLog
+import org.slf4j.Logger
 
 internal class ProposalDecisionHandler(
     private val maxSwornSiblings: Int,
     private val nextCommandId: () -> CommandId,
+    private val log: Logger = DiagLog.social,
 ) {
     fun resolve(
         context: PendingChoiceContext.Proposal,
@@ -40,8 +43,9 @@ internal class ProposalDecisionHandler(
         val memories = mutableListOf<MajorEventMemory>()
 
         if (!accepted) {
+            val nextCooldown = monthIndex + BondRules.PLAYER_PROPOSAL_COOLDOWN_MONTHS
             val declined = existing.copy(
-                cooldownUntilMonthIndex = monthIndex + BondRules.PLAYER_PROPOSAL_COOLDOWN_MONTHS,
+                cooldownUntilMonthIndex = nextCooldown,
             )
             val category = if (context.kind == ProposalKind.SWORN) MemoryCategory.MILESTONE else MemoryCategory.ROMANCE
             memories += MajorEventMemory(
@@ -53,6 +57,18 @@ internal class ProposalDecisionHandler(
                 ),
                 cityId = context.cityId,
                 participantIds = listOf(playerHeroId, context.npcId),
+            )
+            log.info(
+                DiagLog.line(
+                    "proposal_decision",
+                    "commandId" to context.commandId.value,
+                    "kind" to context.kind.name,
+                    "decision" to "decline",
+                    "playerHeroId" to playerHeroId.value,
+                    "npcId" to context.npcId.value,
+                    "npcName" to context.npcName,
+                    "cooldownUntilMonthIndex" to nextCooldown,
+                ),
             )
             return PlayerDecisionResult(
                 updatedRelationships = listOf(declined),
@@ -67,6 +83,17 @@ internal class ProposalDecisionHandler(
         }
 
         if (!isProposalStillValid(context.kind, existing, playerHeroId, context.npcId, relationships)) {
+            log.warn(
+                DiagLog.line(
+                    "proposal_decision_stale",
+                    "commandId" to context.commandId.value,
+                    "kind" to context.kind.name,
+                    "playerHeroId" to playerHeroId.value,
+                    "npcId" to context.npcId.value,
+                    "npcName" to context.npcName,
+                    "existingType" to existing.type.name,
+                ),
+            )
             return PlayerDecisionResult()
         }
 
@@ -124,6 +151,20 @@ internal class ProposalDecisionHandler(
             ),
             cityId = context.cityId,
             participantIds = listOf(playerHeroId, context.npcId),
+        )
+
+        log.info(
+            DiagLog.line(
+                "proposal_decision",
+                "commandId" to context.commandId.value,
+                "kind" to context.kind.name,
+                "decision" to "accept",
+                "playerHeroId" to playerHeroId.value,
+                "npcId" to context.npcId.value,
+                "npcName" to context.npcName,
+                "nextType" to nextType.name,
+                "favorTotal" to updatedMetrics.total,
+            ),
         )
 
         return PlayerDecisionResult(

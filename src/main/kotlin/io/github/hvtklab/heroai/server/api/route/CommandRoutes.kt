@@ -2,6 +2,7 @@ package io.github.hvtklab.heroai.server.api.route
 
 import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import io.github.hvtklab.heroai.server.service.CommandQueueService
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.receive
@@ -14,6 +15,7 @@ fun Route.commandRoutes(commandQueueService: CommandQueueService) {
     get("/api/v1/commands") {
         val campaignKey = call.request.queryParameters["campaignKey"]?.trim()
         if (campaignKey.isNullOrEmpty()) {
+            DiagLog.bridge.warn(DiagLog.line("command_poll_rejected", "reason" to "missing_campaign_key"))
             call.respond(
                 HttpStatusCode.BadRequest,
                 mapOf("error" to "missing_campaign_key"),
@@ -24,6 +26,14 @@ fun Route.commandRoutes(commandQueueService: CommandQueueService) {
         val epoch = call.request.queryParameters["sessionEpoch"]
         val parsedEpoch = epoch?.toLongOrNull()
         if (epoch != null && parsedEpoch == null) {
+            DiagLog.bridge.warn(
+                DiagLog.line(
+                    "command_poll_rejected",
+                    "reason" to "invalid_epoch",
+                    "campaignKey" to campaignKey,
+                    "rawEpoch" to epoch,
+                ),
+            )
             call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_epoch"))
             return@get
         }

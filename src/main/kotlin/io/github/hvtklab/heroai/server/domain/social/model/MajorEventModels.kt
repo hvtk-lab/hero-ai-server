@@ -8,8 +8,10 @@ import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import org.slf4j.Logger
 
 @Serializable
 enum class ProposalKind {
@@ -125,6 +127,7 @@ internal class MonthlyRound(
     val playerHeroId: HeroId?,
     activePendingChoices: List<PendingChoiceContext>,
     val nextCommandId: () -> CommandId,
+    val log: Logger = DiagLog.social,
     val markedCrushes: Set<HeroId> = emptySet(),
 ) {
     val heroes = event.heroes

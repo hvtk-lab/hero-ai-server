@@ -43,8 +43,10 @@ import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEn
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
 internal data class DayTickLatency(
@@ -86,6 +88,7 @@ class EventIngestionService(
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
+    private val log: Logger = DiagLog.bridge,
 ) {
     internal companion object {
         const val SLOW_THRESHOLD_MS = 500L
@@ -114,18 +117,63 @@ class EventIngestionService(
         var queuedInBatch = 0
         val result = transactionRunner.inTransaction {
             val session = request.sessionEpoch?.let {
-                bridgeSessionDao.requireSession(it, request.campaignKey.value)
+                bridgeSessionDao.requireSession(it, request.campaignKey.value, log)
             }
             val sequence = request.batchSequence
-            if ((session == null) != (sequence == null)) throw BridgeSessionConflict("invalid_batch_sequence")
+            if ((session == null) != (sequence == null)) {
+                log.warn(
+                    DiagLog.line(
+                        "event_batch_conflict",
+                        "reason" to "invalid_batch_sequence",
+                        "campaignKey" to request.campaignKey.value,
+                        "sessionEpoch" to request.sessionEpoch,
+                        "batchSequence" to sequence,
+                        "activeEpoch" to session?.epoch,
+                    ),
+                )
+                throw BridgeSessionConflict("invalid_batch_sequence")
+            }
             if (session != null) {
                 if (sequence != null && sequence == session.batchSequence && sequence > 0) {
+                    log.info(
+                        DiagLog.line(
+                            "event_batch_duplicate",
+                            "campaignKey" to request.campaignKey.value,
+                            "sessionEpoch" to session.epoch,
+                            "batchSequence" to sequence,
+                            "processedEvents" to session.processedEvents,
+                            "queuedCommands" to session.queuedCommands,
+                        ),
+                    )
                     return@inTransaction EventIngestionResult.Accepted(session.processedEvents, session.queuedCommands)
                 }
-                if (sequence != session.batchSequence + 1) throw BridgeSessionConflict("invalid_batch_sequence")
+                if (sequence != session.batchSequence + 1) {
+                    log.warn(
+                        DiagLog.line(
+                            "event_batch_conflict",
+                            "reason" to "invalid_batch_sequence",
+                            "campaignKey" to request.campaignKey.value,
+                            "sessionEpoch" to session.epoch,
+                            "expectedSequence" to session.batchSequence + 1,
+                            "receivedSequence" to sequence,
+                        ),
+                    )
+                    throw BridgeSessionConflict("invalid_batch_sequence")
+                }
             }
-            var campaign = campaignDao.findByKey(request.campaignKey.value)
-                ?: return@inTransaction EventIngestionResult.UnknownCampaign
+            var campaign = campaignDao.findByKey(request.campaignKey.value) ?: run {
+                log.warn(
+                    DiagLog.line(
+                        "event_batch_rejected",
+                        "reason" to "unknown_campaign",
+                        "campaignKey" to request.campaignKey.value,
+                        "sessionEpoch" to request.sessionEpoch,
+                        "batchSequence" to request.batchSequence,
+                        "eventCount" to request.events.size,
+                    ),
+                )
+                return@inTransaction EventIngestionResult.UnknownCampaign
+            }
 
             val playerHeroId = HeroId(campaign.playerId)
             var latestRosterJson = session?.latestRosterJson
@@ -366,11 +414,33 @@ class EventIngestionService(
         playerHeroId: HeroId,
         event: PlayerDecisionEvent,
     ): Int {
-        val dao = pendingChoiceDao ?: return 0
+        val dao = pendingChoiceDao ?: run {
+            log.warn(
+                DiagLog.line(
+                    "player_decision_ignored",
+                    "reason" to "pending_choice_dao_unavailable",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "choiceIndex" to event.choiceIndex,
+                ),
+            )
+            return 0
+        }
         val entity = dao.findUnresolvedByCommandId(
             campaignKey = campaign.campaignKey,
             commandId = event.commandId.value,
-        ) ?: return 0
+        ) ?: run {
+            log.warn(
+                DiagLog.line(
+                    "player_decision_ignored",
+                    "reason" to "pending_choice_missing",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "choiceIndex" to event.choiceIndex,
+                ),
+            )
+            return 0
+        }
 
         val context = ContractJson.decodeFromString<PendingChoiceContext>(entity.payloadJson)
         val date = event.date ?: GameDate(
@@ -396,7 +466,18 @@ class EventIngestionService(
             gameDay = gameDay,
             monthIndex = monthIndex,
         )
-        if (!result.resolved) return 0
+        if (!result.resolved) {
+            log.warn(
+                DiagLog.line(
+                    "player_decision_ignored",
+                    "reason" to "invalid_choice_index",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "choiceIndex" to event.choiceIndex,
+                ),
+            )
+            return 0
+        }
 
         for (updated in result.updatedRelationships) {
             relationshipDao.upsert(
@@ -420,7 +501,18 @@ class EventIngestionService(
         }
         dao.markResolved(campaign.campaignKey, event.commandId.value, gameDay)
         pendingCommandDao.markAcked(campaign.campaignKey, listOf(event.commandId.value), gameDay)
-        return enqueueCommands(campaign.campaignKey, gameDay, result.commands)
+        val queued = enqueueCommands(campaign.campaignKey, gameDay, result.commands)
+        log.info(
+            DiagLog.line(
+                "player_decision_resolved",
+                "campaignKey" to campaign.campaignKey,
+                "commandId" to event.commandId.value,
+                "choiceIndex" to event.choiceIndex,
+                "gameDay" to gameDay,
+                "queuedCommands" to queued,
+            ),
+        )
+        return queued
     }
 
     /**
