@@ -11,6 +11,7 @@ import io.github.hvtklab.heroai.contract.common.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.social.feature.rivalry.LoveRivalEvaluator
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
@@ -200,7 +201,7 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
             return false
         }
 
-        val completed = handler.complete(round, relationship, suitor, target)
+        val completed = handler.complete(round, relationship, suitor, target, effPts, totalCompat, chance)
         working[relationship.pair] = completed
         modifiedPairs += relationship.pair
         log.info(
@@ -265,6 +266,9 @@ internal sealed class RomanceHandler(private val nextType: HeroRelationType) {
         relationship: Relationship,
         suitor: HeroSnapshot,
         target: HeroSnapshot,
+        effectivePoints: Int,
+        totalCompat: Int,
+        chance: Int,
     ): Relationship = with(round) {
         val isMarriage = nextType == HeroRelationType.SPOUSE
         val updated = relationship.copy(type = nextType, metrics = metrics(relationship), lastInteractionDay = gameDay)
@@ -295,6 +299,7 @@ internal sealed class RomanceHandler(private val nextType: HeroRelationType) {
             importance = NotificationImportance.HIGH,
             subjectHeroId = target.heroId,
         )
+        val cityId = suitor.cityId ?: target.cityId
         memories += MajorEventMemory(
             category = MemoryCategory.ROMANCE,
             content = JournalMessages.npcRomance(
@@ -302,8 +307,15 @@ internal sealed class RomanceHandler(private val nextType: HeroRelationType) {
                 second = HeroParam(target.heroId, target.name),
                 isMarriage = isMarriage,
             ),
-            cityId = suitor.cityId ?: target.cityId,
+            cityId = cityId,
             participantIds = listOf(suitor.heroId, target.heroId),
+            primaryReasonCode = if (isMarriage) MemoryReasonCode.MARRIAGE_FORMED else MemoryReasonCode.CONFESSION_FORMED,
+            reasonDetails = listOfNotNull(
+                "points=$effectivePoints",
+                "compat=$totalCompat",
+                "chance=$chance%",
+                cityId?.let { "city=${it.value}" },
+            ),
         )
         return updated
     }

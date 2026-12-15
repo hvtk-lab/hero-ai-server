@@ -9,6 +9,7 @@ import io.github.hvtklab.heroai.contract.common.HeroRelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
@@ -211,14 +212,22 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
             importance = NotificationImportance.HIGH,
             subjectHeroId = heroA.heroId,
         )
+        val cityId = heroA.cityId ?: heroB.cityId
         memories += MajorEventMemory(
             category = MemoryCategory.MILESTONE,
             content = JournalMessages.sworn(
                 first = HeroParam(heroA.heroId, heroA.name),
                 second = HeroParam(heroB.heroId, heroB.name),
             ),
-            cityId = heroA.cityId ?: heroB.cityId,
+            cityId = cityId,
             participantIds = listOf(heroA.heroId, heroB.heroId),
+            primaryReasonCode = MemoryReasonCode.SWORN_FORMED,
+            reasonDetails = listOfNotNull(
+                "points=$effPts",
+                "compat=$totalCompat",
+                "chance=$chance%",
+                cityId?.let { "city=${it.value}" },
+            ),
         )
         working[relationship.pair] = updated
         modifiedPairs += relationship.pair

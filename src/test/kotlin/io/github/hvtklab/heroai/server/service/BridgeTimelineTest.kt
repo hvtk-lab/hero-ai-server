@@ -145,6 +145,8 @@ class BridgeTimelineTest {
                 assertEquals("Partner", overview.relationships.single().heroA.name)
                 val battle = overview.recentEvents.single()
                 assertEquals(later, battle.date)
+                assertEquals("BATTLE_COMRADE", battle.primaryReasonCode)
+                assertEquals(listOf("outcome=won", "allies=2", "compat=+3", "city=Xiapi"), battle.reasonDetails)
                 val localizedBattle = assertNotNull(battle.localizedDescription)
                 assertEquals("journal.battle_won", localizedBattle.templateKey)
                 assertEquals(battle.description, localizedBattle.fallbackText)
@@ -256,6 +258,8 @@ class BridgeTimelineTest {
             }
             BundledSQLiteDriver().open(path).use { connection ->
                 connection.execSQL("DROP TABLE player_crushes")
+                connection.execSQL("ALTER TABLE memories DROP COLUMN primary_reason_code")
+                connection.execSQL("ALTER TABLE memories DROP COLUMN reason_details_json")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN recorded_game_day")
                 connection.execSQL("PRAGMA user_version = 3")
             }
@@ -280,6 +284,8 @@ class BridgeTimelineTest {
                 connection.execSQL("DROP TABLE bridge_session")
                 connection.execSQL("ALTER TABLE pending_commands DROP COLUMN applied_game_day")
                 connection.execSQL("ALTER TABLE pending_choices DROP COLUMN resolved_game_day")
+                connection.execSQL("ALTER TABLE memories DROP COLUMN primary_reason_code")
+                connection.execSQL("ALTER TABLE memories DROP COLUMN reason_details_json")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN recorded_game_day")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN localized_description_json")
                 connection.execSQL("PRAGMA user_version = 1")
@@ -302,6 +308,8 @@ class BridgeTimelineTest {
             val key = withDatabase(path) { db -> Services(db).session.syncSession(sync(1, start)).campaignKey }
             BundledSQLiteDriver().open(path).use { connection ->
                 connection.execSQL("DROP TABLE player_crushes")
+                connection.execSQL("ALTER TABLE memories DROP COLUMN primary_reason_code")
+                connection.execSQL("ALTER TABLE memories DROP COLUMN reason_details_json")
                 connection.execSQL("PRAGMA user_version = 4")
             }
             withDatabase(path) { db ->
@@ -363,9 +371,68 @@ class BridgeTimelineTest {
                 val pairAfter = assertNotNull(db.relationshipDao().findActivePair(key.value, pair.heroA.value, pair.heroB.value))
                 assertEquals(HeroRelationType.CLOSE_FRIEND, pairAfter.relationType)
                 assertTrue(services.overview.journal(key.value, 1L, crush).recentEvents.any {
-                    it.localizedDescription?.templateKey == "journal.rival_rejected"
+                    it.localizedDescription?.templateKey == "journal.rival_rejected" &&
+                        it.primaryReasonCode == "RIVAL_REJECTED" &&
+                        it.reasonDetails.isNotEmpty()
                 })
                 assertTrue(services.overview.journal(key.value, 1L, crush).isCrush)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun versionFiveMigratesToStructuredMemoryReasonColumnsPreservingLegacyRowsAndFts() = runTest {
+        val directory = Files.createTempDirectory("reason-migration").toFile()
+        val path = directory.resolve("memory.db").absolutePath
+        try {
+            val key = withDatabase(path) { db ->
+                val key = Services(db).session.syncSession(sync(1, start)).campaignKey.value
+                db.memoryDao().insert(
+                    MemoryEntity(
+                        campaignKey = key,
+                        gameDay = start.gameDay,
+                        source = MemorySource.MOD_SIMULATION,
+                        category = MemoryCategory.SOCIAL,
+                        content = "Legacy v5 social visit at Chenliu",
+                    ),
+                )
+                key
+            }
+
+            BundledSQLiteDriver().open(path).use { connection ->
+                connection.execSQL("ALTER TABLE memories DROP COLUMN primary_reason_code")
+                connection.execSQL("ALTER TABLE memories DROP COLUMN reason_details_json")
+                connection.execSQL("PRAGMA user_version = 5")
+            }
+
+            withDatabase(path) { db ->
+                val services = Services(db)
+                val legacyEvents = services.overview.overview().recentEvents
+                assertEquals(1, legacyEvents.size)
+                assertEquals("Legacy v5 social visit at Chenliu", legacyEvents.single().description)
+                assertNull(legacyEvents.single().primaryReasonCode)
+                assertTrue(legacyEvents.single().reasonDetails.isEmpty())
+                assertEquals(1, db.memoryDao().searchActiveFts(key, "Chenliu").size)
+
+                db.memoryDao().insert(
+                    MemoryEntity(
+                        campaignKey = key,
+                        gameDay = later.gameDay,
+                        source = MemorySource.MOD_SIMULATION,
+                        category = MemoryCategory.MILESTONE,
+                        content = "Sworn oath at Xiapi",
+                        primaryReasonCode = "SWORN_FORMED",
+                        reasonDetailsJson = ContractJson.encodeToString(listOf("points=1120", "compat=28")),
+                    ),
+                )
+
+                val allEvents = services.overview.overview().recentEvents
+                assertEquals(2, allEvents.size)
+                assertEquals("SWORN_FORMED", allEvents.first().primaryReasonCode)
+                assertEquals(listOf("points=1120", "compat=28"), allEvents.first().reasonDetails)
+                assertEquals(1, db.memoryDao().searchActiveFts(key, "Xiapi").size)
             }
         } finally {
             directory.deleteRecursively()

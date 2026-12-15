@@ -13,6 +13,7 @@ import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.social.compatibility.addSocial
 import io.github.hvtklab.heroai.server.domain.social.compatibility.PairCompatibility
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
@@ -59,7 +60,7 @@ internal class SocialInteractionResolver(
         val partner = if (heroA.heroId == playerHeroId) heroB else heroA
 
         return if (random.nextInt(100) < argueChance) {
-            buildConflictOutcome(heroA, heroB, relationship, gameDay, involvesPlayer, partner)
+            buildConflictOutcome(heroA, heroB, relationship, compatibility.total, argueChance, gameDay, involvesPlayer, partner)
         } else {
             buildHarmonyOutcome(heroA, heroB, relationship, compatibility.total, gameDay, involvesPlayer, partner)
         }
@@ -69,6 +70,8 @@ internal class SocialInteractionResolver(
         heroA: HeroSnapshot,
         heroB: HeroSnapshot,
         relationship: Relationship,
+        totalCompat: Int,
+        argueChance: Int,
         gameDay: Int,
         involvesPlayer: Boolean,
         partner: HeroSnapshot,
@@ -117,6 +120,7 @@ internal class SocialInteractionResolver(
             )
         }
 
+        val cityId = heroA.cityId ?: heroB.cityId
         return SocialInteractionOutcome(
             updated = updated,
             delta = delta,
@@ -127,8 +131,16 @@ internal class SocialInteractionResolver(
                 second = HeroParam(heroB.heroId, heroB.name),
                 favorDelta = appliedFavorDelta,
             ),
-            cityId = heroA.cityId ?: heroB.cityId,
+            cityId = cityId,
             commands = commands,
+            primaryReasonCode = MemoryReasonCode.SOCIAL_CONFLICT,
+            reasonDetails = listOfNotNull(
+                "compat=$totalCompat",
+                "chance=$argueChance%",
+                "favor=$appliedFavorDelta",
+                if (updated.type != relationship.type) "stage=${updated.type.name}" else null,
+                cityId?.let { "city=${it.value}" },
+            ),
         )
     }
 
@@ -192,6 +204,7 @@ internal class SocialInteractionResolver(
             )
         }
 
+        val cityId = heroA.cityId ?: heroB.cityId
         return SocialInteractionOutcome(
             updated = updated,
             delta = delta,
@@ -202,8 +215,15 @@ internal class SocialInteractionResolver(
                 second = HeroParam(heroB.heroId, heroB.name),
                 favorDelta = gain,
             ),
-            cityId = heroA.cityId ?: heroB.cityId,
+            cityId = cityId,
             commands = commands,
+            primaryReasonCode = MemoryReasonCode.SOCIAL_INTERACTION,
+            reasonDetails = listOfNotNull(
+                "compat=$totalCompat",
+                "favor=+$gain",
+                if (updated.type != relationship.type) "stage=${updated.type.name}" else null,
+                cityId?.let { "city=${it.value}" },
+            ),
         )
     }
 

@@ -91,7 +91,14 @@ internal class SocialDayTickCoordinator(
                     val pair = visit.updated.pair
                     bonds[pair] = visit.updated
                     touched += pair
-                    val memory = MajorEventMemory(visit.memoryCategory, visit.memoryContent, visit.cityId, pair.toList())
+                    val memory = MajorEventMemory(
+                        category = visit.memoryCategory,
+                        content = visit.memoryContent,
+                        cityId = visit.cityId,
+                        participantIds = pair.toList(),
+                        primaryReasonCode = visit.primaryReasonCode,
+                        reasonDetails = visit.reasonDetails,
+                    )
                     changes += SocialChange.Journal(step, memory)
                     if (visit.commands.isNotEmpty()) changes += SocialChange.Commands(visit.commands)
                 }

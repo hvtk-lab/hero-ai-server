@@ -8,6 +8,7 @@ import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -78,6 +79,8 @@ data class MajorEventMemory(
     val content: LocalizedText,
     val cityId: CityId?,
     val participantIds: List<HeroId>,
+    val primaryReasonCode: MemoryReasonCode? = null,
+    val reasonDetails: List<String> = emptyList(),
 )
 
 data class MonthlyMajorEventsResult(

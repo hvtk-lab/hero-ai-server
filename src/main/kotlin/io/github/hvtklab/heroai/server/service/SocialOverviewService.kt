@@ -171,6 +171,8 @@ class SocialOverviewService(
             category = category.name,
             description = content,
             localizedDescription = localizedDescriptionJson?.let { ContractJson.decodeFromString<LocalizedText>(it) },
+            primaryReasonCode = primaryReasonCode,
+            reasonDetails = reasonDetailsJson?.let { ContractJson.decodeFromString<List<String>>(it) }.orEmpty(),
         )
     }
 
