@@ -1,10 +1,10 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
@@ -44,12 +44,12 @@ class ProposalDecisionHandlerTest {
             gameDay = 1000,
             monthIndex = 2000,
         )
-        assertEquals(HeroRelationType.SWORN_SIBLING, accepted.updatedRelationships.single().type)
+        assertEquals(RelationType.SWORN_BOND, accepted.updatedRelationships.single().type)
         assertEquals(1300, accepted.updatedRelationships.single().metrics.total)
         val adj = accepted.commands.filterIsInstance<AdjustRelationMetricsCommand>().single()
         assertEquals(100, adj.delta.favor)
         val setCmd = accepted.commands.filterIsInstance<SetRelationCommand>().single()
-        assertEquals(HeroRelationType.SWORN_SIBLING, setCmd.relationType)
+        assertEquals(RelationType.SWORN_BOND, setCmd.relationType)
 
         val declined = processor.process(
             context = ctx,

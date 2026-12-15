@@ -1,11 +1,11 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import kotlin.math.roundToInt
 
-internal object ConfessionHandler : RomanceHandler(HeroRelationType.LOVER) {
+internal object ConfessionHandler : RomanceHandler(RelationType.LOVER) {
     override fun eligible(points: Int, compatibility: Int) =
         BondRules.CONFESSION_NPC.isMet(points, compatibility)
 

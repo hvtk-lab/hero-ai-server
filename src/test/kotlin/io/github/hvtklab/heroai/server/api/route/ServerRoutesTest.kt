@@ -1,23 +1,23 @@
 package io.github.hvtklab.heroai.server.api.route
 
 import io.github.hvtklab.heroai.contract.ContractJson
-import io.github.hvtklab.heroai.contract.bridge.command.BridgeCommandAckRequest
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommandBatchResponse
-import io.github.hvtklab.heroai.contract.bridge.event.BattleEndedEvent
-import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.ServerEventAckResponse
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncResponse
+import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
+import io.github.hvtklab.heroai.contract.command.ServerCommandBatchResponse
+import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.event.ServerEventAckResponse
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
+import io.github.hvtklab.heroai.contract.session.ServerSyncSessionResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroRef
+import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
-import io.github.hvtklab.heroai.contract.dashboard.ServerStatusDto
+import io.github.hvtklab.heroai.contract.session.ServerStatusDto
 import io.github.hvtklab.heroai.server.api.config.heroAiModule
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
@@ -88,7 +88,7 @@ class ServerRoutesTest {
             assertEquals("ready", identity.status)
             assertTrue(identity.version.isNotBlank())
 
-            val syncReq = SessionSyncRequest(
+            val syncReq = BridgeSyncSessionRequest(
                 campaign = CampaignRef(HeroId("hero_caocao"), ScenarioId("scenario_190"), "Cao Cao", 155),
                 currentDate = GameDate(190, 3, 15),
                 playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -106,7 +106,7 @@ class ServerRoutesTest {
                 setBody(ContractJson.encodeToString(syncReq))
             }
             assertEquals(HttpStatusCode.OK, syncResponse.status)
-            val syncDto = ContractJson.decodeFromString<SessionSyncResponse>(syncResponse.bodyAsText())
+            val syncDto = ContractJson.decodeFromString<ServerSyncSessionResponse>(syncResponse.bodyAsText())
             assertNotNull(syncDto.campaignKey.value)
 
             val statusResponse = client.get("/api/v1/status")
@@ -117,7 +117,7 @@ class ServerRoutesTest {
             assertEquals("Cao Cao", statusDto.activeCampaign?.playerName)
             assertEquals(GameDate(190, 3, 15), statusDto.lastGameDate)
 
-            val eventBatch = BridgeEventBatchRequest(
+            val eventBatch = BridgeSendEventsRequest(
                 campaignKey = syncDto.campaignKey,
                 events = listOf(
                     BattleEndedEvent(
@@ -144,7 +144,7 @@ class ServerRoutesTest {
             val cmdBatch = ContractJson.decodeFromString<ServerCommandBatchResponse>(cmdResponse.bodyAsText())
             assertEquals(2, cmdBatch.commands.size)
 
-            val ackRequest = BridgeCommandAckRequest(
+            val ackRequest = BridgeAckCommandsRequest(
                 campaignKey = syncDto.campaignKey,
                 commandIds = cmdBatch.commands.map { it.commandId },
             )

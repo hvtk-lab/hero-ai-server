@@ -2,14 +2,14 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroRef
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
-import io.github.hvtklab.heroai.contract.dashboard.SocialEventDto
-import io.github.hvtklab.heroai.contract.dashboard.SocialOverviewDto
-import io.github.hvtklab.heroai.contract.dashboard.SocialRelationshipDto
+import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
+import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
+import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao

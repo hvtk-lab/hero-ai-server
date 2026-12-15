@@ -1,5 +1,6 @@
 package io.github.hvtklab.heroai.server.infra.database
 
+import androidx.room3.ColumnTypeConverters
 import androidx.room3.Database
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
@@ -36,8 +37,9 @@ import kotlinx.coroutines.Dispatchers
         BridgeSessionEntity::class,
     ],
     version = 4,
-    exportSchema = false,
+    exportSchema = true,
 )
+@ColumnTypeConverters(RelationTypeConverters::class)
 abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun campaignDao(): CampaignDao
     abstract fun memoryDao(): MemoryDao

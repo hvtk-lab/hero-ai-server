@@ -3,7 +3,7 @@ package io.github.hvtklab.heroai.server.infra.database.entity
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.Index
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 
 @Entity(
     tableName = "relationships",
@@ -35,7 +35,7 @@ data class RelationshipEntity(
     @ColumnInfo(name = "social_compat")
     val socialCompat: Int = 0,
     @ColumnInfo(name = "relation_type")
-    val relationType: HeroRelationType = HeroRelationType.STRANGER,
+    val relationType: RelationType = RelationType.STRANGER,
     @ColumnInfo(name = "last_interaction_day")
     val lastInteractionDay: Int = 0,
     @ColumnInfo(name = "cooldown_until_month_index")

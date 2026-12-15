@@ -1,13 +1,13 @@
 package io.github.hvtklab.heroai.server.service
 
-import io.github.hvtklab.heroai.contract.bridge.event.BattleEndedEvent
-import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
+import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroRef
+import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
@@ -96,14 +96,14 @@ class IngestionTelemetryTest {
             // Fast sync (total 499ms < 500ms) -> 0 logs
             syncTimestampsNs.addAll(listOf(0L, 100_000_000L, 499_000_000L, 499_000_000L))
             val sync1 = sessionService.syncSession(
-                SessionSyncRequest(campaign = campaign, currentDate = GameDate(190, 3, 20), playerHero = player),
+                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 3, 20), playerHero = player),
             )
             assertTrue(syncLogs.isEmpty())
 
             // Slow rewind sync (rewind=350ms, upsert=160ms, total=530ms >= 500ms) -> 1 log
             syncTimestampsNs.addAll(listOf(0L, 10_000_000L, 360_000_000L, 365_000_000L, 525_000_000L, 530_000_000L))
             sessionService.syncSession(
-                SessionSyncRequest(campaign = campaign, currentDate = GameDate(190, 3, 15), playerHero = player),
+                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 3, 15), playerHero = player),
             )
             assertEquals(1, syncLogs.size)
             assertTrue(syncLogs.single().contains("rewind=true"))
@@ -140,7 +140,7 @@ class IngestionTelemetryTest {
                 499_000_000L, // batchEnd (499ms)
             ))
             val fastResult = ingestionService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(DayTickEvent(GameDate(190, 3, 15), roster)),
                 ),
@@ -158,7 +158,7 @@ class IngestionTelemetryTest {
                 560_000_000L, // batchEnd (slow tick already logged)
             ))
             val slowResult = ingestionService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(DayTickEvent(GameDate(190, 3, 16), roster)),
                 ),
@@ -175,7 +175,7 @@ class IngestionTelemetryTest {
             ingestLogs.clear()
             ingestTimestampsNs.addAll(listOf(0L, 600_000_000L))
             val battleResult = ingestionService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(
                         BattleEndedEvent(

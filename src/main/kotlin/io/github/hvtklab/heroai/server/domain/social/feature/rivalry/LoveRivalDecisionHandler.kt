@@ -1,13 +1,13 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.rivalry
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -77,8 +77,8 @@ internal class LoveRivalDecisionHandler(
                 val playerScore = context.playerContestScore + context.playerCrushFavor / 2 + random.nextInt(0, 140)
                 val suitorScore = context.suitorContestScore + context.pairPoints / 2 + random.nextInt(0, 130)
                 if (playerScore >= suitorScore) {
-                    val downgradedType = if (suitorCrushRel.type == HeroRelationType.LOVER) {
-                        HeroRelationType.CLOSE_FRIEND
+                    val downgradedType = if (suitorCrushRel.type == RelationType.LOVER) {
+                        RelationType.FRIEND
                     } else {
                         suitorCrushRel.type
                     }
@@ -219,7 +219,7 @@ internal class LoveRivalDecisionHandler(
         gameDay: Int,
         commands: MutableList<ServerCommand>,
     ): Relationship {
-        val nextType = if (context.isMarriage) HeroRelationType.SPOUSE else HeroRelationType.LOVER
+        val nextType = if (context.isMarriage) RelationType.SPOUSE else RelationType.LOVER
         val updatedMetrics = if (context.isMarriage) {
             val deficit = BondRules.MILESTONE_POINTS - suitorCrushRel.metrics.total
             if (deficit > 0) suitorCrushRel.metrics.copy(favor = suitorCrushRel.metrics.favor + deficit) else suitorCrushRel.metrics

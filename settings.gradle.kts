@@ -21,7 +21,7 @@ dependencyResolutionManagement {
                         }
                     }
                 }
-                filter { includeGroup("io.github.hvtklab.heroai.contract") }
+                filter { includeGroup("io.github.hvtklab.heroai") }
             }
         }
         google()

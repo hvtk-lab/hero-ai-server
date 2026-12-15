@@ -1,8 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social.seeding
 
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
@@ -18,17 +18,17 @@ internal fun nativePlayerBonds(
         val existing = working[pair] ?: Relationship(pair = pair)
         val native = existing.copy(metrics = npc.nativePlayerMetrics)
         val updated = when {
-            npc.playerRelation == HeroRelationType.SPOUSE -> {
-                native.copy(type = HeroRelationType.SPOUSE)
+            npc.playerRelation == RelationType.SPOUSE -> {
+                native.copy(type = RelationType.SPOUSE)
             }
 
-            npc.playerRelation == HeroRelationType.SWORN_SIBLING && native.type != HeroRelationType.SPOUSE -> {
-                native.copy(type = HeroRelationType.SWORN_SIBLING)
+            npc.playerRelation == RelationType.SWORN_BOND && native.type != RelationType.SPOUSE -> {
+                native.copy(type = RelationType.SWORN_BOND)
             }
 
-            npc.playerRelation == HeroRelationType.LOVER &&
+            npc.playerRelation == RelationType.LOVER &&
                 FriendshipStages.isMutableFriendshipStage(native.type) -> {
-                native.copy(type = HeroRelationType.LOVER)
+                native.copy(type = RelationType.LOVER)
             }
 
             else -> FriendshipStages.updateStage(native)
