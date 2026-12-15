@@ -13,6 +13,7 @@ import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.HeroRef
+import io.github.hvtklab.heroai.contract.common.HeroRelationType
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
@@ -25,6 +26,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySo
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import io.github.hvtklab.heroai.server.service.CommandQueueService
 import io.github.hvtklab.heroai.server.service.EventIngestionService
@@ -290,6 +292,121 @@ class ServerRoutesTest {
             val unmarked = ContractJson.decodeFromString<PlayerCrushStatusDto>(unmarkCrush.bodyAsText())
             assertFalse(unmarked.isCrush)
             assertEquals(emptyList(), unmarked.crushHeroIds)
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun socialJournalRouteReturnsNpcAndPlayerRelationshipsOrderedAndWithoutStrangers() = testApplication {
+        val tempDir = Files.createTempDirectory("hero-ai-journal-npc-route-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+            )
+            val eventIngestionService = EventIngestionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                battleBondProcessor = BattleBondProcessor(random = Random(1)),
+                dailySocialProcessor = DailySocialProcessor(random = Random(1)),
+                monthlyDecayProcessor = MonthlyDecayProcessor(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                playerCrushDao = db.playerCrushDao(),
+            )
+            val commandQueueService = CommandQueueService(
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                campaignDao = db.campaignDao(),
+            )
+            val socialOverviewService = SocialOverviewService(
+                sessionService = sessionService,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                relationshipDao = db.relationshipDao(),
+                memoryDao = db.memoryDao(),
+                transactionRunner = tx,
+                playerCrushDao = db.playerCrushDao(),
+            )
+            application {
+                heroAiModule(
+                    sessionService, eventIngestionService, commandQueueService,
+                    socialOverviewService = socialOverviewService,
+                )
+            }
+
+            val syncReq = SessionSyncRequest(
+                campaign = CampaignRef(HeroId("hero_caocao"), ScenarioId("scenario_190"), "Cao Cao", 155),
+                currentDate = GameDate(190, 3, 15),
+                playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
+                sessionEpoch = 1L,
+            )
+            val syncDto = ContractJson.decodeFromString<SessionSyncResponse>(
+                client.post("/api/v1/session/sync") {
+                    contentType(ContentType.Application.Json)
+                    setBody(ContractJson.encodeToString(syncReq))
+                }.bodyAsText(),
+            )
+
+            db.relationshipDao().upsertAll(
+                listOf(
+                    RelationshipEntity(
+                        campaignKey = syncDto.campaignKey.value,
+                        heroAId = "hero_caocao",
+                        heroBId = "hero_diaochan",
+                        gameDay = 10,
+                        favor = 120,
+                        relationType = HeroRelationType.ACQUAINTANCE,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = syncDto.campaignKey.value,
+                        heroAId = "hero_diaochan",
+                        heroBId = "hero_lubu",
+                        gameDay = 10,
+                        favor = 800,
+                        relationType = HeroRelationType.SPOUSE,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = syncDto.campaignKey.value,
+                        heroAId = "hero_diaochan",
+                        heroBId = "hero_guanyu",
+                        gameDay = 10,
+                        favor = 350,
+                        relationType = HeroRelationType.FRIEND,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = syncDto.campaignKey.value,
+                        heroAId = "hero_diaochan",
+                        heroBId = "hero_zhangfei",
+                        gameDay = 10,
+                        favor = 10,
+                        relationType = HeroRelationType.STRANGER,
+                    ),
+                ),
+            )
+
+            val response = client.get(
+                "/api/v1/social/journal?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1&heroId=hero_diaochan",
+            )
+            assertEquals(HttpStatusCode.OK, response.status)
+            val journal = ContractJson.decodeFromString<SocialJournalDto>(response.bodyAsText())
+            assertEquals(
+                listOf("hero_caocao", "hero_lubu", "hero_guanyu"),
+                journal.relationships.map {
+                    if (it.heroA.heroId.value == "hero_diaochan") it.heroB.heroId.value else it.heroA.heroId.value
+                },
+            )
         } finally {
             db.close()
             tempDir.deleteRecursively()

@@ -3,7 +3,7 @@ package io.github.hvtklab.heroai.server.service
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.HeroRef
-import io.github.hvtklab.heroai.contract.common.HeroPair
+import io.github.hvtklab.heroai.contract.common.HeroRelationType
 import io.github.hvtklab.heroai.contract.common.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -73,11 +73,12 @@ class SocialOverviewService(
         transactionRunner.inTransaction {
             val (session, status) = requireActiveSession(campaignKey, epoch)
             val playerId = status.activeCampaign?.playerId
-            val relationship = if (heroId != null && playerId != null && heroId != playerId) {
-                val pair = HeroPair.of(playerId, heroId)
-                relationshipDao.findActivePair(campaignKey, pair.heroA.value, pair.heroB.value)
-            } else null
             val names = session.latestRosterJson?.let { ContractJson.decodeFromString<Map<String, String>>(it) }.orEmpty()
+            val relationships = if (heroId != null) {
+                relationshipDao.findActiveByHero(campaignKey, heroId.value)
+                    .sortedWith(lookupOrder(heroId, playerId))
+                    .map { it.toDto(names) }
+            } else emptyList()
             val events = when {
                 participantIds != null -> if (participantIds.isEmpty()) emptyList()
                     else memoryDao.findRecentSocialByParticipants(campaignKey, participantIds.distinct(), limit = 50)
@@ -89,7 +90,7 @@ class SocialOverviewService(
 
             SocialJournalDto(
                 status = status,
-                relationships = listOfNotNull(relationship?.toDto(names)),
+                relationships = relationships,
                 recentEvents = events.map { it.toDto() },
                 isCrush = isCrush,
                 crushHeroIds = crushHeroIds,
@@ -128,6 +129,20 @@ class SocialOverviewService(
         return session to status
     }
 
+    private fun lookupOrder(selectedHeroId: HeroId, playerId: HeroId?): Comparator<RelationshipEntity> =
+        compareBy<RelationshipEntity> { entity ->
+            when {
+                playerId != null &&
+                    selectedHeroId != playerId &&
+                    (entity.heroAId == playerId.value || entity.heroBId == playerId.value) -> 0
+                entity.relationType in MAJOR_BOND_TYPES -> 1
+                else -> 2
+            }
+        }
+            .thenByDescending { it.totalRelationPoints }
+            .thenBy { it.heroAId }
+            .thenBy { it.heroBId }
+
     private fun RelationshipEntity.toDto(names: Map<String, String>) = SocialRelationshipDto(
         HeroRef(HeroId(heroAId), names[heroAId] ?: heroAId),
         HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
@@ -143,6 +158,18 @@ class SocialOverviewService(
             category = category.name,
             description = content,
             localizedDescription = localizedDescriptionJson?.let { ContractJson.decodeFromString<LocalizedText>(it) },
+        )
+    }
+
+    private companion object {
+        val MAJOR_BOND_TYPES = setOf(
+            HeroRelationType.SPOUSE,
+            HeroRelationType.SWORN_SIBLING,
+            HeroRelationType.LOVER,
+            HeroRelationType.PARENT,
+            HeroRelationType.CHILD,
+            HeroRelationType.SIBLING,
+            HeroRelationType.RIVAL,
         )
     }
 }
