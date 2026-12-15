@@ -1,13 +1,13 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
@@ -19,6 +19,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.MonthlyRound
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.math.abs
 import kotlin.random.Random
 
@@ -37,55 +38,70 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
             return false
         }
 
-        if ((heroA.age != null && heroA.age!! < MIN_ROMANCE_AGE) ||
-            (heroB.age != null && heroB.age!! < MIN_ROMANCE_AGE)
-        ) {
-            return false
-        }
-        if (heroA.age != null && heroB.age != null && abs(heroA.age!! - heroB.age!!) > maxAgeGap) {
-            return false
-        }
-
         val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
         val involvesPlayer = playerPartner != null
         val effPts = MilestoneEligibility.effectivePoints(relationship, heroA, heroB, playerHeroId)
 
-        if (!MilestoneEligibility.partnersAvailable(heroA, heroB, playerHeroId, working)) return false
+        if ((heroA.age != null && heroA.age!! < MIN_ROMANCE_AGE) ||
+            (heroB.age != null && heroB.age!! < MIN_ROMANCE_AGE)
+        ) {
+            logBlocked(round, "ROMANCE", "underage", relationship, involvesPlayer, effPts, totalCompat)
+            return false
+        }
+        if (heroA.age != null && heroB.age != null && abs(heroA.age!! - heroB.age!!) > maxAgeGap) {
+            logBlocked(round, "ROMANCE", "age_gap", relationship, involvesPlayer, effPts, totalCompat)
+            return false
+        }
 
-        val handler = if (relationship.type == HeroRelationType.LOVER || MarriageHandler.eligible(effPts, totalCompat)) {
+        if (!MilestoneEligibility.partnersAvailable(heroA, heroB, playerHeroId, working)) {
+            logBlocked(round, "ROMANCE", "partner_unavailable", relationship, involvesPlayer, effPts, totalCompat)
+            return false
+        }
+
+        val handler = if (
+            relationship.type == RelationType.LOVER ||
+            MarriageHandler.isEligible(effPts, totalCompat, involvesPlayer)
+        ) {
             MarriageHandler
         } else {
             ConfessionHandler
         }
-        if (!handler.eligible(effPts, totalCompat)) return false
         val isMarriageStep = handler === MarriageHandler
-
-        val suitor = if (heroA.gender == HeroGender.MALE) heroA else heroB
-        val target = if (heroA.gender == HeroGender.MALE) heroB else heroA
-        val charmRatio = (maxOf(20, suitor.stats.charm).toDouble() / maxOf(20, target.stats.charm))
-            .coerceIn(0.5, 2.0)
-
-        val chance = handler.chance(effPts, totalCompat, charmRatio)
-        if (chance <= 0) return false
-
-        if (!involvesPlayer) {
-            when (LoveRivalEvaluator.intercept(round, suitor, target, relationship, totalCompat, isMarriageStep)) {
-                LoveRivalEvaluator.Outcome.PROMPTED -> return true
-                LoveRivalEvaluator.Outcome.ALREADY_PENDING -> return false
-                LoveRivalEvaluator.Outcome.NO_RIVAL -> Unit
-            }
+        val milestoneName = if (isMarriageStep) "MARRY" else "CONFESS"
+        val threshold = when {
+            isMarriageStep && involvesPlayer -> BondRules.MARRIAGE_PLAYER
+            isMarriageStep -> BondRules.MARRIAGE_NPC
+            involvesPlayer -> BondRules.CONFESSION_PLAYER
+            else -> BondRules.CONFESSION_NPC
         }
-
-        if (random.nextInt(100) >= chance) {
-            working[relationship.pair] = relationship.copy(
-                cooldownUntilMonthIndex = currentMonthIndex + BondRules.REJECTION_COOLDOWN_MONTHS,
-            )
-            modifiedPairs += relationship.pair
+        if (!handler.isEligible(effPts, totalCompat, involvesPlayer)) {
+            if (effPts >= threshold.minPoints) {
+                logBlocked(
+                    round, milestoneName, "low_compat", relationship, involvesPlayer, effPts, totalCompat,
+                    "minCompat" to threshold.minCompat,
+                )
+            } else {
+                log.debug(
+                    DiagLog.line(
+                        "milestone_skipped",
+                        "milestone" to milestoneName,
+                        "reason" to "low_points",
+                        "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                        "involvesPlayer" to involvesPlayer,
+                        "effPts" to effPts,
+                        "minPoints" to threshold.minPoints,
+                        "totalCompat" to totalCompat,
+                    ),
+                )
+            }
             return false
         }
 
         if (involvesPlayer) {
-            if (playerPartner.heroId in pendingProposalNpcs) return false
+            if (playerPartner.heroId in pendingProposalNpcs) {
+                logBlocked(round, milestoneName, "proposal_already_pending", relationship, true, effPts, totalCompat)
+                return false
+            }
             val kind = if (isMarriageStep) ProposalKind.MARRY else ProposalKind.CONFESS
             val cmdId = nextCommandId()
             val cityId = playerPartner.cityId
@@ -117,17 +133,118 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
                 totalCompat = totalCompat,
             )
             pendingProposalNpcs += playerPartner.heroId
+            val nextCooldown = currentMonthIndex + BondRules.PLAYER_PROPOSAL_COOLDOWN_MONTHS
             working[relationship.pair] = relationship.copy(
-                cooldownUntilMonthIndex = currentMonthIndex + BondRules.PLAYER_PROPOSAL_COOLDOWN_MONTHS,
+                cooldownUntilMonthIndex = nextCooldown,
             )
             modifiedPairs += relationship.pair
+            log.info(
+                DiagLog.line(
+                    "proposal_prompt_queued",
+                    "commandId" to cmdId.value,
+                    "kind" to kind.name,
+                    "npcId" to playerPartner.heroId.value,
+                    "npcName" to playerPartner.name,
+                    "involvesPlayer" to true,
+                    "effPts" to effPts,
+                    "totalCompat" to totalCompat,
+                    "cooldownUntilMonthIndex" to nextCooldown,
+                ),
+            )
             return true
+        }
+
+        val suitor = if (heroA.gender == HeroGender.MALE) heroA else heroB
+        val target = if (heroA.gender == HeroGender.MALE) heroB else heroA
+        val charmRatio = (maxOf(20, suitor.stats.charm).toDouble() / maxOf(20, target.stats.charm))
+            .coerceIn(0.5, 2.0)
+
+        val chance = handler.chance(effPts, totalCompat, charmRatio)
+        if (chance <= 0) {
+            logBlocked(
+                round, milestoneName, "zero_chance", relationship, false, effPts, totalCompat,
+                "chance" to chance,
+            )
+            return false
+        }
+
+        when (LoveRivalEvaluator.intercept(round, suitor, target, relationship, totalCompat, isMarriageStep)) {
+            LoveRivalEvaluator.Outcome.PROMPTED -> return true
+            LoveRivalEvaluator.Outcome.ALREADY_PENDING -> return false
+            LoveRivalEvaluator.Outcome.NO_RIVAL -> Unit
+        }
+
+        val roll = random.nextInt(100)
+        if (roll >= chance) {
+            val nextCooldown = currentMonthIndex + BondRules.REJECTION_COOLDOWN_MONTHS
+            working[relationship.pair] = relationship.copy(
+                cooldownUntilMonthIndex = nextCooldown,
+            )
+            modifiedPairs += relationship.pair
+            log.info(
+                DiagLog.line(
+                    "milestone_missed",
+                    "milestone" to milestoneName,
+                    "outcome" to "missed_roll",
+                    "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                    "suitorId" to suitor.heroId.value,
+                    "targetId" to target.heroId.value,
+                    "involvesPlayer" to false,
+                    "effPts" to effPts,
+                    "totalCompat" to totalCompat,
+                    "chance" to chance,
+                    "roll" to roll,
+                    "cooldownUntilMonthIndex" to nextCooldown,
+                ),
+            )
+            return false
         }
 
         val completed = handler.complete(round, relationship, suitor, target)
         working[relationship.pair] = completed
         modifiedPairs += relationship.pair
+        log.info(
+            DiagLog.line(
+                "milestone_completed",
+                "milestone" to milestoneName,
+                "outcome" to "completed",
+                "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                "suitorId" to suitor.heroId.value,
+                "targetId" to target.heroId.value,
+                "involvesPlayer" to false,
+                "effPts" to effPts,
+                "totalCompat" to totalCompat,
+                "chance" to chance,
+                "roll" to roll,
+                "cooldownUntilMonthIndex" to relationship.cooldownUntilMonthIndex,
+            ),
+        )
         return true
+    }
+
+    private fun logBlocked(
+        round: MonthlyRound,
+        milestone: String,
+        reason: String,
+        relationship: Relationship,
+        involvesPlayer: Boolean,
+        effPts: Int,
+        totalCompat: Int,
+        vararg extra: Pair<String, Any?>,
+    ) {
+        round.log.info(
+            DiagLog.line(
+                "milestone_blocked",
+                "milestone" to milestone,
+                "reason" to reason,
+                "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                "involvesPlayer" to involvesPlayer,
+                "effPts" to effPts,
+                "totalCompat" to totalCompat,
+                "cooldownUntilMonthIndex" to relationship.cooldownUntilMonthIndex,
+                *extra,
+            ),
+        )
     }
 
     private companion object {
@@ -135,8 +252,11 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
     }
 }
 
-internal sealed class RomanceHandler(private val nextType: HeroRelationType) {
+internal sealed class RomanceHandler(private val nextType: RelationType) {
     abstract fun eligible(points: Int, compatibility: Int): Boolean
+    abstract fun eligibleForPlayer(points: Int, compatibility: Int): Boolean
+    fun isEligible(points: Int, compatibility: Int, involvesPlayer: Boolean): Boolean =
+        if (involvesPlayer) eligibleForPlayer(points, compatibility) else eligible(points, compatibility)
     abstract fun chance(points: Int, compatibility: Int, charmRatio: Double): Int
     abstract fun metrics(relationship: Relationship): RelationMetrics
 
@@ -146,7 +266,7 @@ internal sealed class RomanceHandler(private val nextType: HeroRelationType) {
         suitor: HeroSnapshot,
         target: HeroSnapshot,
     ): Relationship = with(round) {
-        val isMarriage = nextType == HeroRelationType.SPOUSE
+        val isMarriage = nextType == RelationType.SPOUSE
         val updated = relationship.copy(type = nextType, metrics = metrics(relationship), lastInteractionDay = gameDay)
 
         commands += SetRelationCommand(

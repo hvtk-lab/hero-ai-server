@@ -2,15 +2,18 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroRef
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
-import io.github.hvtklab.heroai.contract.dashboard.ServerStatusDto
-import io.github.hvtklab.heroai.contract.dashboard.SocialEventDto
-import io.github.hvtklab.heroai.contract.dashboard.SocialOverviewDto
-import io.github.hvtklab.heroai.contract.dashboard.SocialRelationshipDto
+import io.github.hvtklab.heroai.contract.session.ServerStatusDto
+import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushStatusDto
+import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushesDto
+import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
+import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
+import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
@@ -19,34 +22,8 @@ import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
-import kotlinx.serialization.Serializable
-
-@Serializable
-data class SocialJournalDto(
-    val status: ServerStatusDto,
-    val relationships: List<SocialRelationshipDto> = emptyList(),
-    val recentEvents: List<SocialEventDto> = emptyList(),
-    val isCrush: Boolean = false,
-    val crushHeroIds: List<String> = emptyList(),
-)
-
-@Serializable
-data class SetPlayerCrushRequest(
-    val heroId: String,
-    val isCrush: Boolean,
-)
-
-@Serializable
-data class PlayerCrushStatusDto(
-    val heroId: String,
-    val isCrush: Boolean,
-    val crushHeroIds: List<String> = emptyList(),
-)
-
-@Serializable
-data class PlayerCrushesDto(
-    val crushHeroIds: List<String> = emptyList(),
-)
+import io.github.hvtklab.heroai.server.logging.DiagLog
+import org.slf4j.Logger
 
 class SocialOverviewService(
     private val sessionService: SessionService,
@@ -55,6 +32,7 @@ class SocialOverviewService(
     private val memoryDao: MemoryDao,
     private val transactionRunner: TransactionRunner,
     private val playerCrushDao: PlayerCrushDao? = null,
+    private val log: Logger = DiagLog.session,
 ) {
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
         val status = sessionService.getServerStatus()
@@ -69,7 +47,7 @@ class SocialOverviewService(
         )
     }
 
-    suspend fun journal(campaignKey: String, epoch: Long, heroId: HeroId?, participantIds: List<String>? = null): SocialJournalDto =
+    suspend fun journal(campaignKey: String, epoch: Long, heroId: HeroId?, participantIds: List<String>? = null): SocialOverviewDto =
         transactionRunner.inTransaction {
             val (session, status) = requireActiveSession(campaignKey, epoch)
             val playerId = status.activeCampaign?.playerId
@@ -88,18 +66,18 @@ class SocialOverviewService(
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             val isCrush = heroId != null && heroId.value in crushHeroIds
 
-            SocialJournalDto(
+            SocialOverviewDto(
                 status = status,
                 relationships = relationships,
                 recentEvents = events.map { it.toDto() },
                 isCrush = isCrush,
-                crushHeroIds = crushHeroIds,
+                crushHeroIds = crushHeroIds.map(::HeroId),
             )
         }
 
     suspend fun crushes(campaignKey: String, epoch: Long): PlayerCrushesDto = transactionRunner.inTransaction {
         requireActiveSession(campaignKey, epoch)
-        PlayerCrushesDto(playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty())
+        PlayerCrushesDto(playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty().map(::HeroId))
     }
 
     suspend fun setCrush(campaignKey: String, epoch: Long, heroId: HeroId, isCrush: Boolean): PlayerCrushStatusDto? =
@@ -114,16 +92,26 @@ class SocialOverviewService(
             }
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             PlayerCrushStatusDto(
-                heroId = heroId.value,
+                heroId = heroId,
                 isCrush = heroId.value in crushHeroIds,
-                crushHeroIds = crushHeroIds,
+                crushHeroIds = crushHeroIds.map(::HeroId),
             )
         }
 
     private suspend fun requireActiveSession(campaignKey: String, epoch: Long): Pair<BridgeSessionEntity, ServerStatusDto> {
-        val session = bridgeSessionDao.requireSession(epoch, campaignKey)
+        val session = bridgeSessionDao.requireSession(epoch, campaignKey, log)
         val status = sessionService.getServerStatus()
         if (status.activeCampaignKey?.value != campaignKey) {
+            log.warn(
+                DiagLog.line(
+                    "session_conflict",
+                    "reason" to "stale_session",
+                    "campaignKey" to campaignKey,
+                    "requestedEpoch" to epoch,
+                    "activeCampaignKey" to status.activeCampaignKey?.value,
+                    "activeEpoch" to session.epoch,
+                ),
+            )
             throw BridgeSessionConflict("stale_session", session.epoch)
         }
         return session to status
@@ -142,7 +130,6 @@ class SocialOverviewService(
             .thenByDescending { it.totalRelationPoints }
             .thenBy { it.heroAId }
             .thenBy { it.heroBId }
-
     private fun RelationshipEntity.toDto(names: Map<String, String>) = SocialRelationshipDto(
         HeroRef(HeroId(heroAId), names[heroAId] ?: heroAId),
         HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
@@ -163,13 +150,15 @@ class SocialOverviewService(
 
     private companion object {
         val MAJOR_BOND_TYPES = setOf(
-            HeroRelationType.SPOUSE,
-            HeroRelationType.SWORN_SIBLING,
-            HeroRelationType.LOVER,
-            HeroRelationType.PARENT,
-            HeroRelationType.CHILD,
-            HeroRelationType.SIBLING,
-            HeroRelationType.RIVAL,
+            RelationType.SPOUSE,
+            RelationType.SWORN_BOND,
+            RelationType.LOVER,
+            RelationType.FATHER,
+            RelationType.MOTHER,
+            RelationType.BROTHER,
+            RelationType.SISTER,
+            RelationType.CHILDREN,
+            RelationType.HOSTILE,
         )
     }
 }

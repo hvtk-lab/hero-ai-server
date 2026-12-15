@@ -1,5 +1,7 @@
 package io.github.hvtklab.heroai.server.infra.database
 
+import androidx.room3.AutoMigration
+import androidx.room3.ColumnTypeConverters
 import androidx.room3.Database
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
@@ -39,8 +41,12 @@ import kotlinx.coroutines.Dispatchers
         PlayerCrushEntity::class,
     ],
     version = 5,
-    exportSchema = false,
+    exportSchema = true,
+    autoMigrations = [
+        AutoMigration(from = 4, to = 5),
+    ],
 )
+@ColumnTypeConverters(RelationTypeConverters::class)
 abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun campaignDao(): CampaignDao
     abstract fun memoryDao(): MemoryDao
@@ -77,24 +83,13 @@ private val migration3To4 = object : Migration(3, 4) {
     }
 }
 
-private val migration4To5 = object : Migration(4, 5) {
-    override suspend fun migrate(connection: SQLiteConnection) {
-        connection.execSQL(
-            """CREATE TABLE IF NOT EXISTS player_crushes (
-                campaign_key TEXT NOT NULL, hero_id TEXT NOT NULL, created_at_epoch_ms INTEGER NOT NULL,
-                PRIMARY KEY(campaign_key, hero_id)
-            )""",
-        )
-    }
-}
-
 fun openHeroAiDatabase(dbPath: String): HeroAiDatabase {
     val dbFile = File(dbPath)
     dbFile.parentFile?.mkdirs()
 
     return Room.databaseBuilder<HeroAiDatabase>(name = dbFile.absolutePath)
         .setDriver(BundledSQLiteDriver())
-        .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
+        .addMigrations(migration1To2, migration2To3, migration3To4)
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()

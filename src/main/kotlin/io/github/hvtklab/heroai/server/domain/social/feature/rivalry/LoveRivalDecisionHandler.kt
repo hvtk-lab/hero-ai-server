@@ -1,13 +1,13 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.rivalry
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -20,11 +20,14 @@ import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.PlayerDecisionResult
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.random.Random
+import org.slf4j.Logger
 
 internal class LoveRivalDecisionHandler(
     private val random: Random,
     private val nextCommandId: () -> CommandId,
+    private val log: Logger = DiagLog.social,
 ) {
     fun resolve(
         context: PendingChoiceContext.LoveRival,
@@ -101,14 +104,30 @@ internal class LoveRivalDecisionHandler(
                     cityId = context.cityId,
                     participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
                 )
+                log.info(
+                    DiagLog.line(
+                        "rival_decision",
+                        "commandId" to context.commandId.value,
+                        "choice" to "bless",
+                        "choiceIndex" to choiceIndex,
+                        "playerHeroId" to playerHeroId.value,
+                        "suitorId" to context.suitorId.value,
+                        "suitorName" to context.suitorName,
+                        "crushId" to context.crushId.value,
+                        "crushName" to context.crushName,
+                        "isMarriage" to context.isMarriage,
+                        "winner" to "suitor",
+                    ),
+                )
             }
 
             1 -> {
                 val playerScore = context.playerContestScore + context.playerCrushFavor / 2 + random.nextInt(0, 140)
                 val suitorScore = context.suitorContestScore + context.pairPoints / 2 + random.nextInt(0, 130)
-                if (playerScore >= suitorScore) {
-                    val downgradedType = if (suitorCrushRel.type == HeroRelationType.LOVER) {
-                        HeroRelationType.CLOSE_FRIEND
+                val playerWon = playerScore >= suitorScore
+                if (playerWon) {
+                    val downgradedType = if (suitorCrushRel.type == RelationType.LOVER) {
+                        RelationType.FRIEND
                     } else {
                         suitorCrushRel.type
                     }
@@ -178,12 +197,29 @@ internal class LoveRivalDecisionHandler(
                         participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
                     )
                 }
+                log.info(
+                    DiagLog.line(
+                        "rival_decision",
+                        "commandId" to context.commandId.value,
+                        "choice" to "contest",
+                        "choiceIndex" to choiceIndex,
+                        "mode" to context.contestMode.name,
+                        "playerScore" to playerScore,
+                        "suitorScore" to suitorScore,
+                        "winner" to if (playerWon) "player" else "suitor",
+                        "playerHeroId" to playerHeroId.value,
+                        "suitorId" to context.suitorId.value,
+                        "crushId" to context.crushId.value,
+                        "isMarriage" to context.isMarriage,
+                    ),
+                )
             }
 
             0 -> {
                 val playerScore = context.playerCrushFavor + context.playerBaseCompat * 8
                 val suitorScore = context.pairPoints + context.totalCompat * 8
-                if (playerScore >= suitorScore) {
+                val playerWon = playerScore >= suitorScore
+                if (playerWon) {
                     updatedRelationships += suitorCrushRel.copy(
                         cooldownUntilMonthIndex = monthIndex + RIVAL_DECLINE_COOLDOWN_MONTHS,
                         lastInteractionDay = gameDay,
@@ -217,6 +253,21 @@ internal class LoveRivalDecisionHandler(
                         participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
                     )
                 }
+                log.info(
+                    DiagLog.line(
+                        "rival_decision",
+                        "commandId" to context.commandId.value,
+                        "choice" to "let_decide",
+                        "choiceIndex" to choiceIndex,
+                        "playerScore" to playerScore,
+                        "suitorScore" to suitorScore,
+                        "winner" to if (playerWon) "player" else "suitor",
+                        "playerHeroId" to playerHeroId.value,
+                        "suitorId" to context.suitorId.value,
+                        "crushId" to context.crushId.value,
+                        "isMarriage" to context.isMarriage,
+                    ),
+                )
             }
         }
 
@@ -249,7 +300,7 @@ internal class LoveRivalDecisionHandler(
         gameDay: Int,
         commands: MutableList<ServerCommand>,
     ): Relationship {
-        val nextType = if (context.isMarriage) HeroRelationType.SPOUSE else HeroRelationType.LOVER
+        val nextType = if (context.isMarriage) RelationType.SPOUSE else RelationType.LOVER
         val updatedMetrics = if (context.isMarriage) {
             val deficit = BondRules.MILESTONE_POINTS - suitorCrushRel.metrics.total
             if (deficit > 0) suitorCrushRel.metrics.copy(favor = suitorCrushRel.metrics.favor + deficit) else suitorCrushRel.metrics

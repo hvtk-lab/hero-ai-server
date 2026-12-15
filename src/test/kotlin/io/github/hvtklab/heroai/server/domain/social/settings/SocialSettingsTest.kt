@@ -1,9 +1,9 @@
 package io.github.hvtklab.heroai.server.domain.social.settings
 
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
@@ -58,7 +58,7 @@ class SocialSettingsTest {
 
         val heroA = HeroSnapshot(heroId = HeroId("a"), name = "A")
         val heroB = HeroSnapshot(heroId = HeroId("b"), name = "B")
-        val rel = Relationship(pair = HeroPair.of(heroA.heroId, heroB.heroId), type = HeroRelationType.STRANGER)
+        val rel = Relationship(pair = HeroPair.of(heroA.heroId, heroB.heroId), type = RelationType.STRANGER)
         val highChance = updated.computeArgueChance(heroA, heroB, rel, totalCompat = 0)
         store.update(SocialSettings(conflictLevel = ConflictLevel.LOW))
         val lowChance = processor.withSettings(store.current()).computeArgueChance(heroA, heroB, rel, totalCompat = 0)
@@ -71,7 +71,7 @@ class SocialSettingsTest {
         val processor = MonthlyDecayProcessor()
         val rel = Relationship(
             pair = HeroPair.of(HeroId("a"), HeroId("b")),
-            type = HeroRelationType.FRIEND,
+            type = RelationType.FRIEND,
             metrics = RelationMetrics(favor = 500),
             lastInteractionDay = 100,
         )

@@ -1,15 +1,15 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.event.BattleEndedEvent
-import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.PlayerDecisionEvent
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -43,8 +43,29 @@ import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEn
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
+
+internal data class DayTickLatency(
+    val campaignKey: String,
+    val gameDay: Int,
+    val heroCount: Int,
+    val bondCount: Int,
+    val changeCount: Int,
+    val queuedCommands: Int,
+    val loadMs: Long,
+    val evalMs: Long,
+    val persistMs: Long,
+    val totalMs: Long,
+) {
+    fun formatSlowLog(): String =
+        "Slow DayTick ingestion: campaign=$campaignKey day=$gameDay heroes=$heroCount bonds=$bondCount " +
+            "changes=$changeCount queued=$queuedCommands totalMs=$totalMs " +
+            "(loadMs=$loadMs, evalMs=$evalMs, persistMs=$persistMs)"
+}
 
 @OptIn(ExperimentalUuidApi::class)
 class EventIngestionService(
@@ -64,7 +85,23 @@ class EventIngestionService(
     private val bridgeSessionDao: BridgeSessionDao? = null,
     private val socialSettingsStore: SocialSettingsStore? = null,
     private val playerCrushDao: PlayerCrushDao? = null,
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
+    private val slowLog: (String) -> Unit = { logger.warn(it) },
+    private val log: Logger = DiagLog.bridge,
 ) {
+    internal companion object {
+        const val SLOW_THRESHOLD_MS = 500L
+        private val logger = LoggerFactory.getLogger(EventIngestionService::class.java)
+        private fun nanosToMs(nanos: Long): Long = (nanos / 1_000_000L).coerceAtLeast(0L)
+    }
+
+    private data class DayTickOutcome(
+        val campaign: CampaignEntity,
+        val queuedCommands: Int,
+        val loggedSlow: Boolean,
+    )
+
     private val socialDays = SocialDayTickCoordinator(
         historicalRelationSeeder, dailySocialProcessor, monthlyDecayProcessor, monthlyMajorEventsProcessor,
     )
@@ -74,24 +111,71 @@ class EventIngestionService(
      *
      * Complexity: Sum of event handlers (`O(E_battle * (P + U^2 log R) + E_tick * (R log R + Q * M * T))` across the batch).
      */
-    suspend fun ingest(request: BridgeEventBatchRequest): EventIngestionResult =
-        transactionRunner.inTransaction {
+    suspend fun ingest(request: BridgeSendEventsRequest): EventIngestionResult {
+        val batchStartNs = nanoTime()
+        var loggedSlowDayTick = false
+        var queuedInBatch = 0
+        val result = transactionRunner.inTransaction {
             val session = request.sessionEpoch?.let {
-                bridgeSessionDao.requireSession(it, request.campaignKey.value)
+                bridgeSessionDao.requireSession(it, request.campaignKey.value, log)
             }
             val sequence = request.batchSequence
-            if ((session == null) != (sequence == null)) throw BridgeSessionConflict("invalid_batch_sequence")
+            if ((session == null) != (sequence == null)) {
+                log.warn(
+                    DiagLog.line(
+                        "event_batch_conflict",
+                        "reason" to "invalid_batch_sequence",
+                        "campaignKey" to request.campaignKey.value,
+                        "sessionEpoch" to request.sessionEpoch,
+                        "batchSequence" to sequence,
+                        "activeEpoch" to session?.epoch,
+                    ),
+                )
+                throw BridgeSessionConflict("invalid_batch_sequence")
+            }
             if (session != null) {
                 if (sequence != null && sequence == session.batchSequence && sequence > 0) {
+                    log.info(
+                        DiagLog.line(
+                            "event_batch_duplicate",
+                            "campaignKey" to request.campaignKey.value,
+                            "sessionEpoch" to session.epoch,
+                            "batchSequence" to sequence,
+                            "processedEvents" to session.processedEvents,
+                            "queuedCommands" to session.queuedCommands,
+                        ),
+                    )
                     return@inTransaction EventIngestionResult.Accepted(session.processedEvents, session.queuedCommands)
                 }
-                if (sequence != session.batchSequence + 1) throw BridgeSessionConflict("invalid_batch_sequence")
+                if (sequence != session.batchSequence + 1) {
+                    log.warn(
+                        DiagLog.line(
+                            "event_batch_conflict",
+                            "reason" to "invalid_batch_sequence",
+                            "campaignKey" to request.campaignKey.value,
+                            "sessionEpoch" to session.epoch,
+                            "expectedSequence" to session.batchSequence + 1,
+                            "receivedSequence" to sequence,
+                        ),
+                    )
+                    throw BridgeSessionConflict("invalid_batch_sequence")
+                }
             }
-            var campaign = campaignDao.findByKey(request.campaignKey.value)
-                ?: return@inTransaction EventIngestionResult.UnknownCampaign
+            var campaign = campaignDao.findByKey(request.campaignKey.value) ?: run {
+                log.warn(
+                    DiagLog.line(
+                        "event_batch_rejected",
+                        "reason" to "unknown_campaign",
+                        "campaignKey" to request.campaignKey.value,
+                        "sessionEpoch" to request.sessionEpoch,
+                        "batchSequence" to request.batchSequence,
+                        "eventCount" to request.events.size,
+                    ),
+                )
+                return@inTransaction EventIngestionResult.UnknownCampaign
+            }
 
             val playerHeroId = HeroId(campaign.playerId)
-            var queuedInBatch = 0
             var latestRosterJson = session?.latestRosterJson
 
             for (event in request.events) {
@@ -105,9 +189,10 @@ class EventIngestionService(
                         if (session != null && event.heroes.isNotEmpty()) {
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
-                        val (updatedCampaign, queued) = handleDayTick(campaign, playerHeroId, event)
-                        campaign = updatedCampaign
-                        queuedInBatch += queued
+                        val outcome = handleDayTick(campaign, playerHeroId, event)
+                        campaign = outcome.campaign
+                        queuedInBatch += outcome.queuedCommands
+                        loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
                     }
 
                     is PlayerDecisionEvent -> {
@@ -130,6 +215,15 @@ class EventIngestionService(
                 queuedCommands = queuedInBatch,
             )
         }
+        val batchTotalMs = nanosToMs(nanoTime() - batchStartNs)
+        if (batchTotalMs >= slowThresholdMs && !loggedSlowDayTick) {
+            slowLog(
+                "Slow event batch ingestion: campaign=${request.campaignKey.value} " +
+                    "events=${request.events.size} queued=$queuedInBatch totalMs=$batchTotalMs",
+            )
+        }
+        return result
+    }
 
     private suspend fun advanceTimeline(campaign: CampaignEntity, date: GameDate): CampaignEntity {
         if (date.gameDay <= campaign.lastSeenGameDay) return campaign
@@ -200,7 +294,8 @@ class EventIngestionService(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: DayTickEvent,
-    ): Pair<CampaignEntity, Int> {
+    ): DayTickOutcome {
+        val tickStartNs = nanoTime()
         val gameDay = event.date.gameDay
         val clock = SocialClock(campaign.lastSocialGameDay, campaign.lastDecayMonthIndex, campaign.historicalSeeded)
         val tick = socialDays.plan(event, clock, socialSettingsStore?.current())
@@ -223,8 +318,10 @@ class EventIngestionService(
         val markedCrushes = if (tick.needsChoices && playerCrushDao != null) {
             playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
         } else emptySet()
+        val afterLoadNs = nanoTime()
 
         val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices, markedCrushes)
+        val afterEvalNs = nanoTime()
         val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
         val nextSocialGameDay = diff.nextSocialGameDay
         val nextDecayMonthIndex = diff.nextDecayMonthIndex
@@ -250,8 +347,29 @@ class EventIngestionService(
         } else {
             campaign
         }
+        val endNs = nanoTime()
+        val totalMs = nanosToMs(endNs - tickStartNs)
+        val loggedSlow = if (totalMs >= slowThresholdMs) {
+            slowLog(
+                DayTickLatency(
+                    campaignKey = key,
+                    gameDay = gameDay,
+                    heroCount = event.heroes.size,
+                    bondCount = existing.size,
+                    changeCount = diff.changes.size,
+                    queuedCommands = queued,
+                    loadMs = nanosToMs(afterLoadNs - tickStartNs),
+                    evalMs = nanosToMs(afterEvalNs - afterLoadNs),
+                    persistMs = nanosToMs(endNs - afterEvalNs),
+                    totalMs = totalMs,
+                ).formatSlowLog(),
+            )
+            true
+        } else {
+            false
+        }
 
-        return updatedCampaign to queued
+        return DayTickOutcome(updatedCampaign, queued, loggedSlow)
     }
 
     private suspend fun persistSocialChanges(
@@ -296,11 +414,33 @@ class EventIngestionService(
         playerHeroId: HeroId,
         event: PlayerDecisionEvent,
     ): Int {
-        val dao = pendingChoiceDao ?: return 0
+        val dao = pendingChoiceDao ?: run {
+            log.warn(
+                DiagLog.line(
+                    "player_decision_ignored",
+                    "reason" to "pending_choice_dao_unavailable",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "choiceIndex" to event.choiceIndex,
+                ),
+            )
+            return 0
+        }
         val entity = dao.findUnresolvedByCommandId(
             campaignKey = campaign.campaignKey,
             commandId = event.commandId.value,
-        ) ?: return 0
+        ) ?: run {
+            log.warn(
+                DiagLog.line(
+                    "player_decision_ignored",
+                    "reason" to "pending_choice_missing",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "choiceIndex" to event.choiceIndex,
+                ),
+            )
+            return 0
+        }
 
         val context = ContractJson.decodeFromString<PendingChoiceContext>(entity.payloadJson)
         val date = event.date ?: GameDate(
@@ -326,7 +466,18 @@ class EventIngestionService(
             gameDay = gameDay,
             monthIndex = monthIndex,
         )
-        if (!result.resolved) return 0
+        if (!result.resolved) {
+            log.warn(
+                DiagLog.line(
+                    "player_decision_ignored",
+                    "reason" to "invalid_choice_index",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "choiceIndex" to event.choiceIndex,
+                ),
+            )
+            return 0
+        }
 
         for (updated in result.updatedRelationships) {
             relationshipDao.upsert(
@@ -350,7 +501,18 @@ class EventIngestionService(
         }
         dao.markResolved(campaign.campaignKey, event.commandId.value, gameDay)
         pendingCommandDao.markAcked(campaign.campaignKey, listOf(event.commandId.value), gameDay)
-        return enqueueCommands(campaign.campaignKey, gameDay, result.commands)
+        val queued = enqueueCommands(campaign.campaignKey, gameDay, result.commands)
+        log.info(
+            DiagLog.line(
+                "player_decision_resolved",
+                "campaignKey" to campaign.campaignKey,
+                "commandId" to event.commandId.value,
+                "choiceIndex" to event.choiceIndex,
+                "gameDay" to gameDay,
+                "queuedCommands" to queued,
+            ),
+        )
+        return queued
     }
 
     /**

@@ -1,7 +1,7 @@
 [versions]
 kotlin = "2.4.0"
 ksp = "2.3.14"
-contract = "1.0.0"
+contract = "2.1.0"
 ktor = "3.6.2"
 room3 = "3.0.3"
 sqlite = "2.7.1"
@@ -9,9 +9,7 @@ coroutines = "1.10.2"
 slf4j = "2.0.17"
 
 [libraries]
-contract-common = { module = "io.github.hvtklab.heroai.contract:common", version.ref = "contract" }
-contract-bridge = { module = "io.github.hvtklab.heroai.contract:bridge", version.ref = "contract" }
-contract-dashboard = { module = "io.github.hvtklab.heroai.contract:dashboard", version.ref = "contract" }
+hero-ai-contract = { module = "io.github.hvtklab.heroai:contract", version.ref = "contract" }
 
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
@@ -27,8 +25,7 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
 
-[bundles]
-contract = ["contract-common", "contract-bridge", "contract-dashboard"]
+# Single contract module in v2.x
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

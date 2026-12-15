@@ -1,14 +1,14 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.HeroStats
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -64,7 +64,7 @@ class MilestoneEligibilityTest {
             existingRelationships = mapOf(
                 rivalPair to Relationship(
                     pair = rivalPair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 950),
                     compatibility = DynamicCompatibility(social = 4),
                 ),
@@ -100,7 +100,7 @@ class MilestoneEligibilityTest {
             existingRelationships = mapOf(
                 childPair to Relationship(
                     pair = childPair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1300),
                     compatibility = DynamicCompatibility(battle = 9, social = 4),
                 ),
@@ -119,8 +119,8 @@ class MilestoneEligibilityTest {
             stats = HeroStats(valor = 90),
             traits = listOf("LikeWine"),
             nativeRelations = mapOf(
-                HeroId("native_1") to HeroRelationType.SWORN_SIBLING,
-                HeroId("native_2") to HeroRelationType.SWORN_SIBLING,
+                HeroId("native_1") to RelationType.SWORN_BOND,
+                HeroId("native_2") to RelationType.SWORN_BOND,
             ),
         )
         val candidateSworn = HeroSnapshot(
@@ -137,10 +137,10 @@ class MilestoneEligibilityTest {
         val swornCappedResult = processor.process(
             event = DayTickEvent(GameDate(192, 5, 1), listOf(heroWithTwoNative, candidateSworn)),
             existingRelationships = mapOf(
-                organicPair to Relationship(organicPair, HeroRelationType.SWORN_SIBLING, RelationMetrics(favor = 1200)),
+                organicPair to Relationship(organicPair, RelationType.SWORN_BOND, RelationMetrics(favor = 1200)),
                 candPair to Relationship(
                     pair = candPair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1300),
                     compatibility = DynamicCompatibility(battle = 9, social = 4),
                 ),
@@ -174,7 +174,7 @@ class MilestoneEligibilityTest {
             factionId = faction,
             gender = HeroGender.MALE,
             age = 27,
-            playerRelation = HeroRelationType.SWORN_SIBLING,
+            playerRelation = RelationType.SWORN_BOND,
             nativePlayerMetrics = RelationMetrics(favor = 1200),
         )
         val uncappedCandidateForPlayer = HeroSnapshot(
@@ -195,7 +195,7 @@ class MilestoneEligibilityTest {
             age = 26,
             stats = HeroStats(valor = 90),
             traits = listOf("LikeWine"),
-            nativeRelations = mapOf(HeroId("hero_other_sworn") to HeroRelationType.SWORN_SIBLING),
+            nativeRelations = mapOf(HeroId("hero_other_sworn") to RelationType.SWORN_BOND),
             nativePlayerMetrics = RelationMetrics(favor = 1300),
         )
 
@@ -209,7 +209,7 @@ class MilestoneEligibilityTest {
         )
 
         val synced = result.updatedRelationships.first { it.pair == HeroPair.of(player.heroId, existingSwornNpc.heroId) }
-        assertEquals(HeroRelationType.SWORN_SIBLING, synced.type)
+        assertEquals(RelationType.SWORN_BOND, synced.type)
         val prompts = result.commands.filterIsInstance<PromptPlayerChoiceCommand>()
         assertEquals(1, prompts.size)
         assertTrue(prompts.single().description.fallbackText?.contains("Candidate") == true)

@@ -3,23 +3,23 @@ package io.github.hvtklab.heroai.server.service
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import io.github.hvtklab.heroai.contract.ContractJson
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.BridgeCommandAckRequest
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.event.BattleEndedEvent
-import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.PlayerDecisionEvent
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRef
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -66,13 +66,13 @@ class BridgeTimelineTest {
                 withDatabase(path) { db ->
                     val services = Services(db)
                     val key = services.session.syncSession(sync(epoch, date)).campaignKey
-                    val sworn = HeroRelationType.SWORN_SIBLING
+                    val sworn = RelationType.SWORN_BOND
                     val roster = listOf(
                         HeroSnapshot(hero, "Player", nativeRelations = mapOf(partner to sworn)),
                         HeroSnapshot(partner, "Partner", playerRelation = sworn, nativePlayerMetrics = metrics),
                     )
                     services.ingestion.ingest(
-                        BridgeEventBatchRequest(
+                        BridgeSendEventsRequest(
                             campaignKey = key,
                             events = listOf(DayTickEvent(date, roster)),
                             sessionEpoch = epoch,
@@ -120,7 +120,7 @@ class BridgeTimelineTest {
             val (key, batch) = withDatabase(path) { db ->
                 val services = Services(db)
                 val key = services.session.syncSession(request).campaignKey
-                val batch = BridgeEventBatchRequest(
+                val batch = BridgeSendEventsRequest(
                     campaignKey = key,
                     events = listOf(
                         DayTickEvent(later, listOf(HeroSnapshot(hero, "Player"), HeroSnapshot(partner, "Partner"))),
@@ -149,7 +149,7 @@ class BridgeTimelineTest {
                 assertEquals("journal.battle_won", localizedBattle.templateKey)
                 assertEquals(battle.description, localizedBattle.fallbackText)
                 val journal = services.overview.journal(key.value, 100, partner)
-                assertEquals(HeroRelationType.STRANGER, overview.relationships.single().relationType)
+                assertEquals(RelationType.STRANGER, overview.relationships.single().relationType)
                 assertTrue(journal.relationships.isEmpty())
                 assertEquals(overview.recentEvents, journal.recentEvents)
                 val unrelated = services.overview.journal(key.value, 100, HeroId("unrelated"))
@@ -214,13 +214,13 @@ class BridgeTimelineTest {
                     campaignKey = key.value, commandId = id.value, gameDay = start.gameDay,
                     payloadJson = ContractJson.encodeToString(context),
                 )))
-                val decision = BridgeEventBatchRequest(
+                val decision = BridgeSendEventsRequest(
                     campaignKey = key, events = listOf(PlayerDecisionEvent(id, 0, later)), sessionEpoch = 1, batchSequence = 1,
                 )
                 services.ingestion.ingest(decision)
                 assertEquals(later, services.session.getServerStatus().lastGameDate)
                 assertTrue(services.queue.poll(key, 1).commands.none { it.commandId == id })
-                assertEquals(0, services.queue.ack(BridgeCommandAckRequest(
+                assertEquals(0, services.queue.ack(BridgeAckCommandsRequest(
                     campaignKey = key, commandIds = listOf(id), sessionEpoch = 1, appliedGameDay = later.gameDay,
                 )))
 
@@ -328,7 +328,7 @@ class BridgeTimelineTest {
                         heroBId = pair.heroB.value,
                         gameDay = start.gameDay,
                         favor = 900,
-                        relationType = HeroRelationType.CLOSE_FRIEND,
+                        relationType = RelationType.FRIEND,
                     ),
                 )
 
@@ -339,7 +339,7 @@ class BridgeTimelineTest {
                     HeroSnapshot(crush, "Diao Chan", gender = HeroGender.FEMALE, age = 20, traits = listOf("LikeWine")),
                 )
                 services.ingestion.ingest(
-                    BridgeEventBatchRequest(
+                    BridgeSendEventsRequest(
                         campaignKey = key,
                         events = listOf(DayTickEvent(nextMonth, roster)),
                         sessionEpoch = 1L,
@@ -352,7 +352,7 @@ class BridgeTimelineTest {
                 assertEquals("social.rival.choice.reject", prompt.choices[3].templateKey)
 
                 services.ingestion.ingest(
-                    BridgeEventBatchRequest(
+                    BridgeSendEventsRequest(
                         campaignKey = key,
                         events = listOf(PlayerDecisionEvent(prompt.commandId, 3, nextMonth)),
                         sessionEpoch = 1L,
@@ -361,7 +361,7 @@ class BridgeTimelineTest {
                 )
 
                 val pairAfter = assertNotNull(db.relationshipDao().findActivePair(key.value, pair.heroA.value, pair.heroB.value))
-                assertEquals(HeroRelationType.CLOSE_FRIEND, pairAfter.relationType)
+                assertEquals(RelationType.FRIEND, pairAfter.relationType)
                 assertTrue(services.overview.journal(key.value, 1L, crush).recentEvents.any {
                     it.localizedDescription?.templateKey == "journal.rival_rejected"
                 })
@@ -372,7 +372,7 @@ class BridgeTimelineTest {
         }
     }
 
-    private fun sync(epoch: Long, date: GameDate, scenario: String = "first") = SessionSyncRequest(
+    private fun sync(epoch: Long, date: GameDate, scenario: String = "first") = BridgeSyncSessionRequest(
         campaign = CampaignRef(hero, ScenarioId(scenario), "Player", 157),
         currentDate = date,
         playerHero = HeroRef(hero, "Player"),

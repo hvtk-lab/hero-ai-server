@@ -1,11 +1,11 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
@@ -17,6 +17,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -29,41 +30,68 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
         totalCompat: Int,
     ): Boolean = with(round) {
         val effPts = MilestoneEligibility.effectivePoints(relationship, heroA, heroB, playerHeroId)
-        if (effPts < SWORN_MIN_POINTS) return false
-        if (relationship.type == HeroRelationType.LOVER) return false
-        if (totalCompat < SWORN_MIN_COMPAT) return false
+        val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
+        val involvesPlayer = playerPartner != null
+        val threshold = if (involvesPlayer) BondRules.SWORN_PLAYER else BondRules.SWORN_NPC
+        if (!threshold.isMet(effPts, totalCompat)) {
+            if (effPts >= threshold.minPoints) {
+                logBlocked(
+                    round, "low_compat", relationship, involvesPlayer, effPts, totalCompat,
+                    "minCompat" to threshold.minCompat,
+                )
+            } else {
+                log.debug(
+                    DiagLog.line(
+                        "milestone_skipped",
+                        "milestone" to "SWORN",
+                        "reason" to "low_points",
+                        "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                        "involvesPlayer" to involvesPlayer,
+                        "effPts" to effPts,
+                        "minPoints" to threshold.minPoints,
+                        "totalCompat" to totalCompat,
+                    ),
+                )
+            }
+            return false
+        }
+        if (relationship.type == RelationType.LOVER) {
+            log.debug(
+                DiagLog.line(
+                    "milestone_skipped",
+                    "milestone" to "SWORN",
+                    "reason" to "already_lover",
+                    "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                ),
+            )
+            return false
+        }
 
         if ((heroA.age != null && heroA.age!! < MIN_SWORN_AGE) ||
             (heroB.age != null && heroB.age!! < MIN_SWORN_AGE)
         ) {
+            logBlocked(round, "underage", relationship, involvesPlayer, effPts, totalCompat)
             return false
         }
 
-        val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
-        val involvesPlayer = playerPartner != null
         val maxSworn = maxSwornSiblings
             .coerceIn(SocialSettings.MIN_SWORN_SIBLINGS, SocialSettings.MAX_SWORN_SIBLINGS)
 
         if (!MilestoneEligibility.hasSwornSlot(heroA, working, playerHeroId, maxSworn) ||
             !MilestoneEligibility.hasSwornSlot(heroB, working, playerHeroId, maxSworn)
         ) {
-            return false
-        }
-
-        val prob = 100.0 * (effPts + totalCompat * 6.0 - 1000.0) / 300.0
-        val chance = prob.roundToInt().coerceIn(0, 100)
-        if (chance <= 0) return false
-
-        if (random.nextInt(100) >= chance) {
-            working[relationship.pair] = relationship.copy(
-                cooldownUntilMonthIndex = currentMonthIndex + BondRules.REJECTION_COOLDOWN_MONTHS,
+            logBlocked(
+                round, "max_sworn", relationship, involvesPlayer, effPts, totalCompat,
+                "maxSworn" to maxSworn,
             )
-            modifiedPairs += relationship.pair
             return false
         }
 
         if (involvesPlayer) {
-            if (playerPartner.heroId in pendingProposalNpcs) return false
+            if (playerPartner.heroId in pendingProposalNpcs) {
+                logBlocked(round, "proposal_already_pending", relationship, true, effPts, totalCompat)
+                return false
+            }
             val cmdId = nextCommandId()
             val cityId = playerPartner.cityId
             commands += PromptPlayerChoiceCommand(
@@ -94,11 +122,59 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
                 totalCompat = totalCompat,
             )
             pendingProposalNpcs += playerPartner.heroId
+            val nextCooldown = currentMonthIndex + BondRules.PLAYER_PROPOSAL_COOLDOWN_MONTHS
             working[relationship.pair] = relationship.copy(
-                cooldownUntilMonthIndex = currentMonthIndex + BondRules.PLAYER_PROPOSAL_COOLDOWN_MONTHS,
+                cooldownUntilMonthIndex = nextCooldown,
             )
             modifiedPairs += relationship.pair
+            log.info(
+                DiagLog.line(
+                    "proposal_prompt_queued",
+                    "commandId" to cmdId.value,
+                    "kind" to ProposalKind.SWORN.name,
+                    "npcId" to playerPartner.heroId.value,
+                    "npcName" to playerPartner.name,
+                    "involvesPlayer" to true,
+                    "effPts" to effPts,
+                    "totalCompat" to totalCompat,
+                    "cooldownUntilMonthIndex" to nextCooldown,
+                ),
+            )
             return true
+        }
+
+        val prob = 100.0 * (effPts + totalCompat * 6.0 - 1000.0) / 300.0
+        val chance = prob.roundToInt().coerceIn(0, 100)
+        if (chance <= 0) {
+            logBlocked(
+                round, "zero_chance", relationship, false, effPts, totalCompat,
+                "chance" to chance,
+            )
+            return false
+        }
+
+        val roll = random.nextInt(100)
+        if (roll >= chance) {
+            val nextCooldown = currentMonthIndex + BondRules.REJECTION_COOLDOWN_MONTHS
+            working[relationship.pair] = relationship.copy(
+                cooldownUntilMonthIndex = nextCooldown,
+            )
+            modifiedPairs += relationship.pair
+            log.info(
+                DiagLog.line(
+                    "milestone_missed",
+                    "milestone" to "SWORN",
+                    "outcome" to "missed_roll",
+                    "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                    "involvesPlayer" to false,
+                    "effPts" to effPts,
+                    "totalCompat" to totalCompat,
+                    "chance" to chance,
+                    "roll" to roll,
+                    "cooldownUntilMonthIndex" to nextCooldown,
+                ),
+            )
+            return false
         }
 
         val newMetrics = if (relationship.metrics.total < BondRules.MILESTONE_POINTS) {
@@ -109,14 +185,14 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
             relationship.metrics
         }
         val updated = relationship.copy(
-            type = HeroRelationType.SWORN_SIBLING,
+            type = RelationType.SWORN_BOND,
             metrics = newMetrics,
             lastInteractionDay = gameDay,
         )
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = updated.pair,
-            relationType = HeroRelationType.SWORN_SIBLING,
+            relationType = RelationType.SWORN_BOND,
         )
         commands += ShowNotificationCommand(
             commandId = nextCommandId(),
@@ -146,12 +222,50 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
         )
         working[relationship.pair] = updated
         modifiedPairs += relationship.pair
+        log.info(
+            DiagLog.line(
+                "milestone_completed",
+                "milestone" to "SWORN",
+                "outcome" to "completed",
+                "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                "heroAId" to heroA.heroId.value,
+                "heroBId" to heroB.heroId.value,
+                "involvesPlayer" to false,
+                "effPts" to effPts,
+                "totalCompat" to totalCompat,
+                "chance" to chance,
+                "roll" to roll,
+                "cooldownUntilMonthIndex" to relationship.cooldownUntilMonthIndex,
+            ),
+        )
         return true
     }
 
+    private fun logBlocked(
+        round: MonthlyRound,
+        reason: String,
+        relationship: Relationship,
+        involvesPlayer: Boolean,
+        effPts: Int,
+        totalCompat: Int,
+        vararg extra: Pair<String, Any?>,
+    ) {
+        round.log.info(
+            DiagLog.line(
+                "milestone_blocked",
+                "milestone" to "SWORN",
+                "reason" to reason,
+                "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                "involvesPlayer" to involvesPlayer,
+                "effPts" to effPts,
+                "totalCompat" to totalCompat,
+                "cooldownUntilMonthIndex" to relationship.cooldownUntilMonthIndex,
+                *extra,
+            ),
+        )
+    }
+
     private companion object {
-        const val SWORN_MIN_POINTS = 1000
-        const val SWORN_MIN_COMPAT = 16
         const val MIN_SWORN_AGE = 16
     }
 }

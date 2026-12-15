@@ -1,20 +1,20 @@
 package io.github.hvtklab.heroai.server.service
 
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.HeroStats
-import io.github.hvtklab.heroai.contract.bridge.event.PlayerDecisionEvent
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
+import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRef
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -74,7 +74,7 @@ class MajorEventsAndDecisionFlowTest {
 
             val playerId = HeroId("hero_liubei")
             val sync = sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Liu Bei", 161),
                     currentDate = GameDate(190, 1, 1),
                     playerHero = HeroRef(playerId, "Liu Bei"),
@@ -89,8 +89,8 @@ class MajorEventsAndDecisionFlowTest {
                 gender = HeroGender.MALE,
                 age = 29,
                 stats = HeroStats(leadership = 85, charm = 95),
-                traits = listOf("LikeWine"),
-                nativeRelations = mapOf(HeroId("hero_guanyu") to HeroRelationType.SWORN_SIBLING),
+                traits = listOf("LikeWine", "LikeForce"),
+                nativeRelations = mapOf(HeroId("hero_guanyu") to RelationType.SWORN_BOND),
             )
             val guanyu = HeroSnapshot(heroId = HeroId("hero_guanyu"), name = "Guan Yu", factionId = shu)
             val zhaoyun = HeroSnapshot(
@@ -100,13 +100,13 @@ class MajorEventsAndDecisionFlowTest {
                 gender = HeroGender.MALE,
                 age = 24,
                 stats = HeroStats(valor = 96),
-                traits = listOf("LikeWine"),
+                traits = listOf("LikeWine", "LikeForce"),
                 nativePlayerMetrics = RelationMetrics(favor = 1350),
             )
 
             // Advance to next month so monthly major events run alongside initial historical seeding
             eventService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(DayTickEvent(GameDate(190, 2, 1), listOf(liubei, guanyu, zhaoyun))),
                 ),
@@ -117,7 +117,7 @@ class MajorEventsAndDecisionFlowTest {
                 HeroPair.of(playerId, guanyu.heroId).heroA.value,
                 HeroPair.of(playerId, guanyu.heroId).heroB.value,
             )
-            assertEquals(HeroRelationType.SWORN_SIBLING, swornSeeded?.relationType)
+            assertEquals(RelationType.SWORN_BOND, swornSeeded?.relationType)
 
             val polled = commandQueueService.poll(sync.campaignKey)
             val prompt = polled.commands.filterIsInstance<PromptPlayerChoiceCommand>().single()
@@ -125,7 +125,7 @@ class MajorEventsAndDecisionFlowTest {
 
             // Out-of-bounds choiceIndex leaves pending choice unresolved
             eventService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(PlayerDecisionEvent(commandId = prompt.commandId, choiceIndex = 99)),
                 ),
@@ -134,7 +134,7 @@ class MajorEventsAndDecisionFlowTest {
 
             // Player accepts Zhao Yun's sworn brotherhood proposal
             eventService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(PlayerDecisionEvent(commandId = prompt.commandId, choiceIndex = 0)),
                 ),
@@ -147,22 +147,22 @@ class MajorEventsAndDecisionFlowTest {
                 zhaoPair.heroA.value,
                 zhaoPair.heroB.value,
             )
-            assertEquals(HeroRelationType.SWORN_SIBLING, zhaoRel?.relationType)
+            assertEquals(RelationType.SWORN_BOND, zhaoRel?.relationType)
 
             val afterCommands = commandQueueService.poll(sync.campaignKey).commands
             val setRel = afterCommands.filterIsInstance<SetRelationCommand>().single()
-            assertEquals(HeroRelationType.SWORN_SIBLING, setRel.relationType)
+            assertEquals(RelationType.SWORN_BOND, setRel.relationType)
 
             // Rewind before the seeding day: historicalSeeded resets so next tick re-seeds native relations
             sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Liu Bei", 161),
                     currentDate = GameDate(190, 1, 10),
                     playerHero = HeroRef(playerId, "Liu Bei"),
                 ),
             )
             eventService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(DayTickEvent(GameDate(190, 1, 11), listOf(liubei, guanyu))),
                 ),
@@ -172,7 +172,7 @@ class MajorEventsAndDecisionFlowTest {
                 HeroPair.of(playerId, guanyu.heroId).heroA.value,
                 HeroPair.of(playerId, guanyu.heroId).heroB.value,
             )
-            assertEquals(HeroRelationType.SWORN_SIBLING, reseeded?.relationType)
+            assertEquals(RelationType.SWORN_BOND, reseeded?.relationType)
         } finally {
             db.close()
             tempDir.deleteRecursively()
