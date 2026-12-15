@@ -267,19 +267,13 @@ class EventIngestionService(
         val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
         } else emptyList()
-<<<<<<< HEAD
         val markedCrushes = if (tick.needsChoices && playerCrushDao != null) {
             playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
         } else emptySet()
-
-        val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices, markedCrushes)
-=======
         val afterLoadNs = nanoTime()
 
-        val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices)
+        val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices, markedCrushes)
         val afterEvalNs = nanoTime()
-
->>>>>>> origin/main
         val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
         val nextSocialGameDay = diff.nextSocialGameDay
         val nextDecayMonthIndex = diff.nextDecayMonthIndex
