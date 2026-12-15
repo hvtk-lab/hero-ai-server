@@ -1,10 +1,10 @@
 package io.github.hvtklab.heroai.server.api.route
 
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.social.crush.BridgeSetCrushRequest
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.logging.DiagLog
-import io.github.hvtklab.heroai.server.service.SetPlayerCrushRequest
 import io.github.hvtklab.heroai.server.service.SocialOverviewService
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -50,13 +50,13 @@ fun Route.socialRoutes(service: SocialOverviewService) {
 
     put("/api/v1/social/crushes") {
         val (campaignKey, epoch) = call.requireSessionQuery() ?: return@put
-        val request = call.receive<SetPlayerCrushRequest>()
-        if (request.heroId.isBlank()) {
+        val request = call.receive<BridgeSetCrushRequest>()
+        if (request.heroId.value.isBlank()) {
             call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_hero_id"))
             return@put
         }
         call.bridgeRoute {
-            val result = service.setCrush(campaignKey, epoch, HeroId(request.heroId), request.isCrush)
+            val result = service.setCrush(campaignKey, epoch, request.heroId, request.isCrush)
             if (result == null) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "cannot_crush_player"))
             } else {

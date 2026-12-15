@@ -1,8 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.common.HeroPair
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.compatibility.CompatibilityCalculator
@@ -46,7 +46,7 @@ class MonthlyMajorEventsProcessor(
         playerBondsSynced: Boolean = false,
         markedCrushes: Set<HeroId> = emptySet(),
     ): MonthlyMajorEventsResult {
-        val round = MonthlyRound(event, existingRelationships, playerHeroId, activePendingChoices, nextCommandId, markedCrushes, log)
+        val round = MonthlyRound(event, existingRelationships, playerHeroId, activePendingChoices, nextCommandId, log, markedCrushes)
         val romance = RomanceEligibility(random, settings?.maxRomanceAgeGap ?: SocialSettings.DEFAULT_ROMANCE_AGE_GAP)
         val sworn = SwornBrotherhoodHandler(random, settings?.maxSwornSiblings ?: maxSwornSiblings)
         val working = round.working

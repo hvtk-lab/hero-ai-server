@@ -1,8 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social.seeding
 
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,8 +16,8 @@ class HistoricalRelationSeederTest {
             heroId = HeroId("hero_liubei"),
             name = "Liu Bei",
             nativeRelations = mapOf(
-                HeroId("hero_guanyu") to HeroRelationType.SWORN_SIBLING,
-                HeroId("hero_gan") to HeroRelationType.SPOUSE,
+                HeroId("hero_guanyu") to RelationType.SWORN_BOND,
+                HeroId("hero_gan") to RelationType.SPOUSE,
             ),
         )
         val guanyu = HeroSnapshot(heroId = HeroId("hero_guanyu"), name = "Guan Yu")
@@ -45,25 +45,25 @@ class HistoricalRelationSeederTest {
         ).associateBy { it.pair }
 
         val sworn = seeded.getValue(HeroPair.of(liubei.heroId, guanyu.heroId))
-        assertEquals(HeroRelationType.SWORN_SIBLING, sworn.type)
+        assertEquals(RelationType.SWORN_BOND, sworn.type)
         assertEquals(1100, sworn.metrics.total)
 
         val spouse = seeded.getValue(HeroPair.of(liubei.heroId, gan.heroId))
-        assertEquals(HeroRelationType.SPOUSE, spouse.type)
+        assertEquals(RelationType.SPOUSE, spouse.type)
         assertEquals(1100, spouse.metrics.total)
 
         val soulmate = seeded.getValue(HeroPair.of(sunce.heroId, zhouyu.heroId))
-        assertEquals(HeroRelationType.FRIEND, soulmate.type)
+        assertEquals(RelationType.FRIEND, soulmate.type)
         assertEquals(550, soulmate.metrics.total)
         assertEquals(2, soulmate.compatibility.social)
 
         val oldFriend = seeded.getValue(HeroPair.of(caocao.heroId, yuanshao.heroId))
-        assertEquals(HeroRelationType.FRIEND, oldFriend.type)
+        assertEquals(RelationType.FRIEND, oldFriend.type)
         assertEquals(350, oldFriend.metrics.total)
         assertEquals(2, oldFriend.compatibility.social)
 
         val rival = seeded.getValue(HeroPair.of(sunce.heroId, caocao.heroId))
-        assertEquals(HeroRelationType.RIVAL, rival.type)
+        assertEquals(RelationType.HOSTILE, rival.type)
         assertEquals(-6, rival.compatibility.social)
     }
 
@@ -72,13 +72,13 @@ class HistoricalRelationSeederTest {
         val a = HeroSnapshot(
             heroId = HeroId("hero_a"),
             name = "A",
-            nativeRelations = mapOf(HeroId("hero_b") to HeroRelationType.SWORN_SIBLING),
+            nativeRelations = mapOf(HeroId("hero_b") to RelationType.SWORN_BOND),
             historicalAffinity = mapOf(HeroId("hero_b") to 2),
         )
         val b = HeroSnapshot(heroId = HeroId("hero_b"), name = "B")
 
         val seeded = seeder.seed(listOf(a, b), emptyMap(), gameDay = 100).single()
-        assertEquals(HeroRelationType.SWORN_SIBLING, seeded.type)
+        assertEquals(RelationType.SWORN_BOND, seeded.type)
         assertEquals(0, seeded.compatibility.social)
     }
 }

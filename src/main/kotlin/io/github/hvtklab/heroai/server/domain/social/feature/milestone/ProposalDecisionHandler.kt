@@ -1,13 +1,13 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -82,6 +82,18 @@ internal class ProposalDecisionHandler(
                     "cooldownUntilMonthIndex" to nextCooldown,
                 ),
             )
+            log.info(
+                DiagLog.line(
+                    "proposal_decision",
+                    "commandId" to context.commandId.value,
+                    "kind" to context.kind.name,
+                    "decision" to "decline",
+                    "playerHeroId" to playerHeroId.value,
+                    "npcId" to context.npcId.value,
+                    "npcName" to context.npcName,
+                    "cooldownUntilMonthIndex" to nextCooldown,
+                ),
+            )
             return PlayerDecisionResult(
                 updatedRelationships = listOf(declined),
                 memories = memories,
@@ -89,9 +101,9 @@ internal class ProposalDecisionHandler(
         }
 
         val (nextType, favorBonus, category) = when (context.kind) {
-            ProposalKind.SWORN -> Triple(HeroRelationType.SWORN_SIBLING, SWORN_ACCEPT_FAVOR, MemoryCategory.MILESTONE)
-            ProposalKind.MARRY -> Triple(HeroRelationType.SPOUSE, MARRY_ACCEPT_FAVOR, MemoryCategory.ROMANCE)
-            ProposalKind.CONFESS -> Triple(HeroRelationType.LOVER, CONFESS_ACCEPT_FAVOR, MemoryCategory.ROMANCE)
+            ProposalKind.SWORN -> Triple(RelationType.SWORN_BOND, SWORN_ACCEPT_FAVOR, MemoryCategory.MILESTONE)
+            ProposalKind.MARRY -> Triple(RelationType.SPOUSE, MARRY_ACCEPT_FAVOR, MemoryCategory.ROMANCE)
+            ProposalKind.CONFESS -> Triple(RelationType.LOVER, CONFESS_ACCEPT_FAVOR, MemoryCategory.ROMANCE)
         }
 
         if (!isProposalStillValid(context.kind, existing, playerHeroId, context.npcId, relationships)) {
@@ -111,7 +123,7 @@ internal class ProposalDecisionHandler(
 
         val basePoints = maxOf(existing.metrics.total, context.effectivePoints)
         val currentDeficit = basePoints - existing.metrics.total
-        val minMilestone = if (nextType == HeroRelationType.SWORN_SIBLING || nextType == HeroRelationType.SPOUSE) {
+        val minMilestone = if (nextType == RelationType.SWORN_BOND || nextType == RelationType.SPOUSE) {
             BondRules.MILESTONE_POINTS
         } else {
             0
@@ -190,6 +202,20 @@ internal class ProposalDecisionHandler(
             ),
         )
 
+        log.info(
+            DiagLog.line(
+                "proposal_decision",
+                "commandId" to context.commandId.value,
+                "kind" to context.kind.name,
+                "decision" to "accept",
+                "playerHeroId" to playerHeroId.value,
+                "npcId" to context.npcId.value,
+                "npcName" to context.npcName,
+                "nextType" to nextType.name,
+                "favorTotal" to updatedMetrics.total,
+            ),
+        )
+
         return PlayerDecisionResult(
             updatedRelationships = listOf(updated),
             commands = commands,
@@ -205,7 +231,7 @@ internal class ProposalDecisionHandler(
         relationships: Map<HeroPair, Relationship>,
     ): Boolean = when (kind) {
         ProposalKind.SWORN -> {
-            if (existing.type == HeroRelationType.SWORN_SIBLING) return false
+            if (existing.type == RelationType.SWORN_BOND) return false
             val maxSworn = maxSwornSiblings
                 .coerceIn(SocialSettings.MIN_SWORN_SIBLINGS, SocialSettings.MAX_SWORN_SIBLINGS)
             val npcSwornCount = countSwornSiblings(npcId, relationships)
@@ -213,12 +239,12 @@ internal class ProposalDecisionHandler(
         }
 
         ProposalKind.CONFESS -> {
-            if (existing.type == HeroRelationType.LOVER || existing.type == HeroRelationType.SPOUSE) return false
+            if (existing.type == RelationType.LOVER || existing.type == RelationType.SPOUSE) return false
             !npcHasOtherRomancePartner(npcId, playerHeroId, relationships)
         }
 
         ProposalKind.MARRY -> {
-            if (existing.type == HeroRelationType.SPOUSE) return false
+            if (existing.type == RelationType.SPOUSE) return false
             !npcHasOtherRomancePartner(npcId, playerHeroId, relationships)
         }
     }
@@ -227,7 +253,7 @@ internal class ProposalDecisionHandler(
         heroId: HeroId,
         relationships: Map<HeroPair, Relationship>,
     ): Int = relationships.values.count { rel ->
-        rel.type == HeroRelationType.SWORN_SIBLING &&
+        rel.type == RelationType.SWORN_BOND &&
             (rel.pair.heroA == heroId || rel.pair.heroB == heroId)
     }
 
@@ -236,7 +262,7 @@ internal class ProposalDecisionHandler(
         playerHeroId: HeroId,
         relationships: Map<HeroPair, Relationship>,
     ): Boolean = relationships.values.any { rel ->
-        (rel.type == HeroRelationType.LOVER || rel.type == HeroRelationType.SPOUSE) &&
+        (rel.type == RelationType.LOVER || rel.type == RelationType.SPOUSE) &&
             ((rel.pair.heroA == npcId && rel.pair.heroB != playerHeroId) ||
                 (rel.pair.heroB == npcId && rel.pair.heroA != playerHeroId))
     }

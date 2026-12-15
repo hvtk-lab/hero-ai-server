@@ -1,12 +1,12 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.interaction
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
@@ -155,7 +155,7 @@ internal class SocialInteractionResolver(
     ): SocialInteractionOutcome {
         var gain = random.nextInt(MIN_BASE_HARMONY_GAIN, MAX_BASE_HARMONY_GAIN_EXCLUSIVE) +
             (totalCompat / 4).coerceIn(-10, 15)
-        if (relationship.type == HeroRelationType.LOVER) {
+        if (relationship.type == RelationType.LOVER) {
             gain = (gain * COURTING_GAIN_MULTIPLIER).roundToInt()
         }
         gain = maxOf(MIN_FINAL_HARMONY_GAIN, gain)
@@ -234,22 +234,23 @@ internal class SocialInteractionResolver(
         else -> 16 + (-totalCompat - 5) * 2
     }
 
-    private fun relationArgueModifier(relationType: HeroRelationType, points: Int): Int = when (relationType) {
-        HeroRelationType.SWORN_SIBLING,
-        HeroRelationType.SPOUSE,
-        HeroRelationType.PARENT,
-        HeroRelationType.CHILD,
-        HeroRelationType.SIBLING,
+    private fun relationArgueModifier(relationType: RelationType, points: Int): Int = when (relationType) {
+        RelationType.SWORN_BOND,
+        RelationType.SPOUSE,
+        RelationType.FATHER,
+        RelationType.MOTHER,
+        RelationType.CHILDREN,
+        RelationType.BROTHER,
+        RelationType.SISTER,
         -> -3
 
-        HeroRelationType.LOVER,
-        HeroRelationType.CLOSE_FRIEND,
-        HeroRelationType.FRIEND,
+        RelationType.LOVER,
+        RelationType.FRIEND,
         -> -(points / 250)
 
-        HeroRelationType.RIVAL -> 15
-        HeroRelationType.ACQUAINTANCE,
-        HeroRelationType.STRANGER,
+        RelationType.HOSTILE -> 15
+        RelationType.ACQUAINTED,
+        RelationType.STRANGER,
         -> 0
     }
 

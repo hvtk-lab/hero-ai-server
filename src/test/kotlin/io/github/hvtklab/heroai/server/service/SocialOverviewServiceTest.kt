@@ -1,11 +1,11 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroRef
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
@@ -48,7 +48,7 @@ class SocialOverviewServiceTest {
             )
 
             val sync = sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Player"),
@@ -78,7 +78,7 @@ class SocialOverviewServiceTest {
                         heroBId = playerId.value,
                         gameDay = 10,
                         favor = 20,
-                        relationType = HeroRelationType.STRANGER,
+                        relationType = RelationType.STRANGER,
                     ),
                     // NPC <-> NPC bonds
                     RelationshipEntity(
@@ -88,7 +88,7 @@ class SocialOverviewServiceTest {
                         gameDay = 10,
                         favor = 400,
                         respect = 200,
-                        relationType = HeroRelationType.LOVER,
+                        relationType = RelationType.LOVER,
                     ),
                     RelationshipEntity(
                         campaignKey = key,
@@ -97,7 +97,7 @@ class SocialOverviewServiceTest {
                         gameDay = 10,
                         favor = 250,
                         respect = 250,
-                        relationType = HeroRelationType.PARENT,
+                        relationType = RelationType.FATHER,
                     ),
                 ),
             )
@@ -105,7 +105,7 @@ class SocialOverviewServiceTest {
 
             val journal = overviewService.journal(key, 1L, targetId)
             assertTrue(journal.isCrush)
-            assertEquals(listOf(targetId.value), journal.crushHeroIds)
+            assertEquals(listOf(targetId), journal.crushHeroIds)
             assertEquals(listOf("hero_lubu", "hero_wangyun"), journal.relationships.map { it.heroB.heroId.value })
             assertEquals(listOf("Lu Bu", "Wang Yun"), journal.relationships.map { it.heroB.name })
             assertTrue(overviewService.journal(key, 1L, null).relationships.isEmpty())
@@ -140,7 +140,7 @@ class SocialOverviewServiceTest {
             )
 
             val sync = sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Player"),
@@ -158,7 +158,7 @@ class SocialOverviewServiceTest {
                         heroBId = playerId.value,
                         gameDay = 10,
                         favor = 110,
-                        relationType = HeroRelationType.ACQUAINTANCE,
+                        relationType = RelationType.ACQUAINTED,
                     ),
                     // Tier 1: Major bonds (sorted by score descending, then heroAId/heroBId ascending)
                     RelationshipEntity(
@@ -167,7 +167,7 @@ class SocialOverviewServiceTest {
                         heroBId = "npc_spouse",
                         gameDay = 10,
                         favor = 900,
-                        relationType = HeroRelationType.SPOUSE,
+                        relationType = RelationType.SPOUSE,
                     ),
                     RelationshipEntity(
                         campaignKey = key,
@@ -175,7 +175,7 @@ class SocialOverviewServiceTest {
                         heroBId = "npc_rival_b",
                         gameDay = 10,
                         favor = 500,
-                        relationType = HeroRelationType.RIVAL,
+                        relationType = RelationType.HOSTILE,
                     ),
                     RelationshipEntity(
                         campaignKey = key,
@@ -183,7 +183,7 @@ class SocialOverviewServiceTest {
                         heroBId = "npc_rival_a",
                         gameDay = 10,
                         favor = 500,
-                        relationType = HeroRelationType.RIVAL,
+                        relationType = RelationType.HOSTILE,
                     ),
                     RelationshipEntity(
                         campaignKey = key,
@@ -191,7 +191,7 @@ class SocialOverviewServiceTest {
                         heroBId = "npc_sibling",
                         gameDay = 10,
                         favor = 300,
-                        relationType = HeroRelationType.SIBLING,
+                        relationType = RelationType.BROTHER,
                     ),
                     // Tier 2: Remaining non-STRANGER ties (even if higher score than a major bond)
                     RelationshipEntity(
@@ -200,7 +200,7 @@ class SocialOverviewServiceTest {
                         heroBId = "npc_close",
                         gameDay = 10,
                         favor = 700,
-                        relationType = HeroRelationType.CLOSE_FRIEND,
+                        relationType = RelationType.FRIEND,
                     ),
                     RelationshipEntity(
                         campaignKey = key,
@@ -208,7 +208,7 @@ class SocialOverviewServiceTest {
                         heroBId = "npc_friend",
                         gameDay = 10,
                         favor = 350,
-                        relationType = HeroRelationType.FRIEND,
+                        relationType = RelationType.FRIEND,
                     ),
                     // Excluded STRANGER
                     RelationshipEntity(
@@ -217,7 +217,7 @@ class SocialOverviewServiceTest {
                         heroBId = "npc_stranger",
                         gameDay = 10,
                         favor = 50,
-                        relationType = HeroRelationType.STRANGER,
+                        relationType = RelationType.STRANGER,
                     ),
                 ),
             )
@@ -248,7 +248,7 @@ class SocialOverviewServiceTest {
                         heroBId = "npc_close",
                         gameDay = 10,
                         favor = 800,
-                        relationType = HeroRelationType.CLOSE_FRIEND,
+                        relationType = RelationType.FRIEND,
                     ),
                     RelationshipEntity(
                         campaignKey = key,
@@ -256,7 +256,7 @@ class SocialOverviewServiceTest {
                         heroBId = "npc_spouse",
                         gameDay = 10,
                         favor = 600,
-                        relationType = HeroRelationType.SPOUSE,
+                        relationType = RelationType.SPOUSE,
                     ),
                 ),
             )

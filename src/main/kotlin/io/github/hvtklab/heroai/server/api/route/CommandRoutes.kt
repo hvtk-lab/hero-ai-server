@@ -1,6 +1,6 @@
 package io.github.hvtklab.heroai.server.api.route
 
-import io.github.hvtklab.heroai.contract.bridge.command.BridgeCommandAckRequest
+import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.server.logging.DiagLog
 import io.github.hvtklab.heroai.server.service.CommandQueueService
@@ -44,7 +44,7 @@ fun Route.commandRoutes(commandQueueService: CommandQueueService) {
     }
 
     post("/api/v1/commands/ack") {
-        val request = call.receive<BridgeCommandAckRequest>()
+        val request = call.receive<BridgeAckCommandsRequest>()
         call.bridgeRoute {
             val ackedCount = commandQueueService.ack(request)
             call.respond(HttpStatusCode.OK, mapOf("acked" to ackedCount))

@@ -1,13 +1,13 @@
 package io.github.hvtklab.heroai.server.service
 
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncResponse
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
+import io.github.hvtklab.heroai.contract.session.ServerSyncSessionResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
-import io.github.hvtklab.heroai.contract.dashboard.ServerStatusDto
+import io.github.hvtklab.heroai.contract.session.ServerStatusDto
 import io.github.hvtklab.heroai.server.domain.campaign.CampaignKeyHasher
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
@@ -20,6 +20,20 @@ import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.logging.DiagLog
 import java.util.concurrent.atomic.AtomicReference
 import org.slf4j.Logger
+import org.slf4j.LoggerFactory
+
+internal data class SessionSyncLatency(
+    val campaignKey: String,
+    val gameDay: Int,
+    val isRewind: Boolean,
+    val rewindMs: Long,
+    val upsertMs: Long,
+    val totalMs: Long,
+) {
+    fun formatSlowLog(): String =
+        "Slow SessionSync: campaign=$campaignKey day=$gameDay rewind=$isRewind " +
+            "totalMs=$totalMs (rewindMs=$rewindMs, upsertMs=$upsertMs)"
+}
 
 class SessionService(
     private val campaignDao: CampaignDao,
@@ -30,11 +44,17 @@ class SessionService(
     private val serverVersion: String = BUILD_VERSION,
     private val pendingChoiceDao: PendingChoiceDao? = null,
     private val bridgeSessionDao: BridgeSessionDao? = null,
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val slowSyncThresholdMs: Long = SLOW_SYNC_THRESHOLD_MS,
+    private val slowLog: (String) -> Unit = { logger.warn(it) },
     private val log: Logger = DiagLog.session,
 ) {
     internal companion object {
         const val PROTOCOL_VERSION = 1
+        const val SLOW_SYNC_THRESHOLD_MS = 500L
         val BUILD_VERSION = SessionService::class.java.`package`.implementationVersion ?: "dev"
+        private val logger = LoggerFactory.getLogger(SessionService::class.java)
+        private fun nanosToMs(nanos: Long): Long = (nanos / 1_000_000L).coerceAtLeast(0L)
     }
 
     private val activeCampaignKey = AtomicReference<CampaignKey?>(null)
@@ -45,7 +65,7 @@ class SessionService(
      * Complexity: Time `O(log M + log R + log Q + K_rev)` on rewind (indexed SQLite range updates across
      * `K_rev` future rows); `O(log C)` when advancing forward (`C` = campaigns).
      */
-    suspend fun syncSession(request: SessionSyncRequest): SessionSyncResponse {
+    suspend fun syncSession(request: BridgeSyncSessionRequest): ServerSyncSessionResponse {
         if (request.schemaVersion != PROTOCOL_VERSION) {
             log.warn(
                 DiagLog.line(
@@ -63,6 +83,10 @@ class SessionService(
         val incomingDay = request.currentDate.gameDay
         val incomingMonthIndex = request.currentDate.inWholeMonths
         val epoch = request.sessionEpoch
+        val syncStartNs = nanoTime()
+        var isRewind = false
+        var rewindMs = 0L
+        var upsertMs = 0L
         val response = transactionRunner.inTransaction {
             if (epoch != null) {
                 val active = bridgeSessionDao?.active()
@@ -89,7 +113,7 @@ class SessionService(
                                 "incomingDay" to incomingDay,
                             ),
                         )
-                        return@inTransaction SessionSyncResponse(key, active.rewoundFromDay, active.serverVersion, epoch)
+                        return@inTransaction ServerSyncSessionResponse(key, active.rewoundFromDay, active.serverVersion, epoch)
                     }
                     log.warn(
                         DiagLog.line(
@@ -106,8 +130,9 @@ class SessionService(
             }
             val existing = campaignDao.findByKey(key.value)
             val rewoundFromDay = existing?.lastSeenGameDay?.takeIf { incomingDay < it }
-            val isRewind = rewoundFromDay != null
+            isRewind = rewoundFromDay != null
             if (rewoundFromDay != null) {
+                val rewindStartNs = nanoTime()
                 memoryDao.markRevertedAfter(
                     campaignKey = key.value,
                     cutoffGameDay = incomingDay,
@@ -126,6 +151,7 @@ class SessionService(
                 )
                 pendingCommandDao.reopenAppliedAfter(key.value, incomingDay)
                 pendingChoiceDao?.reopenResolvedAfter(key.value, incomingDay)
+                rewindMs = nanosToMs(nanoTime() - rewindStartNs)
             }
 
             val nextSocialGameDay = when {
@@ -139,6 +165,7 @@ class SessionService(
                 else -> existing.lastDecayMonthIndex
             }
 
+            val upsertStartNs = nanoTime()
             campaignDao.upsert(
                 CampaignEntity(
                     campaignKey = key.value,
@@ -207,7 +234,21 @@ class SessionService(
                     ),
                 )
             }
-            SessionSyncResponse(key, rewoundFromDay, serverVersion, epoch)
+            upsertMs = nanosToMs(nanoTime() - upsertStartNs)
+            ServerSyncSessionResponse(key, rewoundFromDay, serverVersion, epoch)
+        }
+        val totalMs = nanosToMs(nanoTime() - syncStartNs)
+        if (totalMs >= slowSyncThresholdMs) {
+            slowLog(
+                SessionSyncLatency(
+                    campaignKey = key.value,
+                    gameDay = incomingDay,
+                    isRewind = isRewind,
+                    rewindMs = rewindMs,
+                    upsertMs = upsertMs,
+                    totalMs = totalMs,
+                ).formatSlowLog(),
+            )
         }
         activeCampaignKey.set(if (epoch == null) key else null)
         return response

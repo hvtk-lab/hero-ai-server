@@ -1,10 +1,10 @@
 package io.github.hvtklab.heroai.server.domain.social
 
 import io.github.hvtklab.heroai.contract.ContractJson
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
@@ -49,7 +49,7 @@ class PlayerDecisionProcessorTest {
         val suitor = HeroId("hero_lubu")
         val crush = HeroId("hero_diaochan")
 
-        // Blessing pushes player-crush from 550 (FRIEND) -> 640 (CLOSE_FRIEND) and must emit SetRelationCommand
+        // Blessing pushes player-crush from 250 (ACQUAINTED) -> 340 (FRIEND) and must emit SetRelationCommand
         val rivalCtx = PendingChoiceContext.LoveRival(
             commandId = CommandId("cmd_rival"),
             suitorId = suitor,
@@ -64,7 +64,7 @@ class PlayerDecisionProcessorTest {
             playerContestScore = 800,
             suitorContestScore = 600,
             playerBaseCompat = 20,
-            playerCrushFavor = 550,
+            playerCrushFavor = 250,
         )
         val blessed = processor.process(
             context = rivalCtx,
@@ -73,8 +73,8 @@ class PlayerDecisionProcessorTest {
             relationships = mapOf(
                 HeroPair.of(player, crush) to Relationship(
                     pair = HeroPair.of(player, crush),
-                    type = HeroRelationType.FRIEND,
-                    metrics = RelationMetrics(favor = 550),
+                    type = RelationType.ACQUAINTED,
+                    metrics = RelationMetrics(favor = 250),
                 ),
             ),
             gameDay = 1000,
@@ -82,7 +82,7 @@ class PlayerDecisionProcessorTest {
         )
         assertTrue(
             blessed.commands.filterIsInstance<SetRelationCommand>().any {
-                it.pair == HeroPair.of(player, crush) && it.relationType == HeroRelationType.CLOSE_FRIEND
+                it.pair == HeroPair.of(player, crush) && it.relationType == RelationType.FRIEND
             },
         )
 
@@ -111,9 +111,9 @@ class PlayerDecisionProcessorTest {
             totalCompat = 20,
         )
         val playerWithThreeSworn = mapOf(
-            HeroPair.of(player, HeroId("s1")) to Relationship(HeroPair.of(player, HeroId("s1")), HeroRelationType.SWORN_SIBLING),
-            HeroPair.of(player, HeroId("s2")) to Relationship(HeroPair.of(player, HeroId("s2")), HeroRelationType.SWORN_SIBLING),
-            HeroPair.of(player, HeroId("s3")) to Relationship(HeroPair.of(player, HeroId("s3")), HeroRelationType.SWORN_SIBLING),
+            HeroPair.of(player, HeroId("s1")) to Relationship(HeroPair.of(player, HeroId("s1")), RelationType.SWORN_BOND),
+            HeroPair.of(player, HeroId("s2")) to Relationship(HeroPair.of(player, HeroId("s2")), RelationType.SWORN_BOND),
+            HeroPair.of(player, HeroId("s3")) to Relationship(HeroPair.of(player, HeroId("s3")), RelationType.SWORN_BOND),
         )
         val allowedFourthSwornForPlayer = processor.process(
             context = swornCtx,
@@ -123,13 +123,13 @@ class PlayerDecisionProcessorTest {
             gameDay = 1000,
             monthIndex = 2000,
         )
-        assertEquals(HeroRelationType.SWORN_SIBLING, allowedFourthSwornForPlayer.updatedRelationships.single().type)
+        assertEquals(RelationType.SWORN_BOND, allowedFourthSwornForPlayer.updatedRelationships.single().type)
 
         // NPC sworn cap re-validation still prevents NPC from exceeding 3 sworn siblings
         val npcWithThreeSworn = mapOf(
-            HeroPair.of(HeroId("hero_npc4"), HeroId("s1")) to Relationship(HeroPair.of(HeroId("hero_npc4"), HeroId("s1")), HeroRelationType.SWORN_SIBLING),
-            HeroPair.of(HeroId("hero_npc4"), HeroId("s2")) to Relationship(HeroPair.of(HeroId("hero_npc4"), HeroId("s2")), HeroRelationType.SWORN_SIBLING),
-            HeroPair.of(HeroId("hero_npc4"), HeroId("s3")) to Relationship(HeroPair.of(HeroId("hero_npc4"), HeroId("s3")), HeroRelationType.SWORN_SIBLING),
+            HeroPair.of(HeroId("hero_npc4"), HeroId("s1")) to Relationship(HeroPair.of(HeroId("hero_npc4"), HeroId("s1")), RelationType.SWORN_BOND),
+            HeroPair.of(HeroId("hero_npc4"), HeroId("s2")) to Relationship(HeroPair.of(HeroId("hero_npc4"), HeroId("s2")), RelationType.SWORN_BOND),
+            HeroPair.of(HeroId("hero_npc4"), HeroId("s3")) to Relationship(HeroPair.of(HeroId("hero_npc4"), HeroId("s3")), RelationType.SWORN_BOND),
         )
         val blockedNpcSworn = processor.process(
             context = swornCtx,
@@ -157,12 +157,12 @@ class PlayerDecisionProcessorTest {
             relationships = mapOf(
                 HeroPair.of(player, HeroId("hero_wife1")) to Relationship(
                     pair = HeroPair.of(player, HeroId("hero_wife1")),
-                    type = HeroRelationType.SPOUSE,
+                    type = RelationType.SPOUSE,
                 ),
             ),
             gameDay = 1000,
             monthIndex = 2000,
         )
-        assertEquals(HeroRelationType.SPOUSE, acceptedSecondSpouse.updatedRelationships.single().type)
+        assertEquals(RelationType.SPOUSE, acceptedSecondSpouse.updatedRelationships.single().type)
     }
 }

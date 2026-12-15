@@ -1,5 +1,7 @@
 package io.github.hvtklab.heroai.server.infra.database
 
+import androidx.room3.AutoMigration
+import androidx.room3.ColumnTypeConverters
 import androidx.room3.Database
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
@@ -39,8 +41,13 @@ import kotlinx.coroutines.Dispatchers
         PlayerCrushEntity::class,
     ],
     version = 6,
-    exportSchema = false,
+    exportSchema = true,
+    autoMigrations = [
+        AutoMigration(from = 4, to = 5),
+        AutoMigration(from = 5, to = 6),
+    ],
 )
+@ColumnTypeConverters(RelationTypeConverters::class)
 abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun campaignDao(): CampaignDao
     abstract fun memoryDao(): MemoryDao
@@ -77,31 +84,13 @@ private val migration3To4 = object : Migration(3, 4) {
     }
 }
 
-private val migration4To5 = object : Migration(4, 5) {
-    override suspend fun migrate(connection: SQLiteConnection) {
-        connection.execSQL(
-            """CREATE TABLE IF NOT EXISTS player_crushes (
-                campaign_key TEXT NOT NULL, hero_id TEXT NOT NULL, created_at_epoch_ms INTEGER NOT NULL,
-                PRIMARY KEY(campaign_key, hero_id)
-            )""",
-        )
-    }
-}
-
-private val migration5To6 = object : Migration(5, 6) {
-    override suspend fun migrate(connection: SQLiteConnection) {
-        connection.execSQL("ALTER TABLE memories ADD COLUMN primary_reason_code TEXT")
-        connection.execSQL("ALTER TABLE memories ADD COLUMN reason_details_json TEXT")
-    }
-}
-
 fun openHeroAiDatabase(dbPath: String): HeroAiDatabase {
     val dbFile = File(dbPath)
     dbFile.parentFile?.mkdirs()
 
     return Room.databaseBuilder<HeroAiDatabase>(name = dbFile.absolutePath)
         .setDriver(BundledSQLiteDriver())
-        .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6)
+        .addMigrations(migration1To2, migration2To3, migration3To4)
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()

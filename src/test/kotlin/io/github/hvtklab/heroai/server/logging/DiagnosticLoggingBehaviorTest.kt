@@ -1,20 +1,20 @@
 package io.github.hvtklab.heroai.server.logging
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.BridgeCommandAckRequest
-import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.HeroStats
-import io.github.hvtklab.heroai.contract.bridge.event.PlayerDecisionEvent
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
+import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
+import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRef
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
@@ -115,7 +115,7 @@ class DiagnosticLoggingBehaviorTest {
             gender = HeroGender.MALE,
             age = 28,
             traits = listOf("LikeWine"),
-            nativeRelations = mapOf(HeroId("hero_other") to HeroRelationType.SWORN_SIBLING),
+            nativeRelations = mapOf(HeroId("hero_other") to RelationType.SWORN_BOND),
         )
         val maxSwornB = HeroSnapshot(
             heroId = HeroId("hero_sworn_b"),
@@ -164,40 +164,40 @@ class DiagnosticLoggingBehaviorTest {
         for (i in noiseHeroes.indices) {
             for (j in i + 1 until noiseHeroes.size) {
                 val p = HeroPair.of(noiseHeroes[i].heroId, noiseHeroes[j].heroId)
-                relationships[p] = Relationship(p, HeroRelationType.FRIEND, RelationMetrics(favor = 200))
+                relationships[p] = Relationship(p, RelationType.FRIEND, RelationMetrics(favor = 200))
             }
         }
         relationships[HeroPair.of(player.heroId, proposalNpc.heroId)] = Relationship(
-            HeroPair.of(player.heroId, proposalNpc.heroId), HeroRelationType.CLOSE_FRIEND,
+            HeroPair.of(player.heroId, proposalNpc.heroId), RelationType.FRIEND,
             RelationMetrics(favor = 1300), DynamicCompatibility(battle = 9, social = 3),
         )
         relationships[HeroPair.of(cooldownA.heroId, cooldownB.heroId)] = Relationship(
-            HeroPair.of(cooldownA.heroId, cooldownB.heroId), HeroRelationType.CLOSE_FRIEND,
+            HeroPair.of(cooldownA.heroId, cooldownB.heroId), RelationType.FRIEND,
             RelationMetrics(favor = 1100), DynamicCompatibility(battle = 8, social = 4),
             cooldownUntilMonthIndex = monthIndex + 2,
         )
         relationships[HeroPair.of(lowCompatA.heroId, lowCompatB.heroId)] = Relationship(
-            HeroPair.of(lowCompatA.heroId, lowCompatB.heroId), HeroRelationType.CLOSE_FRIEND,
+            HeroPair.of(lowCompatA.heroId, lowCompatB.heroId), RelationType.FRIEND,
             RelationMetrics(favor = 1100), DynamicCompatibility(battle = 0, social = 0),
         )
         relationships[HeroPair.of(underageA.heroId, underageB.heroId)] = Relationship(
-            HeroPair.of(underageA.heroId, underageB.heroId), HeroRelationType.CLOSE_FRIEND,
+            HeroPair.of(underageA.heroId, underageB.heroId), RelationType.FRIEND,
             RelationMetrics(favor = 1100), DynamicCompatibility(battle = 8, social = 4),
         )
         relationships[HeroPair.of(maxSwornA.heroId, maxSwornB.heroId)] = Relationship(
-            HeroPair.of(maxSwornA.heroId, maxSwornB.heroId), HeroRelationType.CLOSE_FRIEND,
+            HeroPair.of(maxSwornA.heroId, maxSwornB.heroId), RelationType.FRIEND,
             RelationMetrics(favor = 1200), DynamicCompatibility(battle = 9, social = 3),
         )
         relationships[HeroPair.of(missA.heroId, missB.heroId)] = Relationship(
-            HeroPair.of(missA.heroId, missB.heroId), HeroRelationType.CLOSE_FRIEND,
+            HeroPair.of(missA.heroId, missB.heroId), RelationType.FRIEND,
             RelationMetrics(favor = 1200), DynamicCompatibility(battle = 9, social = 4),
         )
         relationships[HeroPair.of(rivalSuitor.heroId, sharedCrush.heroId)] = Relationship(
-            HeroPair.of(rivalSuitor.heroId, sharedCrush.heroId), HeroRelationType.CLOSE_FRIEND,
+            HeroPair.of(rivalSuitor.heroId, sharedCrush.heroId), RelationType.FRIEND,
             RelationMetrics(favor = 1150), DynamicCompatibility(battle = 9, social = 4),
         )
         relationships[HeroPair.of(rivalSuitor2.heroId, sharedCrush2.heroId)] = Relationship(
-            HeroPair.of(rivalSuitor2.heroId, sharedCrush2.heroId), HeroRelationType.CLOSE_FRIEND,
+            HeroPair.of(rivalSuitor2.heroId, sharedCrush2.heroId), RelationType.FRIEND,
             RelationMetrics(favor = 900), DynamicCompatibility(social = 4),
         )
 
@@ -276,7 +276,7 @@ class DiagnosticLoggingBehaviorTest {
             proposal,
             choiceIndex = 0,
             playerHeroId = player,
-            relationships = mapOf(HeroPair.of(player, npc) to Relationship(HeroPair.of(player, npc), HeroRelationType.LOVER)),
+            relationships = mapOf(HeroPair.of(player, npc) to Relationship(HeroPair.of(player, npc), RelationType.LOVER)),
             gameDay = 100,
             monthIndex = 3,
         )
@@ -353,12 +353,12 @@ class DiagnosticLoggingBehaviorTest {
             val campaign = CampaignRef(HeroId("hero_player"), ScenarioId("s190"), "Liu Bei", 161)
             val playerRef = HeroRef(HeroId("hero_player"), "Liu Bei")
             val key = sessionService.syncSession(
-                SessionSyncRequest(campaign = campaign, currentDate = GameDate(190, 1, 1), playerHero = playerRef, sessionEpoch = 1L),
+                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 1, 1), playerHero = playerRef, sessionEpoch = 1L),
             ).campaignKey
 
             // Save reload at same day
             sessionService.syncSession(
-                SessionSyncRequest(campaign = campaign, currentDate = GameDate(190, 1, 1), playerHero = playerRef, sessionEpoch = 2L),
+                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 1, 1), playerHero = playerRef, sessionEpoch = 2L),
             )
             assertTrue(sessionRecords.any { it.level == "INFO" && it.message.startsWith("session_sync ") && "mode=new_campaign" in it.message })
             assertTrue(sessionRecords.any { it.level == "INFO" && it.message.startsWith("session_sync ") && "mode=save_reload" in it.message })
@@ -368,7 +368,7 @@ class DiagnosticLoggingBehaviorTest {
             val prov = ProvinceId("prov_1")
             val roster = (1..20).map { HeroSnapshot(HeroId("h_$it"), "Hero $it", provinceId = prov) }
             ingestionService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = key,
                     events = listOf(DayTickEvent(GameDate(190, 1, 2), roster)),
                     sessionEpoch = 2L,
@@ -380,7 +380,7 @@ class DiagnosticLoggingBehaviorTest {
 
             // Unknown campaign + incomplete command ack + invalid player decision emit WARN
             val unknownResult = ingestionService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = CampaignKey("missing_camp"),
                     events = listOf(PlayerDecisionEvent(CommandId("cmd-missing"), 0)),
                 ),
@@ -391,7 +391,7 @@ class DiagnosticLoggingBehaviorTest {
             val cmd = AdjustRelationMetricsCommand(CommandId("cmd-real"), HeroPair.of(HeroId("hero_player"), HeroId("h_1")), RelationMetrics(favor = 5))
             queueService.enqueue(key, gameDay = GameDate(190, 1, 2).gameDay, commands = listOf(cmd))
             val acked = queueService.ack(
-                BridgeCommandAckRequest(
+                BridgeAckCommandsRequest(
                     campaignKey = key,
                     commandIds = listOf(CommandId("cmd-real"), CommandId("cmd-unavailable")),
                     sessionEpoch = 2L,
@@ -405,7 +405,7 @@ class DiagnosticLoggingBehaviorTest {
             })
 
             ingestionService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = key,
                     events = listOf(PlayerDecisionEvent(CommandId("cmd-unknown"), 0)),
                     sessionEpoch = 2L,
@@ -416,16 +416,16 @@ class DiagnosticLoggingBehaviorTest {
 
             // Advance then rewind + stale conflict emit WARN
             sessionService.syncSession(
-                SessionSyncRequest(campaign = campaign, currentDate = GameDate(190, 2, 1), playerHero = playerRef, sessionEpoch = 3L),
+                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 2, 1), playerHero = playerRef, sessionEpoch = 3L),
             )
             sessionService.syncSession(
-                SessionSyncRequest(campaign = campaign, currentDate = GameDate(190, 1, 5), playerHero = playerRef, sessionEpoch = 4L),
+                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 1, 5), playerHero = playerRef, sessionEpoch = 4L),
             )
             assertTrue(sessionRecords.any { it.level == "WARN" && it.message.startsWith("session_rewind ") && "incomingDay=" in it.message })
 
             assertFailsWith<BridgeSessionConflict> {
                 sessionService.syncSession(
-                    SessionSyncRequest(campaign = campaign, currentDate = GameDate(190, 1, 5), playerHero = playerRef, sessionEpoch = 3L),
+                    BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 1, 5), playerHero = playerRef, sessionEpoch = 3L),
                 )
             }
             assertTrue(sessionRecords.any { it.level == "WARN" && it.message.startsWith("session_sync_conflict ") && "reason=stale_session" in it.message })
