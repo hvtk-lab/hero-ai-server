@@ -89,7 +89,7 @@ class MajorEventsAndDecisionFlowTest {
                 gender = HeroGender.MALE,
                 age = 29,
                 stats = HeroStats(leadership = 85, charm = 95),
-                traits = listOf("LikeWine"),
+                traits = listOf("LikeWine", "LikeForce"),
                 nativeRelations = mapOf(HeroId("hero_guanyu") to HeroRelationType.SWORN_SIBLING),
             )
             val guanyu = HeroSnapshot(heroId = HeroId("hero_guanyu"), name = "Guan Yu", factionId = shu)
@@ -100,7 +100,7 @@ class MajorEventsAndDecisionFlowTest {
                 gender = HeroGender.MALE,
                 age = 24,
                 stats = HeroStats(valor = 96),
-                traits = listOf("LikeWine"),
+                traits = listOf("LikeWine", "LikeForce"),
                 nativePlayerMetrics = RelationMetrics(favor = 1350),
             )
 
