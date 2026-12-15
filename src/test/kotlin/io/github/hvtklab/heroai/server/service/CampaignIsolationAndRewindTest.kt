@@ -1,9 +1,9 @@
 package io.github.hvtklab.heroai.server.service
 
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroRef
+import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
@@ -38,7 +38,7 @@ class CampaignIsolationAndRewindTest {
                 transactionRunner = RoomTransactionRunner(db),
             )
             val caoSync = service.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = caoRef,
                     currentDate = GameDate(190, 6, 1),
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -47,7 +47,7 @@ class CampaignIsolationAndRewindTest {
             assertNull(caoSync.rewoundFromDay)
 
             val liuSync = service.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = liuRef,
                     currentDate = GameDate(190, 6, 1),
                     playerHero = HeroRef(HeroId("hero_liubei"), "Liu Bei"),
@@ -115,7 +115,7 @@ class CampaignIsolationAndRewindTest {
 
             // Rewind Cao Cao to month 4 day 1 -> June 1 memory is soft-reverted, Liu Bei untouched
             val rewindResult = service.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = caoRef,
                     currentDate = GameDate(190, 4, 1),
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),

@@ -1,8 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social
 
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.common.HeroPair
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor

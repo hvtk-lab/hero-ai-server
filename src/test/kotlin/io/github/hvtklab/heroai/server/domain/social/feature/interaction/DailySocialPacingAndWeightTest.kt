@@ -1,10 +1,10 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.interaction
 
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
@@ -89,15 +89,15 @@ class DailySocialPacingAndWeightTest {
         val pairs = mapOf(
             HeroPair.of(a.heroId, b.heroId) to Relationship(
                 pair = HeroPair.of(a.heroId, b.heroId),
-                type = HeroRelationType.SWORN_SIBLING,
+                type = RelationType.SWORN_BOND,
             ),
             HeroPair.of(a.heroId, c.heroId) to Relationship(
                 pair = HeroPair.of(a.heroId, c.heroId),
-                type = HeroRelationType.SPOUSE,
+                type = RelationType.SPOUSE,
             ),
             HeroPair.of(b.heroId, c.heroId) to Relationship(
                 pair = HeroPair.of(b.heroId, c.heroId),
-                type = HeroRelationType.SIBLING,
+                type = RelationType.BROTHER,
             ),
         )
 

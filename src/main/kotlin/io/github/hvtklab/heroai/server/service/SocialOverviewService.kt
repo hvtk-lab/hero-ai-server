@@ -2,15 +2,17 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroRef
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
-import io.github.hvtklab.heroai.contract.dashboard.ServerStatusDto
-import io.github.hvtklab.heroai.contract.dashboard.SocialEventDto
-import io.github.hvtklab.heroai.contract.dashboard.SocialOverviewDto
-import io.github.hvtklab.heroai.contract.dashboard.SocialRelationshipDto
+import io.github.hvtklab.heroai.contract.session.ServerStatusDto
+import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushStatusDto
+import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushesDto
+import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
+import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
+import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
@@ -19,34 +21,6 @@ import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
-import kotlinx.serialization.Serializable
-
-@Serializable
-data class SocialJournalDto(
-    val status: ServerStatusDto,
-    val relationships: List<SocialRelationshipDto> = emptyList(),
-    val recentEvents: List<SocialEventDto> = emptyList(),
-    val isCrush: Boolean = false,
-    val crushHeroIds: List<String> = emptyList(),
-)
-
-@Serializable
-data class SetPlayerCrushRequest(
-    val heroId: String,
-    val isCrush: Boolean,
-)
-
-@Serializable
-data class PlayerCrushStatusDto(
-    val heroId: String,
-    val isCrush: Boolean,
-    val crushHeroIds: List<String> = emptyList(),
-)
-
-@Serializable
-data class PlayerCrushesDto(
-    val crushHeroIds: List<String> = emptyList(),
-)
 
 class SocialOverviewService(
     private val sessionService: SessionService,
@@ -69,7 +43,7 @@ class SocialOverviewService(
         )
     }
 
-    suspend fun journal(campaignKey: String, epoch: Long, heroId: HeroId?, participantIds: List<String>? = null): SocialJournalDto =
+    suspend fun journal(campaignKey: String, epoch: Long, heroId: HeroId?, participantIds: List<String>? = null): SocialOverviewDto =
         transactionRunner.inTransaction {
             val (session, status) = requireActiveSession(campaignKey, epoch)
             val playerId = status.activeCampaign?.playerId
@@ -87,18 +61,18 @@ class SocialOverviewService(
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             val isCrush = heroId != null && heroId.value in crushHeroIds
 
-            SocialJournalDto(
+            SocialOverviewDto(
                 status = status,
                 relationships = listOfNotNull(relationship?.toDto(names)),
                 recentEvents = events.map { it.toDto() },
                 isCrush = isCrush,
-                crushHeroIds = crushHeroIds,
+                crushHeroIds = crushHeroIds.map(::HeroId),
             )
         }
 
     suspend fun crushes(campaignKey: String, epoch: Long): PlayerCrushesDto = transactionRunner.inTransaction {
         requireActiveSession(campaignKey, epoch)
-        PlayerCrushesDto(playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty())
+        PlayerCrushesDto(playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty().map(::HeroId))
     }
 
     suspend fun setCrush(campaignKey: String, epoch: Long, heroId: HeroId, isCrush: Boolean): PlayerCrushStatusDto? =
@@ -113,9 +87,9 @@ class SocialOverviewService(
             }
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             PlayerCrushStatusDto(
-                heroId = heroId.value,
+                heroId = heroId,
                 isCrush = heroId.value in crushHeroIds,
-                crushHeroIds = crushHeroIds,
+                crushHeroIds = crushHeroIds.map(::HeroId),
             )
         }
 

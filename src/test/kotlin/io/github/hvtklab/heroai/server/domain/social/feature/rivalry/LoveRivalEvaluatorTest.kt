@@ -1,14 +1,14 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.rivalry
 
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.HeroStats
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -73,7 +73,7 @@ class LoveRivalEvaluatorTest {
             existingRelationships = mapOf(
                 rivalPair to Relationship(
                     pair = rivalPair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 900),
                     compatibility = DynamicCompatibility(social = 4),
                 ),
@@ -134,13 +134,13 @@ class LoveRivalEvaluatorTest {
             stats = HeroStats(intelligence = 88, charm = 98),
             traits = listOf("LikeWine"),
             nativePlayerMetrics = RelationMetrics(),
-            playerRelation = HeroRelationType.STRANGER,
+            playerRelation = RelationType.STRANGER,
         )
         val rivalPair = HeroPair.of(suitor.heroId, crush.heroId)
         val relationships = mapOf(
             rivalPair to Relationship(
                 pair = rivalPair,
-                type = HeroRelationType.CLOSE_FRIEND,
+                type = RelationType.FRIEND,
                 metrics = RelationMetrics(favor = 900),
                 compatibility = DynamicCompatibility(social = 4),
             ),

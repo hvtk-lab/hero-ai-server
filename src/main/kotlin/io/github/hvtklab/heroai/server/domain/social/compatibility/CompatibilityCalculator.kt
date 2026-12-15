@@ -1,6 +1,6 @@
 package io.github.hvtklab.heroai.server.domain.social.compatibility
 
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.server.domain.social.model.OfficerProficiencyClassifier
 import io.github.hvtklab.heroai.server.domain.social.model.OfficerProfile
 import kotlin.math.abs

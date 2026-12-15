@@ -1,14 +1,14 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.interaction
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.HeroStats
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
@@ -48,7 +48,7 @@ class DailySocialHarmonyTest {
         val existing = mapOf(
             pair to Relationship(
                 pair = pair,
-                type = HeroRelationType.CLOSE_FRIEND,
+                type = RelationType.FRIEND,
                 metrics = RelationMetrics(favor = 1390),
                 compatibility = DynamicCompatibility(social = 5),
             ),
@@ -81,7 +81,7 @@ class DailySocialHarmonyTest {
         val existing = mapOf(
             pair to Relationship(
                 pair = pair,
-                type = HeroRelationType.LOVER,
+                type = RelationType.LOVER,
                 metrics = RelationMetrics(favor = 1850),
             ),
         )

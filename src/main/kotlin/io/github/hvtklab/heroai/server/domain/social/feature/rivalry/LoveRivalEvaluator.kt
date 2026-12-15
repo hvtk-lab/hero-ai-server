@@ -1,10 +1,10 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.rivalry
 
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
@@ -215,8 +215,9 @@ internal object LoveRivalEvaluator {
             return false
         }
         if (target.nativePlayerMetrics.total >= BondRules.CONFESSION_MIN_POINTS) return true
-        if (target.playerRelation == HeroRelationType.CLOSE_FRIEND ||
-            target.playerRelation == HeroRelationType.LOVER
+        if (target.playerRelation == RelationType.LOVER ||
+            (target.playerRelation == RelationType.FRIEND &&
+                target.nativePlayerMetrics.total >= BondRules.CONFESSION_MIN_POINTS)
         ) {
             return true
         }

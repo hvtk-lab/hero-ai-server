@@ -1,8 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
@@ -10,18 +10,20 @@ import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 /** Reads current native and simulated ties without consuming random draws or changing the monthly working set. */
 internal object MilestoneEligibility {
     private val bloodRelationTypes = setOf(
-        HeroRelationType.PARENT,
-        HeroRelationType.CHILD,
-        HeroRelationType.SIBLING,
+        RelationType.FATHER,
+        RelationType.MOTHER,
+        RelationType.CHILDREN,
+        RelationType.BROTHER,
+        RelationType.SISTER,
     )
 
-    fun isMajorEventEligibleStage(type: HeroRelationType): Boolean =
-        FriendshipStages.isMutableFriendshipStage(type) || type == HeroRelationType.LOVER
+    fun isMajorEventEligibleStage(type: RelationType): Boolean =
+        FriendshipStages.isMutableFriendshipStage(type) || type == RelationType.LOVER
 
     fun areBloodRelatives(
         heroA: HeroSnapshot,
         heroB: HeroSnapshot,
-        relationType: HeroRelationType,
+        relationType: RelationType,
     ): Boolean {
         if (relationType in bloodRelationTypes) return true
         if (heroA.nativeRelations[heroB.heroId] in bloodRelationTypes) return true
@@ -36,16 +38,16 @@ internal object MilestoneEligibility {
     ): Boolean {
         val aToB = heroA.nativeRelations[heroB.heroId]
         val bToA = heroB.nativeRelations[heroA.heroId]
-        if (aToB == HeroRelationType.SWORN_SIBLING ||
-            aToB == HeroRelationType.SPOUSE ||
-            bToA == HeroRelationType.SWORN_SIBLING ||
-            bToA == HeroRelationType.SPOUSE
+        if (aToB == RelationType.SWORN_BOND ||
+            aToB == RelationType.SPOUSE ||
+            bToA == RelationType.SWORN_BOND ||
+            bToA == RelationType.SPOUSE
         ) {
             return true
         }
         val partner = getPlayerNpcPartner(heroA, heroB, playerHeroId) ?: return false
-        return partner.playerRelation == HeroRelationType.SWORN_SIBLING ||
-            partner.playerRelation == HeroRelationType.SPOUSE
+        return partner.playerRelation == RelationType.SWORN_BOND ||
+            partner.playerRelation == RelationType.SPOUSE
     }
 
     fun partnersAvailable(
@@ -58,7 +60,7 @@ internal object MilestoneEligibility {
         if (npc != null && playerHeroId != null) {
             // Player proposals restrict the NPC's other partners only.
             return !isMarriedNativelyOrLocally(npc, working) &&
-                npc.playerRelation != HeroRelationType.SPOUSE &&
+                npc.playerRelation != RelationType.SPOUSE &&
                 !hasOtherRomancePartner(npc.heroId, playerHeroId, working)
         }
         return !isMarriedNativelyOrLocally(heroA, working) &&
@@ -72,21 +74,21 @@ internal object MilestoneEligibility {
         hero: HeroSnapshot,
         working: Map<HeroPair, Relationship>,
     ): Boolean {
-        if (hero.nativeRelations.values.any { it == HeroRelationType.SPOUSE }) return true
+        if (hero.nativeRelations.values.any { it == RelationType.SPOUSE }) return true
         return working.values.any {
-            it.type == HeroRelationType.SPOUSE && (it.pair.heroA == hero.heroId || it.pair.heroB == hero.heroId)
+            it.type == RelationType.SPOUSE && (it.pair.heroA == hero.heroId || it.pair.heroB == hero.heroId)
         }
     }
 
     private fun isPlayerRomancePartner(hero: HeroSnapshot): Boolean =
-        hero.playerRelation == HeroRelationType.LOVER || hero.playerRelation == HeroRelationType.SPOUSE
+        hero.playerRelation == RelationType.LOVER || hero.playerRelation == RelationType.SPOUSE
 
     private fun hasOtherRomancePartner(
         heroId: HeroId,
         excludePartnerId: HeroId,
         working: Map<HeroPair, Relationship>,
     ): Boolean = working.values.any { rel ->
-        (rel.type == HeroRelationType.LOVER || rel.type == HeroRelationType.SPOUSE) &&
+        (rel.type == RelationType.LOVER || rel.type == RelationType.SPOUSE) &&
             ((rel.pair.heroA == heroId && rel.pair.heroB != excludePartnerId) ||
                 (rel.pair.heroB == heroId && rel.pair.heroA != excludePartnerId))
     }
@@ -105,18 +107,18 @@ internal object MilestoneEligibility {
     ): Int {
         val swornPartnerIds = hashSetOf<HeroId>()
         for ((otherId, relType) in hero.nativeRelations) {
-            if (relType == HeroRelationType.SWORN_SIBLING && otherId != hero.heroId) {
+            if (relType == RelationType.SWORN_BOND && otherId != hero.heroId) {
                 swornPartnerIds += otherId
             }
         }
         if (playerHeroId != null &&
             hero.heroId != playerHeroId &&
-            hero.playerRelation == HeroRelationType.SWORN_SIBLING
+            hero.playerRelation == RelationType.SWORN_BOND
         ) {
             swornPartnerIds += playerHeroId
         }
         for (rel in working.values) {
-            if (rel.type != HeroRelationType.SWORN_SIBLING) continue
+            if (rel.type != RelationType.SWORN_BOND) continue
             when {
                 rel.pair.heroA == hero.heroId -> swornPartnerIds += rel.pair.heroB
                 rel.pair.heroB == hero.heroId -> swornPartnerIds += rel.pair.heroA

@@ -1,14 +1,14 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.HeroStats
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -42,7 +42,7 @@ class MonthlyMajorEventsProcessorTest {
         }
         val pairs = heroes.chunked(2).map { (a, b) -> HeroPair.of(a.heroId, b.heroId) }
         val bonds = pairs.associateWith {
-            Relationship(it, HeroRelationType.CLOSE_FRIEND, RelationMetrics(favor = 1250),
+            Relationship(it, RelationType.FRIEND, RelationMetrics(favor = 1250),
                 DynamicCompatibility(battle = 9, social = 3))
         }
         val result = MonthlyMajorEventsProcessor(random).process(
@@ -85,7 +85,7 @@ class MonthlyMajorEventsProcessorTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1300),
                     compatibility = DynamicCompatibility(battle = 9, social = 3),
                 ),
@@ -135,7 +135,7 @@ class MonthlyMajorEventsProcessorTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1200),
                     compatibility = DynamicCompatibility(battle = 9, social = 4),
                 ),
@@ -145,7 +145,7 @@ class MonthlyMajorEventsProcessorTest {
 
         assertTrue(result.commands.isEmpty())
         val updated = result.updatedRelationships.single()
-        assertEquals(HeroRelationType.CLOSE_FRIEND, updated.type)
+        assertEquals(RelationType.FRIEND, updated.type)
         assertEquals(date.inWholeMonths + MonthlyMajorEventsProcessor.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
 }
