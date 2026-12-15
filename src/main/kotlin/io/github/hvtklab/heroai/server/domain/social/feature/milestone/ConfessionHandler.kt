@@ -7,7 +7,10 @@ import kotlin.math.roundToInt
 
 internal object ConfessionHandler : RomanceHandler(HeroRelationType.LOVER) {
     override fun eligible(points: Int, compatibility: Int) =
-        points >= BondRules.CONFESSION_MIN_POINTS && compatibility >= 14
+        BondRules.CONFESSION_NPC.isMet(points, compatibility)
+
+    override fun eligibleForPlayer(points: Int, compatibility: Int) =
+        BondRules.CONFESSION_PLAYER.isMet(points, compatibility)
 
     override fun chance(points: Int, compatibility: Int, charmRatio: Double) =
         (100.0 * (points + compatibility * 8.0 - 900.0) / 500.0 * charmRatio).roundToInt().coerceIn(0, 100)

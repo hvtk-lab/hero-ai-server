@@ -45,6 +45,25 @@ import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntit
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import org.slf4j.LoggerFactory
+
+internal data class DayTickLatency(
+    val campaignKey: String,
+    val gameDay: Int,
+    val heroCount: Int,
+    val bondCount: Int,
+    val changeCount: Int,
+    val queuedCommands: Int,
+    val loadMs: Long,
+    val evalMs: Long,
+    val persistMs: Long,
+    val totalMs: Long,
+) {
+    fun formatSlowLog(): String =
+        "Slow DayTick ingestion: campaign=$campaignKey day=$gameDay heroes=$heroCount bonds=$bondCount " +
+            "changes=$changeCount queued=$queuedCommands totalMs=$totalMs " +
+            "(loadMs=$loadMs, evalMs=$evalMs, persistMs=$persistMs)"
+}
 
 @OptIn(ExperimentalUuidApi::class)
 class EventIngestionService(
@@ -64,7 +83,22 @@ class EventIngestionService(
     private val bridgeSessionDao: BridgeSessionDao? = null,
     private val socialSettingsStore: SocialSettingsStore? = null,
     private val playerCrushDao: PlayerCrushDao? = null,
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
+    private val slowLog: (String) -> Unit = { logger.warn(it) },
 ) {
+    internal companion object {
+        const val SLOW_THRESHOLD_MS = 500L
+        private val logger = LoggerFactory.getLogger(EventIngestionService::class.java)
+        private fun nanosToMs(nanos: Long): Long = (nanos / 1_000_000L).coerceAtLeast(0L)
+    }
+
+    private data class DayTickOutcome(
+        val campaign: CampaignEntity,
+        val queuedCommands: Int,
+        val loggedSlow: Boolean,
+    )
+
     private val socialDays = SocialDayTickCoordinator(
         historicalRelationSeeder, dailySocialProcessor, monthlyDecayProcessor, monthlyMajorEventsProcessor,
     )
@@ -74,8 +108,11 @@ class EventIngestionService(
      *
      * Complexity: Sum of event handlers (`O(E_battle * (P + U^2 log R) + E_tick * (R log R + Q * M * T))` across the batch).
      */
-    suspend fun ingest(request: BridgeEventBatchRequest): EventIngestionResult =
-        transactionRunner.inTransaction {
+    suspend fun ingest(request: BridgeEventBatchRequest): EventIngestionResult {
+        val batchStartNs = nanoTime()
+        var loggedSlowDayTick = false
+        var queuedInBatch = 0
+        val result = transactionRunner.inTransaction {
             val session = request.sessionEpoch?.let {
                 bridgeSessionDao.requireSession(it, request.campaignKey.value)
             }
@@ -91,7 +128,6 @@ class EventIngestionService(
                 ?: return@inTransaction EventIngestionResult.UnknownCampaign
 
             val playerHeroId = HeroId(campaign.playerId)
-            var queuedInBatch = 0
             var latestRosterJson = session?.latestRosterJson
 
             for (event in request.events) {
@@ -105,9 +141,10 @@ class EventIngestionService(
                         if (session != null && event.heroes.isNotEmpty()) {
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
-                        val (updatedCampaign, queued) = handleDayTick(campaign, playerHeroId, event)
-                        campaign = updatedCampaign
-                        queuedInBatch += queued
+                        val outcome = handleDayTick(campaign, playerHeroId, event)
+                        campaign = outcome.campaign
+                        queuedInBatch += outcome.queuedCommands
+                        loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
                     }
 
                     is PlayerDecisionEvent -> {
@@ -130,6 +167,15 @@ class EventIngestionService(
                 queuedCommands = queuedInBatch,
             )
         }
+        val batchTotalMs = nanosToMs(nanoTime() - batchStartNs)
+        if (batchTotalMs >= slowThresholdMs && !loggedSlowDayTick) {
+            slowLog(
+                "Slow event batch ingestion: campaign=${request.campaignKey.value} " +
+                    "events=${request.events.size} queued=$queuedInBatch totalMs=$batchTotalMs",
+            )
+        }
+        return result
+    }
 
     private suspend fun advanceTimeline(campaign: CampaignEntity, date: GameDate): CampaignEntity {
         if (date.gameDay <= campaign.lastSeenGameDay) return campaign
@@ -200,7 +246,8 @@ class EventIngestionService(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: DayTickEvent,
-    ): Pair<CampaignEntity, Int> {
+    ): DayTickOutcome {
+        val tickStartNs = nanoTime()
         val gameDay = event.date.gameDay
         val clock = SocialClock(campaign.lastSocialGameDay, campaign.lastDecayMonthIndex, campaign.historicalSeeded)
         val tick = socialDays.plan(event, clock, socialSettingsStore?.current())
@@ -220,11 +267,19 @@ class EventIngestionService(
         val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
         } else emptyList()
+<<<<<<< HEAD
         val markedCrushes = if (tick.needsChoices && playerCrushDao != null) {
             playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
         } else emptySet()
 
         val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices, markedCrushes)
+=======
+        val afterLoadNs = nanoTime()
+
+        val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices)
+        val afterEvalNs = nanoTime()
+
+>>>>>>> origin/main
         val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
         val nextSocialGameDay = diff.nextSocialGameDay
         val nextDecayMonthIndex = diff.nextDecayMonthIndex
@@ -250,8 +305,29 @@ class EventIngestionService(
         } else {
             campaign
         }
+        val endNs = nanoTime()
+        val totalMs = nanosToMs(endNs - tickStartNs)
+        val loggedSlow = if (totalMs >= slowThresholdMs) {
+            slowLog(
+                DayTickLatency(
+                    campaignKey = key,
+                    gameDay = gameDay,
+                    heroCount = event.heroes.size,
+                    bondCount = existing.size,
+                    changeCount = diff.changes.size,
+                    queuedCommands = queued,
+                    loadMs = nanosToMs(afterLoadNs - tickStartNs),
+                    evalMs = nanosToMs(afterEvalNs - afterLoadNs),
+                    persistMs = nanosToMs(endNs - afterEvalNs),
+                    totalMs = totalMs,
+                ).formatSlowLog(),
+            )
+            true
+        } else {
+            false
+        }
 
-        return updatedCampaign to queued
+        return DayTickOutcome(updatedCampaign, queued, loggedSlow)
     }
 
     private suspend fun persistSocialChanges(

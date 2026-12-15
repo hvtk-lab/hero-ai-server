@@ -29,9 +29,11 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
         totalCompat: Int,
     ): Boolean = with(round) {
         val effPts = MilestoneEligibility.effectivePoints(relationship, heroA, heroB, playerHeroId)
-        if (effPts < SWORN_MIN_POINTS) return false
+        val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
+        val involvesPlayer = playerPartner != null
+        val threshold = if (involvesPlayer) BondRules.SWORN_PLAYER else BondRules.SWORN_NPC
+        if (!threshold.isMet(effPts, totalCompat)) return false
         if (relationship.type == HeroRelationType.LOVER) return false
-        if (totalCompat < SWORN_MIN_COMPAT) return false
 
         if ((heroA.age != null && heroA.age!! < MIN_SWORN_AGE) ||
             (heroB.age != null && heroB.age!! < MIN_SWORN_AGE)
@@ -39,26 +41,12 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
             return false
         }
 
-        val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
-        val involvesPlayer = playerPartner != null
         val maxSworn = maxSwornSiblings
             .coerceIn(SocialSettings.MIN_SWORN_SIBLINGS, SocialSettings.MAX_SWORN_SIBLINGS)
 
         if (!MilestoneEligibility.hasSwornSlot(heroA, working, playerHeroId, maxSworn) ||
             !MilestoneEligibility.hasSwornSlot(heroB, working, playerHeroId, maxSworn)
         ) {
-            return false
-        }
-
-        val prob = 100.0 * (effPts + totalCompat * 6.0 - 1000.0) / 300.0
-        val chance = prob.roundToInt().coerceIn(0, 100)
-        if (chance <= 0) return false
-
-        if (random.nextInt(100) >= chance) {
-            working[relationship.pair] = relationship.copy(
-                cooldownUntilMonthIndex = currentMonthIndex + BondRules.REJECTION_COOLDOWN_MONTHS,
-            )
-            modifiedPairs += relationship.pair
             return false
         }
 
@@ -99,6 +87,18 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
             )
             modifiedPairs += relationship.pair
             return true
+        }
+
+        val prob = 100.0 * (effPts + totalCompat * 6.0 - 1000.0) / 300.0
+        val chance = prob.roundToInt().coerceIn(0, 100)
+        if (chance <= 0) return false
+
+        if (random.nextInt(100) >= chance) {
+            working[relationship.pair] = relationship.copy(
+                cooldownUntilMonthIndex = currentMonthIndex + BondRules.REJECTION_COOLDOWN_MONTHS,
+            )
+            modifiedPairs += relationship.pair
+            return false
         }
 
         val newMetrics = if (relationship.metrics.total < BondRules.MILESTONE_POINTS) {
@@ -150,8 +150,6 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
     }
 
     private companion object {
-        const val SWORN_MIN_POINTS = 1000
-        const val SWORN_MIN_COMPAT = 16
         const val MIN_SWORN_AGE = 16
     }
 }
