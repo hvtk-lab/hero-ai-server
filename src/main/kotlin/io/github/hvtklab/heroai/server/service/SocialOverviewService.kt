@@ -15,6 +15,8 @@ import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
+import io.github.hvtklab.heroai.server.logging.DiagLog
+import org.slf4j.Logger
 
 class SocialOverviewService(
     private val sessionService: SessionService,
@@ -22,6 +24,7 @@ class SocialOverviewService(
     private val relationshipDao: RelationshipDao,
     private val memoryDao: MemoryDao,
     private val transactionRunner: TransactionRunner,
+    private val log: Logger = DiagLog.session,
 ) {
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
         val status = sessionService.getServerStatus()
@@ -38,9 +41,19 @@ class SocialOverviewService(
 
     suspend fun journal(campaignKey: String, epoch: Long, heroId: HeroId?, participantIds: List<String>? = null): SocialOverviewDto =
         transactionRunner.inTransaction {
-            val session = bridgeSessionDao.requireSession(epoch, campaignKey)
+            val session = bridgeSessionDao.requireSession(epoch, campaignKey, log)
             val status = sessionService.getServerStatus()
             if (status.activeCampaignKey?.value != campaignKey) {
+                log.warn(
+                    DiagLog.line(
+                        "session_conflict",
+                        "reason" to "stale_session",
+                        "campaignKey" to campaignKey,
+                        "requestedEpoch" to epoch,
+                        "activeCampaignKey" to status.activeCampaignKey?.value,
+                        "activeEpoch" to session.epoch,
+                    ),
+                )
                 throw BridgeSessionConflict("stale_session", session.epoch)
             }
             val playerId = status.activeCampaign?.playerId

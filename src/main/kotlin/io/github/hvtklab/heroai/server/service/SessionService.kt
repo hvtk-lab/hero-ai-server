@@ -17,7 +17,9 @@ import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import java.util.concurrent.atomic.AtomicReference
+import org.slf4j.Logger
 
 class SessionService(
     private val campaignDao: CampaignDao,
@@ -28,6 +30,7 @@ class SessionService(
     private val serverVersion: String = BUILD_VERSION,
     private val pendingChoiceDao: PendingChoiceDao? = null,
     private val bridgeSessionDao: BridgeSessionDao? = null,
+    private val log: Logger = DiagLog.session,
 ) {
     internal companion object {
         const val PROTOCOL_VERSION = 1
@@ -43,7 +46,19 @@ class SessionService(
      * `K_rev` future rows); `O(log C)` when advancing forward (`C` = campaigns).
      */
     suspend fun syncSession(request: SessionSyncRequest): SessionSyncResponse {
-        if (request.schemaVersion != PROTOCOL_VERSION) throw BridgeSessionConflict("unsupported_protocol")
+        if (request.schemaVersion != PROTOCOL_VERSION) {
+            log.warn(
+                DiagLog.line(
+                    "session_sync_conflict",
+                    "reason" to "unsupported_protocol",
+                    "schemaVersion" to request.schemaVersion,
+                    "expectedVersion" to PROTOCOL_VERSION,
+                    "playerId" to request.campaign.playerId.value,
+                    "scenarioId" to request.campaign.scenarioId.value,
+                ),
+            )
+            throw BridgeSessionConflict("unsupported_protocol")
+        }
         val key = CampaignKeyHasher.hash(request.campaign)
         val incomingDay = request.currentDate.gameDay
         val incomingMonthIndex = request.currentDate.inWholeMonths
@@ -51,11 +66,41 @@ class SessionService(
         val response = transactionRunner.inTransaction {
             if (epoch != null) {
                 val active = bridgeSessionDao?.active()
-                if (epoch <= 0) throw BridgeSessionConflict("invalid_epoch")
+                if (epoch <= 0) {
+                    log.warn(
+                        DiagLog.line(
+                            "session_sync_conflict",
+                            "reason" to "invalid_epoch",
+                            "campaignKey" to key.value,
+                            "requestedEpoch" to epoch,
+                            "incomingDay" to incomingDay,
+                        ),
+                    )
+                    throw BridgeSessionConflict("invalid_epoch")
+                }
                 if (active != null && epoch <= active.epoch) {
                     if (epoch == active.epoch && key.value == active.campaignKey) {
+                        log.info(
+                            DiagLog.line(
+                                "session_sync_replay",
+                                "campaignKey" to key.value,
+                                "epoch" to epoch,
+                                "rewoundFromDay" to active.rewoundFromDay,
+                                "incomingDay" to incomingDay,
+                            ),
+                        )
                         return@inTransaction SessionSyncResponse(key, active.rewoundFromDay, active.serverVersion, epoch)
                     }
+                    log.warn(
+                        DiagLog.line(
+                            "session_sync_conflict",
+                            "reason" to "stale_session",
+                            "campaignKey" to key.value,
+                            "requestedEpoch" to epoch,
+                            "activeCampaignKey" to active.campaignKey,
+                            "activeEpoch" to active.epoch,
+                        ),
+                    )
                     throw BridgeSessionConflict("stale_session", active.epoch)
                 }
             }
@@ -112,13 +157,55 @@ class SessionService(
                 ),
             )
             if (epoch != null) {
-                val dao = bridgeSessionDao ?: throw BridgeSessionConflict("session_required")
+                val dao = bridgeSessionDao ?: run {
+                    log.warn(
+                        DiagLog.line(
+                            "session_sync_conflict",
+                            "reason" to "session_required",
+                            "campaignKey" to key.value,
+                            "requestedEpoch" to epoch,
+                        ),
+                    )
+                    throw BridgeSessionConflict("session_required")
+                }
                 dao.upsert(BridgeSessionEntity(
                     epoch = epoch,
                     campaignKey = key.value,
                     rewoundFromDay = rewoundFromDay,
                     serverVersion = serverVersion,
                 ))
+            }
+            if (rewoundFromDay != null) {
+                log.warn(
+                    DiagLog.line(
+                        "session_rewind",
+                        "campaignKey" to key.value,
+                        "epoch" to epoch,
+                        "rewoundFromDay" to rewoundFromDay,
+                        "incomingDay" to incomingDay,
+                        "incomingMonthIndex" to incomingMonthIndex,
+                        "playerId" to request.campaign.playerId.value,
+                        "scenarioId" to request.campaign.scenarioId.value,
+                    ),
+                )
+            } else {
+                val mode = when {
+                    existing == null -> "new_campaign"
+                    incomingDay == existing.lastSeenGameDay -> "save_reload"
+                    else -> "resumed"
+                }
+                log.info(
+                    DiagLog.line(
+                        "session_sync",
+                        "campaignKey" to key.value,
+                        "epoch" to epoch,
+                        "mode" to mode,
+                        "previousDay" to existing?.lastSeenGameDay,
+                        "incomingDay" to incomingDay,
+                        "playerId" to request.campaign.playerId.value,
+                        "scenarioId" to request.campaign.scenarioId.value,
+                    ),
+                )
             }
             SessionSyncResponse(key, rewoundFromDay, serverVersion, epoch)
         }
