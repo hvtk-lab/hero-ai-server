@@ -1,13 +1,13 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
@@ -59,7 +59,7 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
         }
 
         val handler = if (
-            relationship.type == HeroRelationType.LOVER ||
+            relationship.type == RelationType.LOVER ||
             MarriageHandler.isEligible(effPts, totalCompat, involvesPlayer)
         ) {
             MarriageHandler
@@ -252,7 +252,7 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
     }
 }
 
-internal sealed class RomanceHandler(private val nextType: HeroRelationType) {
+internal sealed class RomanceHandler(private val nextType: RelationType) {
     abstract fun eligible(points: Int, compatibility: Int): Boolean
     abstract fun eligibleForPlayer(points: Int, compatibility: Int): Boolean
     fun isEligible(points: Int, compatibility: Int, involvesPlayer: Boolean): Boolean =
@@ -266,7 +266,7 @@ internal sealed class RomanceHandler(private val nextType: HeroRelationType) {
         suitor: HeroSnapshot,
         target: HeroSnapshot,
     ): Relationship = with(round) {
-        val isMarriage = nextType == HeroRelationType.SPOUSE
+        val isMarriage = nextType == RelationType.SPOUSE
         val updated = relationship.copy(type = nextType, metrics = metrics(relationship), lastInteractionDay = gameDay)
 
         commands += SetRelationCommand(

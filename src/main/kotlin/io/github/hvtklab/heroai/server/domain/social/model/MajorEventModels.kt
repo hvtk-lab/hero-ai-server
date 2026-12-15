@@ -1,8 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social.model
 
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.common.HeroPair
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -128,6 +128,7 @@ internal class MonthlyRound(
     activePendingChoices: List<PendingChoiceContext>,
     val nextCommandId: () -> CommandId,
     val log: Logger = DiagLog.social,
+    val markedCrushes: Set<HeroId> = emptySet(),
 ) {
     val heroes = event.heroes
     val heroById = heroes.associateBy { it.heroId }

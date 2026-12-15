@@ -1,14 +1,14 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.bridge.event.HeroStats
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroGender
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -60,7 +60,7 @@ class MarriageHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.CLOSE_FRIEND,
+                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 950),
                     compatibility = DynamicCompatibility(social = 4),
                 ),
@@ -68,7 +68,7 @@ class MarriageHandlerTest {
             playerHeroId = null,
         )
         val lovers = confessionResult.updatedRelationships.single()
-        assertEquals(HeroRelationType.LOVER, lovers.type)
+        assertEquals(RelationType.LOVER, lovers.type)
         assertEquals(950 + 80, lovers.metrics.total)
 
         val marriageResult = processor.process(
@@ -77,7 +77,7 @@ class MarriageHandlerTest {
             playerHeroId = null,
         )
         val spouses = marriageResult.updatedRelationships.single()
-        assertEquals(HeroRelationType.SPOUSE, spouses.type)
+        assertEquals(RelationType.SPOUSE, spouses.type)
         assertTrue(spouses.metrics.total >= 1100)
     }
 
@@ -104,7 +104,7 @@ class MarriageHandlerTest {
             factionId = faction,
             gender = HeroGender.MALE,
             age = 26,
-            playerRelation = HeroRelationType.SPOUSE,
+            playerRelation = RelationType.SPOUSE,
         )
         val suitor2 = HeroSnapshot(
             heroId = HeroId("hero_husband2"),
@@ -122,7 +122,7 @@ class MarriageHandlerTest {
             existingRelationships = mapOf(
                 HeroPair.of(femalePlayer.heroId, husband1.heroId) to Relationship(
                     pair = HeroPair.of(femalePlayer.heroId, husband1.heroId),
-                    type = HeroRelationType.SPOUSE,
+                    type = RelationType.SPOUSE,
                     metrics = RelationMetrics(favor = 1200),
                 ),
             ),
@@ -165,7 +165,7 @@ class MarriageHandlerTest {
         val pair = HeroPair.of(player.heroId, npc.heroId)
         val baseCompat = CompatibilityCalculator.evaluate(player, npc).score
 
-        fun runAt(type: HeroRelationType, points: Int, targetCompat: Int) = processor.process(
+        fun runAt(type: RelationType, points: Int, targetCompat: Int) = processor.process(
             event = DayTickEvent(
                 GameDate(194, 6, 1),
                 listOf(player, npc.copy(nativePlayerMetrics = RelationMetrics(favor = points))),
@@ -181,17 +181,17 @@ class MarriageHandlerTest {
             playerHeroId = player.heroId,
         )
 
-        assertTrue(runAt(HeroRelationType.LOVER, points = 1099, targetCompat = 28).commands.isEmpty())
-        assertTrue(runAt(HeroRelationType.LOVER, points = 1100, targetCompat = 27).commands.isEmpty())
+        assertTrue(runAt(RelationType.LOVER, points = 1099, targetCompat = 28).commands.isEmpty())
+        assertTrue(runAt(RelationType.LOVER, points = 1100, targetCompat = 27).commands.isEmpty())
 
-        val loverAtBoundary = runAt(HeroRelationType.LOVER, points = 1100, targetCompat = 28)
+        val loverAtBoundary = runAt(RelationType.LOVER, points = 1100, targetCompat = 28)
         assertIs<PromptPlayerChoiceCommand>(loverAtBoundary.commands.single())
         assertEquals(
             ProposalKind.MARRY,
             assertIs<PendingChoiceContext.Proposal>(loverAtBoundary.pendingChoices.single()).kind,
         )
 
-        val closeFriendAtBoundary = runAt(HeroRelationType.CLOSE_FRIEND, points = 1100, targetCompat = 28)
+        val closeFriendAtBoundary = runAt(RelationType.FRIEND, points = 1100, targetCompat = 28)
         assertEquals(
             ProposalKind.MARRY,
             assertIs<PendingChoiceContext.Proposal>(closeFriendAtBoundary.pendingChoices.single()).kind,
@@ -233,7 +233,7 @@ class MarriageHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = HeroRelationType.LOVER,
+                    type = RelationType.LOVER,
                     metrics = RelationMetrics(favor = points),
                     compatibility = DynamicCompatibility(social = (targetCompat - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -253,14 +253,14 @@ class MarriageHandlerTest {
         assertTrue(runWith(passingRandom, points = 999, targetCompat = 28).commands.isEmpty())
         assertTrue(runWith(passingRandom, points = 1100, targetCompat = 23).commands.isEmpty())
         assertEquals(
-            HeroRelationType.SPOUSE,
+            RelationType.SPOUSE,
             runWith(passingRandom, points = 1100, targetCompat = 24).updatedRelationships.single().type,
         )
 
         val missed = runWith(failingRandom, points = 1100, targetCompat = 24)
         assertTrue(missed.commands.isEmpty())
         val updated = missed.updatedRelationships.single()
-        assertEquals(HeroRelationType.LOVER, updated.type)
+        assertEquals(RelationType.LOVER, updated.type)
         assertEquals(date.inWholeMonths + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
 }

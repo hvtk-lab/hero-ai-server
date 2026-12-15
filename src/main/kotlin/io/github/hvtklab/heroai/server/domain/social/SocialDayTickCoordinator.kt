@@ -1,8 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social
 
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.common.HeroPair
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
@@ -65,6 +65,7 @@ internal class SocialDayTickCoordinator(
             existing: Map<HeroPair, Relationship>,
             pendingPairs: Set<HeroPair>,
             activeChoices: List<PendingChoiceContext>,
+            markedCrushes: Set<HeroId> = emptySet(),
         ): SocialDayDiff {
             val bonds = existing.toMutableMap()
             val changes = mutableListOf<SocialChange>()
@@ -96,7 +97,7 @@ internal class SocialDayTickCoordinator(
                 }
             }
             if (touched.isNotEmpty()) changes += SocialChange.Bonds(touched.map(bonds::getValue))
-            if (monthly) processMonth(player, bonds, activeChoices, changes)
+            if (monthly) processMonth(player, bonds, activeChoices, markedCrushes, changes)
             return SocialDayDiff(
                 changes = changes,
                 nextSocialGameDay = scheduled.lastOrNull() ?: clock.lastSocialGameDay,
@@ -109,6 +110,7 @@ internal class SocialDayTickCoordinator(
             player: HeroId,
             bonds: Map<HeroPair, Relationship>,
             activeChoices: List<PendingChoiceContext>,
+            markedCrushes: Set<HeroId>,
             changes: MutableList<SocialChange>,
         ) {
             // Match findActiveByCampaign after weekly writes. Decay preserves this order for the shuffle.
@@ -128,7 +130,9 @@ internal class SocialDayTickCoordinator(
             val current = ordered.associateByTo(linkedMapOf()) { it.pair }
             for (loss in decays) current[loss.updated.pair] = loss.updated
             val major = settings?.let(milestones::withSettings) ?: milestones
-            val result = major.process(event, current, player, activeChoices, playerBondsSynced = true)
+            val result = major.process(
+                event, current, player, activeChoices, playerBondsSynced = true, markedCrushes = markedCrushes,
+            )
             if (result.updatedRelationships.isNotEmpty()) changes += SocialChange.Bonds(result.updatedRelationships)
             for (memory in result.memories) changes += SocialChange.Journal(day, memory)
             if (result.pendingChoices.isNotEmpty()) changes += SocialChange.Choices(result.pendingChoices)

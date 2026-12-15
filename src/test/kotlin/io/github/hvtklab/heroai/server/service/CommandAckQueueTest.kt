@@ -1,9 +1,9 @@
 package io.github.hvtklab.heroai.server.service
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.BridgeCommandAckRequest
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -44,17 +44,17 @@ class CommandAckQueueTest {
             assertEquals(2, queue.poll(key).commands.size)
             assertEquals(2, queue.poll(key).commands.size)
 
-            val acked1 = queue.ack(BridgeCommandAckRequest(campaignKey = key, commandIds = listOf(CommandId("cmd-1"))))
+            val acked1 = queue.ack(BridgeAckCommandsRequest(campaignKey = key, commandIds = listOf(CommandId("cmd-1"))))
             assertEquals(1, acked1)
 
             val afterPartialAck = queue.poll(key)
             assertEquals(1, afterPartialAck.commands.size)
             assertEquals(CommandId("cmd-2"), afterPartialAck.commands.single().commandId)
 
-            assertEquals(0, queue.ack(BridgeCommandAckRequest(campaignKey = key, commandIds = listOf(CommandId("cmd-1")))))
-            assertEquals(0, queue.ack(BridgeCommandAckRequest(campaignKey = key, commandIds = emptyList())))
+            assertEquals(0, queue.ack(BridgeAckCommandsRequest(campaignKey = key, commandIds = listOf(CommandId("cmd-1")))))
+            assertEquals(0, queue.ack(BridgeAckCommandsRequest(campaignKey = key, commandIds = emptyList())))
 
-            assertEquals(1, queue.ack(BridgeCommandAckRequest(campaignKey = key, commandIds = listOf(CommandId("cmd-2")))))
+            assertEquals(1, queue.ack(BridgeAckCommandsRequest(campaignKey = key, commandIds = listOf(CommandId("cmd-2")))))
             assertTrue(queue.poll(key).commands.isEmpty())
         } finally {
             db.close()

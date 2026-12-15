@@ -1,6 +1,6 @@
 package io.github.hvtklab.heroai.server.domain.social
 
-import io.github.hvtklab.heroai.contract.common.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalDecisionHandler
@@ -53,7 +53,7 @@ class PlayerDecisionProcessor(
         }
 
         is PendingChoiceContext.LoveRival -> {
-            if (choiceIndex !in 0..2) {
+            if (choiceIndex !in 0..3) {
                 PlayerDecisionResult(resolved = false)
             } else {
                 rivals.resolve(
