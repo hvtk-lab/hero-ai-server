@@ -8,6 +8,7 @@ import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
 import io.github.hvtklab.heroai.contract.common.GameDate
+import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -536,7 +537,7 @@ class EventIngestionService(
         primaryCandidate: HeroId,
         recordedGameDay: Int = gameDay,
         primaryReasonCode: MemoryReasonCode? = null,
-        reasonDetails: List<String> = emptyList(),
+        reasonDetails: List<SocialReasonDto> = emptyList(),
     ) {
         val memoryId = memoryDao.insert(
             MemoryEntity(

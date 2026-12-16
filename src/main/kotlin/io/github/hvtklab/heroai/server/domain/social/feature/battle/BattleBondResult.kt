@@ -1,6 +1,7 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.battle
 
 import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -14,5 +15,5 @@ data class BattleBondResult(
     val memoryContent: LocalizedText? = null,
     val participantIds: List<HeroId> = emptyList(),
     val primaryReasonCode: MemoryReasonCode? = null,
-    val reasonDetails: List<String> = emptyList(),
+    val reasonDetails: List<SocialReasonDto> = emptyList(),
 )

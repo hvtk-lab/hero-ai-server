@@ -151,7 +151,7 @@ class SocialOverviewService(
         if (rawJson.isNullOrBlank()) return emptyList()
         val parsed = runCatching { ContractJson.decodeFromString<List<SocialReasonDto>>(rawJson) }
             .getOrElse {
-                ContractJson.decodeFromString<List<String>>(rawJson).mapNotNull { entry ->
+                runCatching { ContractJson.decodeFromString<List<String>>(rawJson) }.getOrDefault(emptyList()).mapNotNull { entry ->
                     val trimmed = entry.trim()
                     if (trimmed.isEmpty()) return@mapNotNull null
                     val eq = trimmed.indexOf('=')

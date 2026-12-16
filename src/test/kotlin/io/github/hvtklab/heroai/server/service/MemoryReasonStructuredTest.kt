@@ -13,6 +13,7 @@ import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompatibility
 import io.github.hvtklab.heroai.server.domain.social.compatibility.PairCompatibility
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
@@ -46,7 +47,15 @@ class MemoryReasonStructuredTest {
             playerHeroId = player,
         )
         assertEquals(MemoryReasonCode.BATTLE_COMRADE, battleResult.primaryReasonCode)
-        assertEquals(listOf("outcome=lost", "allies=2", "compat=+1", "city=Xiapi"), battleResult.reasonDetails)
+        assertEquals(
+            listOf(
+                journalDetail("OUTCOME", "lost"),
+                journalDetail("ALLIES", "2"),
+                journalDetail("COMPAT", "+1"),
+                journalDetail("CITY", "Xiapi"),
+            ),
+            battleResult.reasonDetails,
+        )
 
         val resolver = SocialInteractionResolver(
             random = object : Random() {
@@ -67,8 +76,8 @@ class MemoryReasonStructuredTest {
             playerHeroId = player,
         )
         assertEquals(MemoryReasonCode.SOCIAL_CONFLICT, conflict.primaryReasonCode)
-        assertTrue(conflict.reasonDetails.contains("compat=12"))
-        assertTrue(conflict.reasonDetails.contains("city=city_luoyang"))
+        assertTrue(conflict.reasonDetails.contains(journalDetail("COMPAT", "12")))
+        assertTrue(conflict.reasonDetails.contains(journalDetail("CITY", "city_luoyang")))
 
         val proposals = ProposalDecisionHandler(maxSwornSiblings = 3, nextCommandId = nextCmd)
         for (kind in ProposalKind.entries) {
@@ -86,7 +95,7 @@ class MemoryReasonStructuredTest {
             val declined = proposals.resolve(ctx, accepted = false, player, emptyMap(), gameDay = 20, monthIndex = 1).memories.single()
             assertTrue(accepted.primaryReasonCode?.name?.endsWith("_ACCEPTED") == true)
             assertTrue(declined.primaryReasonCode?.name?.endsWith("_DECLINED") == true)
-            assertTrue(accepted.reasonDetails.contains("compat=26"))
+            assertTrue(accepted.reasonDetails.contains(journalDetail("COMPAT", "26")))
         }
 
         val rivals = LoveRivalDecisionHandler(Random(1), nextCmd)
@@ -110,11 +119,11 @@ class MemoryReasonStructuredTest {
         )
         val letDecide = rivals.resolve(rivalCtx, choiceIndex = 0, player, emptyMap(), 30, 2).memories.single()
         assertEquals(MemoryReasonCode.RIVAL_LET_DECIDE, letDecide.primaryReasonCode)
-        assertTrue(letDecide.reasonDetails.any { it.startsWith("scores=") })
+        assertTrue(letDecide.reasonDetails.any { it.code.value == "SCORES" })
 
         val blessed = rivals.resolve(rivalCtx, choiceIndex = 2, player, emptyMap(), 30, 2).memories.single()
         assertEquals(MemoryReasonCode.RIVAL_BLESSED, blessed.primaryReasonCode)
-        assertTrue(blessed.reasonDetails.contains("stage=confession"))
+        assertTrue(blessed.reasonDetails.contains(journalDetail("STAGE", "confession")))
 
         val rejected = rivals.resolve(rivalCtx, choiceIndex = 3, player, emptyMap(), 30, 2).memories.single()
         assertEquals(MemoryReasonCode.RIVAL_REJECTED, rejected.primaryReasonCode)

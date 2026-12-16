@@ -14,6 +14,7 @@ import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.compatibility.addSocial
 import io.github.hvtklab.heroai.server.domain.social.compatibility.PairCompatibility
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
@@ -135,11 +136,11 @@ internal class SocialInteractionResolver(
             commands = commands,
             primaryReasonCode = MemoryReasonCode.SOCIAL_CONFLICT,
             reasonDetails = listOfNotNull(
-                "compat=$totalCompat",
-                "chance=$argueChance%",
-                "favor=$appliedFavorDelta",
-                if (updated.type != relationship.type) "stage=${updated.type.name}" else null,
-                cityId?.let { "city=${it.value}" },
+                journalDetail("COMPAT", totalCompat),
+                journalDetail("CHANCE", "$argueChance%"),
+                journalDetail("FAVOR", appliedFavorDelta),
+                if (updated.type != relationship.type) journalDetail("STAGE", updated.type.name) else null,
+                cityId?.let { journalDetail("CITY", it.value) },
             ),
         )
     }
@@ -219,10 +220,10 @@ internal class SocialInteractionResolver(
             commands = commands,
             primaryReasonCode = MemoryReasonCode.SOCIAL_INTERACTION,
             reasonDetails = listOfNotNull(
-                "compat=$totalCompat",
-                "favor=+$gain",
-                if (updated.type != relationship.type) "stage=${updated.type.name}" else null,
-                cityId?.let { "city=${it.value}" },
+                journalDetail("COMPAT", totalCompat),
+                journalDetail("FAVOR", "+$gain"),
+                if (updated.type != relationship.type) journalDetail("STAGE", updated.type.name) else null,
+                cityId?.let { journalDetail("CITY", it.value) },
             ),
         )
     }

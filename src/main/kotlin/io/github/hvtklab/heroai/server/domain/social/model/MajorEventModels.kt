@@ -2,6 +2,7 @@ package io.github.hvtklab.heroai.server.domain.social.model
 
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CityId
@@ -80,7 +81,7 @@ data class MajorEventMemory(
     val cityId: CityId?,
     val participantIds: List<HeroId>,
     val primaryReasonCode: MemoryReasonCode? = null,
-    val reasonDetails: List<String> = emptyList(),
+    val reasonDetails: List<SocialReasonDto> = emptyList(),
 )
 
 data class MonthlyMajorEventsResult(

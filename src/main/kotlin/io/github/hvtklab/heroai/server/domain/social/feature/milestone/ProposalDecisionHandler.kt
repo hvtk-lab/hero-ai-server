@@ -14,6 +14,7 @@ import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
@@ -65,9 +66,9 @@ internal class ProposalDecisionHandler(
                 participantIds = listOf(playerHeroId, context.npcId),
                 primaryReasonCode = reasonCode,
                 reasonDetails = listOfNotNull(
-                    "points=${context.effectivePoints}",
-                    "compat=${context.totalCompat}",
-                    context.cityId?.let { "city=${it.value}" },
+                    journalDetail("POINTS", context.effectivePoints),
+                    journalDetail("COMPAT", context.totalCompat),
+                    context.cityId?.let { journalDetail("CITY", it.value) },
                 ),
             )
             log.info(
@@ -182,9 +183,9 @@ internal class ProposalDecisionHandler(
             participantIds = listOf(playerHeroId, context.npcId),
             primaryReasonCode = reasonCode,
             reasonDetails = listOfNotNull(
-                "points=${updatedMetrics.total}",
-                "compat=${context.totalCompat}",
-                context.cityId?.let { "city=${it.value}" },
+                journalDetail("POINTS", updatedMetrics.total),
+                journalDetail("COMPAT", context.totalCompat),
+                context.cityId?.let { journalDetail("CITY", it.value) },
             ),
         )
 

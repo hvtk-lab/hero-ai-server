@@ -12,6 +12,7 @@ import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.feature.rivalry.LoveRivalEvaluator
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
@@ -311,10 +312,10 @@ internal sealed class RomanceHandler(private val nextType: RelationType) {
             participantIds = listOf(suitor.heroId, target.heroId),
             primaryReasonCode = if (isMarriage) MemoryReasonCode.MARRIAGE_FORMED else MemoryReasonCode.CONFESSION_FORMED,
             reasonDetails = listOfNotNull(
-                "points=$effectivePoints",
-                "compat=$totalCompat",
-                "chance=$chance%",
-                cityId?.let { "city=${it.value}" },
+                journalDetail("POINTS", effectivePoints),
+                journalDetail("COMPAT", totalCompat),
+                journalDetail("CHANCE", "$chance%"),
+                cityId?.let { journalDetail("CITY", it.value) },
             ),
         )
         return updated
