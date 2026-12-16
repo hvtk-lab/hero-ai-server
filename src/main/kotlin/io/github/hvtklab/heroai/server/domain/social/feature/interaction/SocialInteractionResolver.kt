@@ -1,12 +1,12 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.interaction
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
@@ -14,6 +14,7 @@ import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.compatibility.addSocial
 import io.github.hvtklab.heroai.server.domain.social.compatibility.PairCompatibility
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
@@ -76,8 +77,8 @@ internal class SocialInteractionResolver(
         involvesPlayer: Boolean,
         partner: HeroSnapshot,
     ): SocialInteractionOutcome {
-        val floor = if (relationship.metrics.favor < 0 || relationship.type == HeroRelationType.HOSTILE) {
-            MIN_NEGATIVE_FAVOR
+        val floor = if (relationship.metrics.favor < 0 || relationship.type == RelationType.HOSTILE) {
+            minOf(MIN_NEGATIVE_FAVOR, relationship.metrics.favor)
         } else {
             0
         }
@@ -140,11 +141,11 @@ internal class SocialInteractionResolver(
             commands = commands,
             primaryReasonCode = MemoryReasonCode.SOCIAL_CONFLICT,
             reasonDetails = listOfNotNull(
-                "compat=$totalCompat",
-                "chance=$argueChance%",
-                "favor=$appliedFavorDelta",
-                if (updated.type != relationship.type) "stage=${updated.type.name}" else null,
-                cityId?.let { "city=${it.value}" },
+                journalDetail("COMPAT", totalCompat),
+                journalDetail("CHANCE", "$argueChance%"),
+                journalDetail("FAVOR", appliedFavorDelta),
+                if (updated.type != relationship.type) journalDetail("STAGE", updated.type.name) else null,
+                cityId?.let { journalDetail("CITY", it.value) },
             ),
         )
     }
@@ -160,7 +161,7 @@ internal class SocialInteractionResolver(
     ): SocialInteractionOutcome {
         var gain = random.nextInt(MIN_BASE_HARMONY_GAIN, MAX_BASE_HARMONY_GAIN_EXCLUSIVE) +
             (totalCompat / 4).coerceIn(-10, 15)
-        if (relationship.type == HeroRelationType.LOVER) {
+        if (relationship.type == RelationType.LOVER) {
             gain = (gain * COURTING_GAIN_MULTIPLIER).roundToInt()
         }
         gain = maxOf(MIN_FINAL_HARMONY_GAIN, gain)
@@ -224,10 +225,10 @@ internal class SocialInteractionResolver(
             commands = commands,
             primaryReasonCode = MemoryReasonCode.SOCIAL_INTERACTION,
             reasonDetails = listOfNotNull(
-                "compat=$totalCompat",
-                "favor=+$gain",
-                if (updated.type != relationship.type) "stage=${updated.type.name}" else null,
-                cityId?.let { "city=${it.value}" },
+                journalDetail("COMPAT", totalCompat),
+                journalDetail("FAVOR", "+$gain"),
+                if (updated.type != relationship.type) journalDetail("STAGE", updated.type.name) else null,
+                cityId?.let { journalDetail("CITY", it.value) },
             ),
         )
     }
@@ -239,23 +240,23 @@ internal class SocialInteractionResolver(
         else -> 16 + (-totalCompat - 5) * 2
     }
 
-    private fun relationArgueModifier(relationType: HeroRelationType, points: Int): Int = when (relationType) {
-        HeroRelationType.SWORN_SIBLING,
-        HeroRelationType.SPOUSE,
-        HeroRelationType.PARENT,
-        HeroRelationType.CHILD,
-        HeroRelationType.SIBLING,
+    private fun relationArgueModifier(relationType: RelationType, points: Int): Int = when (relationType) {
+        RelationType.SWORN_BOND,
+        RelationType.SPOUSE,
+        RelationType.FATHER,
+        RelationType.MOTHER,
+        RelationType.CHILDREN,
+        RelationType.BROTHER,
+        RelationType.SISTER,
         -> -3
 
-        HeroRelationType.LOVER,
-        HeroRelationType.CLOSE_FRIEND,
-        HeroRelationType.FRIEND,
+        RelationType.LOVER,
+        RelationType.FRIEND,
         -> -(points / 250)
 
-        HeroRelationType.RIVAL -> 15
-        HeroRelationType.HOSTILE -> 20
-        HeroRelationType.ACQUAINTANCE,
-        HeroRelationType.STRANGER,
+        RelationType.HOSTILE -> 15
+        RelationType.ACQUAINTED,
+        RelationType.STRANGER,
         -> 0
     }
 

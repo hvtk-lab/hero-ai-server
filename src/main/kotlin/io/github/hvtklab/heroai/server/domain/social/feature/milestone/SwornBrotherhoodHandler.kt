@@ -1,15 +1,16 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
-import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
-import io.github.hvtklab.heroai.contract.bridge.command.PromptPlayerChoiceCommand
-import io.github.hvtklab.heroai.contract.bridge.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
@@ -56,7 +57,7 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
             }
             return false
         }
-        if (relationship.type == HeroRelationType.LOVER) {
+        if (relationship.type == RelationType.LOVER) {
             log.debug(
                 DiagLog.line(
                     "milestone_skipped",
@@ -186,14 +187,14 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
             relationship.metrics
         }
         val updated = relationship.copy(
-            type = HeroRelationType.SWORN_SIBLING,
+            type = RelationType.SWORN_BOND,
             metrics = newMetrics,
             lastInteractionDay = gameDay,
         )
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = updated.pair,
-            relationType = HeroRelationType.SWORN_SIBLING,
+            relationType = RelationType.SWORN_BOND,
         )
         commands += ShowNotificationCommand(
             commandId = nextCommandId(),
@@ -223,10 +224,10 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
             participantIds = listOf(heroA.heroId, heroB.heroId),
             primaryReasonCode = MemoryReasonCode.SWORN_FORMED,
             reasonDetails = listOfNotNull(
-                "points=$effPts",
-                "compat=$totalCompat",
-                "chance=$chance%",
-                cityId?.let { "city=${it.value}" },
+                journalDetail("POINTS", effPts),
+                journalDetail("COMPAT", totalCompat),
+                journalDetail("CHANCE", "$chance%"),
+                cityId?.let { journalDetail("CITY", it.value) },
             ),
         )
         working[relationship.pair] = updated

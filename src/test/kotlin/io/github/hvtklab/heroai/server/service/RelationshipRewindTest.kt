@@ -1,12 +1,12 @@
 package io.github.hvtklab.heroai.server.service
 
-import io.github.hvtklab.heroai.contract.bridge.event.BattleEndedEvent
-import io.github.hvtklab.heroai.contract.bridge.event.BridgeEventBatchRequest
-import io.github.hvtklab.heroai.contract.bridge.session.SessionSyncRequest
+import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -78,7 +78,7 @@ class RelationshipRewindTest {
             val day50 = GameDate(190, 2, 20)
 
             val sync1 = sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = campaignRef,
                     currentDate = day10,
                     playerHero = HeroRef(liuBei, "Liu Bei"),
@@ -87,7 +87,7 @@ class RelationshipRewindTest {
 
             // Day 10: Liu Bei + Guan Yu fight together (snapshot #1)
             eventService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(
                         BattleEndedEvent(
@@ -112,14 +112,14 @@ class RelationshipRewindTest {
 
             // Day 50: Liu Bei + Guan Yu fight AGAIN (snapshot #2), and Liu Bei + Zhang Fei fight for the first time
             sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = campaignRef,
                     currentDate = day50,
                     playerHero = HeroRef(liuBei, "Liu Bei"),
                 ),
             )
             eventService.ingest(
-                BridgeEventBatchRequest(
+                BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(
                         BattleEndedEvent(
@@ -152,7 +152,7 @@ class RelationshipRewindTest {
 
             // Rewind to Day 30 -> Day 50 snapshots reverted; Day 10 snapshot for Liu Bei + Guan Yu MUST remain intact!
             val rewind = sessionService.syncSession(
-                SessionSyncRequest(
+                BridgeSyncSessionRequest(
                     campaign = campaignRef,
                     currentDate = day30,
                     playerHero = HeroRef(liuBei, "Liu Bei"),

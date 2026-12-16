@@ -1,8 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social.seeding
 
-import io.github.hvtklab.heroai.contract.bridge.event.HeroSnapshot
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 
@@ -50,38 +50,40 @@ class HistoricalRelationSeeder {
 
     private fun applyNativeRelation(
         current: Relationship,
-        relationType: HeroRelationType,
+        relationType: RelationType,
         gameDay: Int,
     ): Relationship = when (relationType) {
-        HeroRelationType.SPOUSE -> {
-            if (current.type == HeroRelationType.SPOUSE && current.metrics.total >= MILESTONE_MIN_POINTS) {
+        RelationType.SPOUSE -> {
+            if (current.type == RelationType.SPOUSE && current.metrics.total >= MILESTONE_MIN_POINTS) {
                 current
             } else {
                 current.copy(
-                    type = HeroRelationType.SPOUSE,
+                    type = RelationType.SPOUSE,
                     metrics = ensureMinTotalPoints(current, MILESTONE_MIN_POINTS),
                     lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
                 )
             }
         }
 
-        HeroRelationType.SWORN_SIBLING -> {
-            if (current.type == HeroRelationType.SPOUSE ||
-                (current.type == HeroRelationType.SWORN_SIBLING && current.metrics.total >= MILESTONE_MIN_POINTS)
+        RelationType.SWORN_BOND -> {
+            if (current.type == RelationType.SPOUSE ||
+                (current.type == RelationType.SWORN_BOND && current.metrics.total >= MILESTONE_MIN_POINTS)
             ) {
                 current
             } else {
                 current.copy(
-                    type = HeroRelationType.SWORN_SIBLING,
+                    type = RelationType.SWORN_BOND,
                     metrics = ensureMinTotalPoints(current, MILESTONE_MIN_POINTS),
                     lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
                 )
             }
         }
 
-        HeroRelationType.PARENT,
-        HeroRelationType.CHILD,
-        HeroRelationType.SIBLING,
+        RelationType.FATHER,
+        RelationType.MOTHER,
+        RelationType.CHILDREN,
+        RelationType.BROTHER,
+        RelationType.SISTER,
         -> {
             if (FriendshipStages.isMutableFriendshipStage(current.type)) {
                 current.copy(
@@ -93,10 +95,10 @@ class HistoricalRelationSeeder {
             }
         }
 
-        HeroRelationType.LOVER -> {
+        RelationType.LOVER -> {
             if (FriendshipStages.isMutableFriendshipStage(current.type)) {
                 current.copy(
-                    type = HeroRelationType.LOVER,
+                    type = RelationType.LOVER,
                     metrics = ensureMinTotalPoints(current, LOVER_MIN_POINTS),
                     lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
                 )
@@ -105,10 +107,10 @@ class HistoricalRelationSeeder {
             }
         }
 
-        HeroRelationType.RIVAL -> {
-            if (current.type == HeroRelationType.STRANGER) {
+        RelationType.HOSTILE -> {
+            if (current.type == RelationType.STRANGER) {
                 current.copy(
-                    type = HeroRelationType.RIVAL,
+                    type = RelationType.HOSTILE,
                     compatibility = current.compatibility.copy(
                         social = minOf(current.compatibility.social, RIVAL_SOCIAL_COMPAT),
                     ),
@@ -119,24 +121,9 @@ class HistoricalRelationSeeder {
             }
         }
 
-        HeroRelationType.HOSTILE -> {
-            if (FriendshipStages.isMutableFriendshipStage(current.type) || current.type == HeroRelationType.RIVAL) {
-                current.copy(
-                    type = HeroRelationType.HOSTILE,
-                    compatibility = current.compatibility.copy(
-                        social = minOf(current.compatibility.social, RIVAL_SOCIAL_COMPAT),
-                    ),
-                    lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
-                )
-            } else {
-                current
-            }
-        }
-
-        HeroRelationType.STRANGER,
-        HeroRelationType.ACQUAINTANCE,
-        HeroRelationType.FRIEND,
-        HeroRelationType.CLOSE_FRIEND,
+        RelationType.STRANGER,
+        RelationType.ACQUAINTED,
+        RelationType.FRIEND,
         -> current
     }
 
@@ -145,12 +132,14 @@ class HistoricalRelationSeeder {
         score: Int,
         gameDay: Int,
     ): Relationship {
-        if (current.type == HeroRelationType.SWORN_SIBLING ||
-            current.type == HeroRelationType.SPOUSE ||
-            current.type == HeroRelationType.PARENT ||
-            current.type == HeroRelationType.CHILD ||
-            current.type == HeroRelationType.SIBLING ||
-            current.type == HeroRelationType.HOSTILE
+        if (current.type == RelationType.SWORN_BOND ||
+            current.type == RelationType.SPOUSE ||
+            current.type == RelationType.FATHER ||
+            current.type == RelationType.MOTHER ||
+            current.type == RelationType.CHILDREN ||
+            current.type == RelationType.BROTHER ||
+            current.type == RelationType.SISTER ||
+            current.type == RelationType.HOSTILE
         ) {
             return current
         }
@@ -170,7 +159,7 @@ class HistoricalRelationSeeder {
 
             score in RIVAL_SCORE_MIN..RIVAL_SCORE_MAX -> {
                 current.copy(
-                    type = if (current.type == HeroRelationType.STRANGER) HeroRelationType.RIVAL else current.type,
+                    type = if (current.type == RelationType.STRANGER) RelationType.HOSTILE else current.type,
                     compatibility = current.compatibility.copy(
                         social = minOf(current.compatibility.social, RIVAL_SOCIAL_COMPAT),
                     ),
@@ -182,7 +171,7 @@ class HistoricalRelationSeeder {
         }
     }
 
-    private fun ensureMinTotalPoints(current: Relationship, minTotal: Int): io.github.hvtklab.heroai.contract.common.RelationMetrics {
+    private fun ensureMinTotalPoints(current: Relationship, minTotal: Int): io.github.hvtklab.heroai.contract.social.model.RelationMetrics {
         val deficit = minTotal - current.metrics.total
         return if (deficit > 0) {
             current.metrics.copy(favor = current.metrics.favor + deficit)

@@ -1,18 +1,19 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.battle
 
-import io.github.hvtklab.heroai.contract.bridge.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.bridge.command.NotificationImportance
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ShowNotificationCommand
-import io.github.hvtklab.heroai.contract.bridge.event.BattleEndedEvent
-import io.github.hvtklab.heroai.contract.common.HeroPair
-import io.github.hvtklab.heroai.contract.common.RelationMetrics
+import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.NotificationImportance
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.CityParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import kotlin.random.Random
 import kotlin.uuid.ExperimentalUuidApi
@@ -119,10 +120,10 @@ class BattleBondProcessor(
             participantIds = participants,
             primaryReasonCode = MemoryReasonCode.BATTLE_COMRADE,
             reasonDetails = listOfNotNull(
-                "outcome=${if (event.won) "won" else "lost"}",
-                "allies=${participants.size}",
-                "compat=+$dynamicCompatDelta",
-                event.cityName.takeIf { it.isNotBlank() }?.let { "city=$it" },
+                journalDetail("OUTCOME", if (event.won) "won" else "lost"),
+                journalDetail("ALLIES", participants.size),
+                journalDetail("COMPAT", "+$dynamicCompatDelta"),
+                event.cityName.takeIf { it.isNotBlank() }?.let { journalDetail("CITY", it) },
             ),
         )
     }

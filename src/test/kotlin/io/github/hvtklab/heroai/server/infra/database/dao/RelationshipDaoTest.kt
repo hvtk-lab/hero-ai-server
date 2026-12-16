@@ -1,6 +1,6 @@
 package io.github.hvtklab.heroai.server.infra.database.dao
 
-import io.github.hvtklab.heroai.contract.common.HeroRelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File
@@ -27,7 +27,7 @@ class RelationshipDaoTest {
                         gameDay = 10,
                         favor = 200,
                         respect = 150,
-                        relationType = HeroRelationType.FRIEND,
+                        relationType = RelationType.FRIEND,
                     ),
                     // Hero as hero_b_id (SPOUSE), superseded by a reverted snapshot on day 30
                     RelationshipEntity(
@@ -37,7 +37,7 @@ class RelationshipDaoTest {
                         gameDay = 12,
                         favor = 400,
                         respect = 300,
-                        relationType = HeroRelationType.SPOUSE,
+                        relationType = RelationType.SPOUSE,
                     ),
                     RelationshipEntity(
                         campaignKey = "camp_1",
@@ -45,7 +45,7 @@ class RelationshipDaoTest {
                         heroBId = "hero_diaochan",
                         gameDay = 30,
                         favor = 50,
-                        relationType = HeroRelationType.STRANGER,
+                        relationType = RelationType.STRANGER,
                         isReverted = true,
                     ),
                     // Pure STRANGER pair involving hero -> must be excluded
@@ -55,7 +55,7 @@ class RelationshipDaoTest {
                         heroBId = "hero_guanyu",
                         gameDay = 10,
                         favor = 40,
-                        relationType = HeroRelationType.STRANGER,
+                        relationType = RelationType.STRANGER,
                     ),
                     // Decayed from ACQUAINTANCE on day 10 to STRANGER on day 25 -> must be excluded (must not fall back to day 10)
                     RelationshipEntity(
@@ -64,7 +64,7 @@ class RelationshipDaoTest {
                         heroBId = "hero_zhangfei",
                         gameDay = 10,
                         favor = 120,
-                        relationType = HeroRelationType.ACQUAINTANCE,
+                        relationType = RelationType.ACQUAINTED,
                     ),
                     RelationshipEntity(
                         campaignKey = "camp_1",
@@ -72,7 +72,7 @@ class RelationshipDaoTest {
                         heroBId = "hero_zhangfei",
                         gameDay = 25,
                         favor = 20,
-                        relationType = HeroRelationType.STRANGER,
+                        relationType = RelationType.STRANGER,
                     ),
                     // Unrelated pair not involving hero -> must be excluded
                     RelationshipEntity(
@@ -81,7 +81,7 @@ class RelationshipDaoTest {
                         heroBId = "hero_guanyu",
                         gameDay = 10,
                         favor = 600,
-                        relationType = HeroRelationType.SWORN_SIBLING,
+                        relationType = RelationType.SWORN_BOND,
                     ),
                     // Different campaign -> must be excluded
                     RelationshipEntity(
@@ -90,7 +90,7 @@ class RelationshipDaoTest {
                         heroBId = "hero_sunce",
                         gameDay = 10,
                         favor = 500,
-                        relationType = HeroRelationType.LOVER,
+                        relationType = RelationType.LOVER,
                     ),
                 ),
             )
@@ -103,7 +103,7 @@ class RelationshipDaoTest {
                 ),
                 results.map { it.heroAId to it.heroBId },
             )
-            assertEquals(listOf(HeroRelationType.SPOUSE, HeroRelationType.FRIEND), results.map { it.relationType })
+            assertEquals(listOf(RelationType.SPOUSE, RelationType.FRIEND), results.map { it.relationType })
             assertEquals(listOf(12, 10), results.map { it.gameDay })
         } finally {
             db.close()

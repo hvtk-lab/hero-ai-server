@@ -1,9 +1,9 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
-import io.github.hvtklab.heroai.contract.bridge.command.BridgeCommandAckRequest
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommand
-import io.github.hvtklab.heroai.contract.bridge.command.ServerCommandBatchResponse
+import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
+import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.ServerCommandBatchResponse
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
@@ -49,7 +49,7 @@ class CommandQueueService(
         transactionRunner.inTransaction {
         sessionEpoch?.let { bridgeSessionDao.requireSession(it, campaignKey.value, log) }
         val commands = pendingCommandDao.findUnacked(campaignKey.value).map { row ->
-            ContractJson.decodeFromString<ServerCommand>(row.payloadJson)
+            decodeStoredCommand(row.payloadJson)
         }
 
         ServerCommandBatchResponse(
@@ -61,7 +61,7 @@ class CommandQueueService(
     /**
      * Complexity: Time `O(A * log Q)`, Space `O(A)` where `A = request.commandIds.size`.
      */
-    suspend fun ack(request: BridgeCommandAckRequest): Int {
+    suspend fun ack(request: BridgeAckCommandsRequest): Int {
         return transactionRunner.inTransaction {
             request.sessionEpoch?.let {
                 bridgeSessionDao.requireSession(it, request.campaignKey.value, log)

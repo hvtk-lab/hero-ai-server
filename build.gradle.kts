@@ -18,13 +18,17 @@ kotlin {
     jvmToolchain(21)
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 application {
     mainClass.set("io.github.hvtklab.heroai.server.HeroAiApplicationKt")
     applicationDefaultJvmArgs = listOf("-Xmx128m")
 }
 
 dependencies {
-    implementation(libs.bundles.contract)
+    implementation(libs.hero.ai.contract)
 
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
