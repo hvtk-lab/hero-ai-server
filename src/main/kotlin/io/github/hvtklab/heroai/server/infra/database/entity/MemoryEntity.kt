@@ -32,4 +32,8 @@ data class MemoryEntity(
     // Backdated journal entries depend on a later snapshot. Other rows use gameDay.
     @ColumnInfo(name = "recorded_game_day")
     val recordedGameDay: Int? = null,
+    @ColumnInfo(name = "primary_reason_code")
+    val primaryReasonCode: String? = null,
+    @ColumnInfo(name = "reason_details_json")
+    val reasonDetailsJson: String? = null,
 )

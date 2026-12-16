@@ -11,7 +11,9 @@ import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.session.ServerStatusDto
 import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushStatusDto
 import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushesDto
+import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
 import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
+import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
@@ -130,23 +132,47 @@ class SocialOverviewService(
             .thenByDescending { it.totalRelationPoints }
             .thenBy { it.heroAId }
             .thenBy { it.heroBId }
-    private fun RelationshipEntity.toDto(names: Map<String, String>) = SocialRelationshipDto(
-        HeroRef(HeroId(heroAId), names[heroAId] ?: heroAId),
-        HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
-        relationType,
-        RelationMetrics(favor, respect, gratitude, approval),
-    )
-
     private fun MemoryEntity.toDto(): SocialEventDto {
         val day = gameDay - 1
+        val primary = primaryReasonCode?.trim()?.takeIf { it.isNotEmpty() }?.let { SocialReasonDto(ReasonCode(it)) }
+        val details = decodeReasonDetails(reasonDetailsJson, primary?.code)
         return SocialEventDto(
             id = id,
             date = GameDate(day / 372, (day % 372) / 31 + 1, day % 31 + 1),
             category = category.name,
             description = content,
             localizedDescription = localizedDescriptionJson?.let { ContractJson.decodeFromString<LocalizedText>(it) },
+            primaryReason = primary,
+            reasonDetails = details,
         )
     }
+
+    private fun decodeReasonDetails(rawJson: String?, primaryCode: ReasonCode?): List<SocialReasonDto> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        val parsed = runCatching { ContractJson.decodeFromString<List<SocialReasonDto>>(rawJson) }
+            .getOrElse {
+                runCatching { ContractJson.decodeFromString<List<String>>(rawJson) }.getOrDefault(emptyList()).mapNotNull { entry ->
+                    val trimmed = entry.trim()
+                    if (trimmed.isEmpty()) return@mapNotNull null
+                    val eq = trimmed.indexOf('=')
+                    if (eq > 0) {
+                        val key = trimmed.substring(0, eq).trim().uppercase()
+                        val value = trimmed.substring(eq + 1).trim()
+                        SocialReasonDto(ReasonCode(key), mapOf("value" to value))
+                    } else {
+                        SocialReasonDto(ReasonCode(trimmed.uppercase()))
+                    }
+                }
+            }
+        return if (primaryCode == null) parsed else parsed.filter { it.code != primaryCode }
+    }
+
+    private fun RelationshipEntity.toDto(names: Map<String, String>) = SocialRelationshipDto(
+        HeroRef(HeroId(heroAId), names[heroAId] ?: heroAId),
+        HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
+        relationType,
+        RelationMetrics(favor, respect, gratitude, approval),
+    )
 
     private companion object {
         val MAJOR_BOND_TYPES = setOf(

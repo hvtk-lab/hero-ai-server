@@ -8,12 +8,14 @@ import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
 import io.github.hvtklab.heroai.contract.common.GameDate
+import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.memory.MemorySource
 import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
@@ -263,6 +265,8 @@ class EventIngestionService(
                 content = content,
                 participantIds = result.participantIds,
                 primaryCandidate = playerHeroId,
+                primaryReasonCode = result.primaryReasonCode,
+                reasonDetails = result.reasonDetails,
             )
         }
 
@@ -392,6 +396,8 @@ class EventIngestionService(
                     content = change.memory.content,
                     participantIds = change.memory.participantIds,
                     primaryCandidate = player,
+                    primaryReasonCode = change.memory.primaryReasonCode,
+                    reasonDetails = change.memory.reasonDetails,
                 )
                 is SocialChange.Choices -> pendingChoiceDao?.upsertAll(
                     change.pendingChoices.map { ctx ->
@@ -497,6 +503,8 @@ class EventIngestionService(
                 content = memory.content,
                 participantIds = memory.participantIds,
                 primaryCandidate = playerHeroId,
+                primaryReasonCode = memory.primaryReasonCode,
+                reasonDetails = memory.reasonDetails,
             )
         }
         dao.markResolved(campaign.campaignKey, event.commandId.value, gameDay)
@@ -528,6 +536,8 @@ class EventIngestionService(
         participantIds: List<HeroId>,
         primaryCandidate: HeroId,
         recordedGameDay: Int = gameDay,
+        primaryReasonCode: MemoryReasonCode? = null,
+        reasonDetails: List<SocialReasonDto> = emptyList(),
     ) {
         val memoryId = memoryDao.insert(
             MemoryEntity(
@@ -539,6 +549,8 @@ class EventIngestionService(
                 cityId = cityId,
                 content = requireNotNull(content.fallbackText),
                 localizedDescriptionJson = ContractJson.encodeToString(content),
+                primaryReasonCode = primaryReasonCode?.name,
+                reasonDetailsJson = reasonDetails.takeIf { it.isNotEmpty() }?.let { ContractJson.encodeToString(it) },
             ),
         )
         val hasPrimary = primaryCandidate in participantIds

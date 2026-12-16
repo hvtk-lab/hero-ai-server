@@ -13,6 +13,8 @@ import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
@@ -74,6 +76,12 @@ internal class LoveRivalDecisionHandler(
                     ),
                     cityId = context.cityId,
                     participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                    primaryReasonCode = MemoryReasonCode.RIVAL_REJECTED,
+                    reasonDetails = listOfNotNull(
+                        journalDetail("POINTS", context.pairPoints),
+                        journalDetail("COMPAT", context.totalCompat),
+                        context.cityId?.let { journalDetail("CITY", it.value) },
+                    ),
                 )
             }
 
@@ -103,6 +111,28 @@ internal class LoveRivalDecisionHandler(
                     ),
                     cityId = context.cityId,
                     participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                    primaryReasonCode = MemoryReasonCode.RIVAL_BLESSED,
+                    reasonDetails = listOfNotNull(
+                        journalDetail("POINTS", context.pairPoints),
+                        journalDetail("COMPAT", context.totalCompat),
+                        journalDetail("STAGE", if (context.isMarriage) "marriage" else "confession"),
+                        context.cityId?.let { journalDetail("CITY", it.value) },
+                    ),
+                )
+                log.info(
+                    DiagLog.line(
+                        "rival_decision",
+                        "commandId" to context.commandId.value,
+                        "choice" to "bless",
+                        "choiceIndex" to choiceIndex,
+                        "playerHeroId" to playerHeroId.value,
+                        "suitorId" to context.suitorId.value,
+                        "suitorName" to context.suitorName,
+                        "crushId" to context.crushId.value,
+                        "crushName" to context.crushName,
+                        "isMarriage" to context.isMarriage,
+                        "winner" to "suitor",
+                    ),
                 )
                 log.info(
                     DiagLog.line(
@@ -179,6 +209,12 @@ internal class LoveRivalDecisionHandler(
                         ),
                         cityId = context.cityId,
                         participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                        primaryReasonCode = MemoryReasonCode.RIVAL_CONTEST_WON,
+                        reasonDetails = listOfNotNull(
+                            journalDetail("MODE", context.contestMode.name.lowercase()),
+                            journalDetail("SCORES", "$playerScore:$suitorScore"),
+                            context.cityId?.let { journalDetail("CITY", it.value) },
+                        ),
                     )
                 } else {
                     updatedRelationships += completeSuitorRomance(context, suitorCrushRel, gameDay, commands)
@@ -195,6 +231,12 @@ internal class LoveRivalDecisionHandler(
                         ),
                         cityId = context.cityId,
                         participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                        primaryReasonCode = MemoryReasonCode.RIVAL_CONTEST_LOST,
+                        reasonDetails = listOfNotNull(
+                            journalDetail("MODE", context.contestMode.name.lowercase()),
+                            journalDetail("SCORES", "$playerScore:$suitorScore"),
+                            context.cityId?.let { journalDetail("CITY", it.value) },
+                        ),
                     )
                 }
                 log.info(
@@ -240,6 +282,12 @@ internal class LoveRivalDecisionHandler(
                         ),
                         cityId = context.cityId,
                         participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                        primaryReasonCode = MemoryReasonCode.RIVAL_LET_DECIDE,
+                        reasonDetails = listOfNotNull(
+                            journalDetail("WINNER", "player"),
+                            journalDetail("SCORES", "$playerScore:$suitorScore"),
+                            context.cityId?.let { journalDetail("CITY", it.value) },
+                        ),
                     )
                 } else {
                     updatedRelationships += completeSuitorRomance(context, suitorCrushRel, gameDay, commands)
@@ -251,6 +299,12 @@ internal class LoveRivalDecisionHandler(
                         ),
                         cityId = context.cityId,
                         participantIds = listOf(playerHeroId, context.suitorId, context.crushId),
+                        primaryReasonCode = MemoryReasonCode.RIVAL_LET_DECIDE,
+                        reasonDetails = listOfNotNull(
+                            journalDetail("WINNER", "suitor"),
+                            journalDetail("SCORES", "$playerScore:$suitorScore"),
+                            context.cityId?.let { journalDetail("CITY", it.value) },
+                        ),
                     )
                 }
                 log.info(

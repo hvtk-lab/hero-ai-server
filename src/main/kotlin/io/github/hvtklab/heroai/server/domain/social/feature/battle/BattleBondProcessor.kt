@@ -12,6 +12,8 @@ import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import kotlin.random.Random
 import kotlin.uuid.ExperimentalUuidApi
@@ -104,10 +106,11 @@ class BattleBondProcessor(
             )
         }
 
+        val dynamicCompatDelta = if (event.won) WON_DYNAMIC_COMPAT else LOST_DYNAMIC_COMPAT
         return BattleBondResult(
             commands = commands,
             pairDeltas = pairDeltas,
-            dynamicCompatDelta = if (event.won) WON_DYNAMIC_COMPAT else LOST_DYNAMIC_COMPAT,
+            dynamicCompatDelta = dynamicCompatDelta,
             memoryContent = JournalMessages.battle(
                 won = event.won,
                 heroCount = participants.size,
@@ -115,6 +118,13 @@ class BattleBondProcessor(
                 cityName = event.cityName,
             ),
             participantIds = participants,
+            primaryReasonCode = MemoryReasonCode.BATTLE_COMRADE,
+            reasonDetails = listOfNotNull(
+                journalDetail("OUTCOME", if (event.won) "won" else "lost"),
+                journalDetail("ALLIES", participants.size),
+                journalDetail("COMPAT", "+$dynamicCompatDelta"),
+                event.cityName.takeIf { it.isNotBlank() }?.let { journalDetail("CITY", it) },
+            ),
         )
     }
 

@@ -13,6 +13,8 @@ import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
@@ -48,6 +50,11 @@ internal class ProposalDecisionHandler(
                 cooldownUntilMonthIndex = nextCooldown,
             )
             val category = if (context.kind == ProposalKind.SWORN) MemoryCategory.MILESTONE else MemoryCategory.ROMANCE
+            val reasonCode = when (context.kind) {
+                ProposalKind.SWORN -> MemoryReasonCode.SWORN_DECLINED
+                ProposalKind.CONFESS -> MemoryReasonCode.CONFESSION_DECLINED
+                ProposalKind.MARRY -> MemoryReasonCode.MARRIAGE_DECLINED
+            }
             memories += MajorEventMemory(
                 category = category,
                 content = JournalMessages.proposal(
@@ -57,6 +64,24 @@ internal class ProposalDecisionHandler(
                 ),
                 cityId = context.cityId,
                 participantIds = listOf(playerHeroId, context.npcId),
+                primaryReasonCode = reasonCode,
+                reasonDetails = listOfNotNull(
+                    journalDetail("POINTS", context.effectivePoints),
+                    journalDetail("COMPAT", context.totalCompat),
+                    context.cityId?.let { journalDetail("CITY", it.value) },
+                ),
+            )
+            log.info(
+                DiagLog.line(
+                    "proposal_decision",
+                    "commandId" to context.commandId.value,
+                    "kind" to context.kind.name,
+                    "decision" to "decline",
+                    "playerHeroId" to playerHeroId.value,
+                    "npcId" to context.npcId.value,
+                    "npcName" to context.npcName,
+                    "cooldownUntilMonthIndex" to nextCooldown,
+                ),
             )
             log.info(
                 DiagLog.line(
@@ -142,6 +167,11 @@ internal class ProposalDecisionHandler(
             importance = NotificationImportance.HIGH,
             subjectHeroId = context.npcId,
         )
+        val reasonCode = when (context.kind) {
+            ProposalKind.SWORN -> MemoryReasonCode.SWORN_ACCEPTED
+            ProposalKind.CONFESS -> MemoryReasonCode.CONFESSION_ACCEPTED
+            ProposalKind.MARRY -> MemoryReasonCode.MARRIAGE_ACCEPTED
+        }
         memories += MajorEventMemory(
             category = category,
             content = JournalMessages.proposal(
@@ -151,6 +181,26 @@ internal class ProposalDecisionHandler(
             ),
             cityId = context.cityId,
             participantIds = listOf(playerHeroId, context.npcId),
+            primaryReasonCode = reasonCode,
+            reasonDetails = listOfNotNull(
+                journalDetail("POINTS", updatedMetrics.total),
+                journalDetail("COMPAT", context.totalCompat),
+                context.cityId?.let { journalDetail("CITY", it.value) },
+            ),
+        )
+
+        log.info(
+            DiagLog.line(
+                "proposal_decision",
+                "commandId" to context.commandId.value,
+                "kind" to context.kind.name,
+                "decision" to "accept",
+                "playerHeroId" to playerHeroId.value,
+                "npcId" to context.npcId.value,
+                "npcName" to context.npcName,
+                "nextType" to nextType.name,
+                "favorTotal" to updatedMetrics.total,
+            ),
         )
 
         log.info(
