@@ -14,6 +14,15 @@ import kotlin.test.assertNull
 class FriendshipStageUpdaterTest {
     @Test
     fun mapsPointsToExpectedStagesAndLevels() {
+        assertEquals(-3, FriendshipStageUpdater.pointsToLevel(-500))
+        assertEquals(-3, FriendshipStageUpdater.pointsToLevel(-300))
+        assertEquals(-2, FriendshipStageUpdater.pointsToLevel(-299))
+        assertEquals(-2, FriendshipStageUpdater.pointsToLevel(-193))
+        assertEquals(-2, FriendshipStageUpdater.pointsToLevel(-160))
+        assertEquals(-2, FriendshipStageUpdater.pointsToLevel(-150))
+        assertEquals(-1, FriendshipStageUpdater.pointsToLevel(-149))
+        assertEquals(-1, FriendshipStageUpdater.pointsToLevel(-1))
+        assertEquals(0, FriendshipStageUpdater.pointsToLevel(0))
         assertEquals(0, FriendshipStageUpdater.pointsToLevel(99))
         assertEquals(1, FriendshipStageUpdater.pointsToLevel(100))
         assertEquals(2, FriendshipStageUpdater.pointsToLevel(300))
@@ -21,6 +30,7 @@ class FriendshipStageUpdaterTest {
         assertEquals(4, FriendshipStageUpdater.pointsToLevel(1000))
         assertEquals(5, FriendshipStageUpdater.pointsToLevel(1300))
 
+        assertEquals(RelationType.STRANGER, FriendshipStageUpdater.stageForPoints(-300))
         assertEquals(RelationType.STRANGER, FriendshipStageUpdater.stageForPoints(99))
         assertEquals(RelationType.ACQUAINTED, FriendshipStageUpdater.stageForPoints(100))
         assertEquals(RelationType.FRIEND, FriendshipStageUpdater.stageForPoints(300))
@@ -54,7 +64,7 @@ class FriendshipStageUpdaterTest {
     }
 
     @Test
-    fun preservesMilestoneBloodAndRivalRelationTypes() {
+    fun preservesMilestoneBloodAndHostileRelationTypes() {
         val pair = HeroPair.of(HeroId("a"), HeroId("b"))
         val protected = listOf(
             RelationType.LOVER,
@@ -71,5 +81,21 @@ class FriendshipStageUpdaterTest {
             val rel = Relationship(pair = pair, type = type, metrics = RelationMetrics(favor = 1500))
             assertEquals(type, FriendshipStageUpdater.updateStage(rel).type)
         }
+
+        val hostileNegative = Relationship(
+            pair = pair,
+            type = RelationType.HOSTILE,
+            metrics = RelationMetrics(favor = -193),
+        )
+        assertEquals(-2, hostileNegative.level)
+        assertEquals(RelationType.HOSTILE, FriendshipStageUpdater.updateStage(hostileNegative).type)
+
+        val strangerGrudge = Relationship(
+            pair = pair,
+            type = RelationType.STRANGER,
+            metrics = RelationMetrics(favor = -160),
+        )
+        assertEquals(-2, strangerGrudge.level)
+        assertEquals(RelationType.STRANGER, FriendshipStageUpdater.updateStage(strangerGrudge).type)
     }
 }

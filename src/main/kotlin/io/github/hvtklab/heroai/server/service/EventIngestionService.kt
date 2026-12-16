@@ -313,7 +313,7 @@ class EventIngestionService(
         } else emptyMap()
         val pendingPairs = if (tick.hasRoster) {
             pendingCommandDao.findUnacked(key).mapNotNullTo(hashSetOf()) {
-                (ContractJson.decodeFromString<ServerCommand>(it.payloadJson) as? AdjustRelationMetricsCommand)?.pair
+                (decodeStoredCommand(it.payloadJson) as? AdjustRelationMetricsCommand)?.pair
             }
         } else emptySet()
         val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {

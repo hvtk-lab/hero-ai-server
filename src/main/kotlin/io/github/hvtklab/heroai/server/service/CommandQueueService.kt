@@ -49,7 +49,7 @@ class CommandQueueService(
         transactionRunner.inTransaction {
         sessionEpoch?.let { bridgeSessionDao.requireSession(it, campaignKey.value, log) }
         val commands = pendingCommandDao.findUnacked(campaignKey.value).map { row ->
-            ContractJson.decodeFromString<ServerCommand>(row.payloadJson)
+            decodeStoredCommand(row.payloadJson)
         }
 
         ServerCommandBatchResponse(

@@ -138,7 +138,8 @@ class HistoricalRelationSeeder {
             current.type == RelationType.MOTHER ||
             current.type == RelationType.CHILDREN ||
             current.type == RelationType.BROTHER ||
-            current.type == RelationType.SISTER
+            current.type == RelationType.SISTER ||
+            current.type == RelationType.HOSTILE
         ) {
             return current
         }

@@ -311,6 +311,38 @@ class BridgeTimelineTest {
     }
 
     @Test
+    fun versionFourPendingRelationSurvivesUpgradeAndAcknowledgement() = runTest {
+        val directory = Files.createTempDirectory("legacy-command").toFile()
+        val path = directory.resolve("memory.db").absolutePath
+        try {
+            val key = withDatabase(path) { db ->
+                val key = Services(db).session.syncSession(sync(1, start)).campaignKey
+                db.pendingCommandDao().insertAll(listOf(PendingCommandEntity(
+                    commandId = "legacy", campaignKey = key.value, gameDay = start.gameDay,
+                    payloadJson = """{"type":"set_relation","commandId":"legacy",
+                        "pair":{"heroA":"partner","heroB":"player"},"relationType":"SWORN_SIBLING"}""",
+                )))
+                key
+            }
+            BundledSQLiteDriver().open(path).use { connection ->
+                connection.execSQL("DROP TABLE player_crushes")
+                connection.execSQL("ALTER TABLE memories DROP COLUMN primary_reason_code")
+                connection.execSQL("ALTER TABLE memories DROP COLUMN reason_details_json")
+                connection.execSQL("PRAGMA user_version = 4")
+            }
+            withDatabase(path) { db ->
+                val command = Services(db).queue.poll(key).commands.single()
+                assertEquals(CommandId("legacy"), command.commandId)
+                assertEquals(RelationType.SWORN_BOND, (command as io.github.hvtklab.heroai.contract.command.SetRelationCommand).relationType)
+                db.pendingCommandDao().markAcked(key.value, listOf("legacy"))
+            }
+            withDatabase(path) { db -> assertTrue(Services(db).queue.poll(key).commands.isEmpty()) }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun versionFourMigratesToPlayerCrushesAndMarkedCrushTriggersRivalRejectFlow() = runTest {
         val directory = Files.createTempDirectory("crush-migration").toFile()
         val path = directory.resolve("memory.db").absolutePath

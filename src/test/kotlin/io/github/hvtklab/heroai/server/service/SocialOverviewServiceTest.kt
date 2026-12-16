@@ -5,6 +5,7 @@ import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
@@ -188,6 +189,14 @@ class SocialOverviewServiceTest {
                     RelationshipEntity(
                         campaignKey = key,
                         heroAId = targetId.value,
+                        heroBId = "npc_hostile",
+                        gameDay = 10,
+                        favor = -193,
+                        relationType = RelationType.HOSTILE,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
                         heroBId = "npc_sibling",
                         gameDay = 10,
                         favor = 300,
@@ -233,11 +242,16 @@ class SocialOverviewServiceTest {
                     "npc_rival_a",
                     "npc_rival_b",
                     "npc_sibling",
+                    "npc_hostile",
                     "npc_close",
                     "npc_friend",
                 ),
                 partners,
             )
+            val hostileDto = journal.relationships.first { it.heroB.heroId.value == "npc_hostile" }
+            assertEquals(RelationType.HOSTILE, hostileDto.relationType)
+            assertEquals(-193, hostileDto.metrics.total)
+            assertEquals(RelationLevel.GRUDGE, hostileDto.relationLevel)
 
             // Self lookup (heroId == playerId) orders by major bonds first, then score descending
             db.relationshipDao().upsertAll(

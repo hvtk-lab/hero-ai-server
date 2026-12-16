@@ -31,6 +31,11 @@ internal fun nativePlayerBonds(
                 native.copy(type = RelationType.LOVER)
             }
 
+            npc.playerRelation == RelationType.HOSTILE &&
+                FriendshipStages.isMutableFriendshipStage(native.type) -> {
+                native.copy(type = RelationType.HOSTILE)
+            }
+
             else -> FriendshipStages.updateStage(native)
         }
 

@@ -16,6 +16,7 @@ import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
+import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
@@ -172,6 +173,7 @@ class SocialOverviewService(
         HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
         relationType,
         RelationMetrics(favor, respect, gratitude, approval),
+        relationLevel = FriendshipStages.levelForPoints(totalRelationPoints),
     )
 
     private companion object {
