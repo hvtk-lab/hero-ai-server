@@ -7,6 +7,7 @@ import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
 import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
 import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
@@ -208,7 +209,7 @@ class BridgeTimelineTest {
     }
 
     @Test
-    fun rewindReopensAPromptResolvedAfterTheLoadedDate() = runTest {
+    fun rewindReopensOnlyTheCommandsThatBelongToTheLoadedTimeline() = runTest {
         val directory = Files.createTempDirectory("bridge-choice").toFile()
         try {
             withDatabase(directory.resolve("memory.db").absolutePath) { db ->
@@ -236,8 +237,22 @@ class BridgeTimelineTest {
                     campaignKey = key, commandIds = listOf(id), sessionEpoch = 1, appliedGameDay = later.gameDay,
                 )))
 
-                assertEquals(later.gameDay, services.session.syncSession(sync(2, start)).rewoundFromDay)
-                assertEquals(prompt, services.queue.poll(key, 2).commands.single())
+                val accepted = services.queue.poll(key, 1).commands.filterIsInstance<SetRelationCommand>().single()
+                val completed = later.copy(day = later.day + 1)
+                val ack = BridgeAckCommandsRequest(
+                    campaignKey = key, commandIds = listOf(accepted.commandId),
+                    sessionEpoch = 1, appliedGameDay = completed.gameDay,
+                )
+                assertEquals(1, services.queue.ack(ack))
+                assertFalse(services.queue.poll(key, 1).commands.any { it.commandId == accepted.commandId })
+
+                assertEquals(completed.gameDay, services.session.syncSession(sync(2, later)).rewoundFromDay)
+                assertTrue(services.queue.poll(key, 2).commands.contains(accepted))
+                assertFalse(services.queue.poll(key, 2).commands.any { it.commandId == id })
+                assertFailsWith<BridgeSessionConflict> { services.queue.ack(ack) }
+
+                assertEquals(later.gameDay, services.session.syncSession(sync(3, start)).rewoundFromDay)
+                assertEquals(prompt, services.queue.poll(key, 3).commands.single())
                 assertNotNull(db.pendingChoiceDao().findUnresolvedByCommandId(key.value, id.value))
                 assertTrue(services.overview.overview().recentEvents.isEmpty())
             }
