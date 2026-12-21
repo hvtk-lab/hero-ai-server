@@ -69,14 +69,24 @@ internal object MilestoneEligibility {
         playerHeroId: HeroId?,
         working: Map<HeroPair, Relationship>,
     ): Boolean {
+        // A native lover whose bond has not synced to LOVER yet must not be
+        // re-confessed; a synced LOVER may still advance to marriage.
+        val pairType = working.values.firstOrNull { rel ->
+            (rel.pair.heroA == heroA.heroId && rel.pair.heroB == heroB.heroId) ||
+                (rel.pair.heroA == heroB.heroId && rel.pair.heroB == heroA.heroId)
+        }?.type
+        val nativeLoverUnsynced = pairType != RelationType.LOVER &&
+            isNativeLover(heroA, heroB, playerHeroId)
         val npc = getPlayerNpcPartner(heroA, heroB, playerHeroId)
         if (npc != null && playerHeroId != null) {
             // Player proposals restrict the NPC's other partners only.
-            return !isMarriedNativelyOrLocally(npc, working) &&
+            return !nativeLoverUnsynced &&
+                !isMarriedNativelyOrLocally(npc, working) &&
                 npc.playerRelation != RelationType.SPOUSE &&
                 !hasOtherRomancePartner(npc.heroId, playerHeroId, working)
         }
-        return !isMarriedNativelyOrLocally(heroA, working) &&
+        return !nativeLoverUnsynced &&
+            !isMarriedNativelyOrLocally(heroA, working) &&
             !isMarriedNativelyOrLocally(heroB, working) &&
             !isPlayerRomancePartner(heroA) && !isPlayerRomancePartner(heroB) &&
             !hasOtherRomancePartner(heroA.heroId, heroB.heroId, working) &&
