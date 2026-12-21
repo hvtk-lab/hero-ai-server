@@ -198,4 +198,68 @@ class SwornBrotherhoodHandlerTest {
         assertEquals(RelationType.FRIEND, updated.type)
         assertEquals(date.inWholeMonths + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
+
+    @Test
+    fun swornBrotherhoodBlockedForNativeLoverEvenWhenRelationshipTypeIsUnsynced() {
+        var seq = 0
+        val processor = MonthlyMajorEventsProcessor(
+            random = Random(1),
+            nextCommandId = { CommandId("cmd-${++seq}") },
+        )
+        val faction = FactionId("shu")
+        val player = HeroSnapshot(
+            heroId = HeroId("hero_player"),
+            name = "Player",
+            factionId = faction,
+            gender = HeroGender.MALE,
+            age = 26,
+            stats = HeroStats(valor = 90),
+        )
+        val npc = HeroSnapshot(
+            heroId = HeroId("hero_lover"),
+            name = "Lover",
+            factionId = faction,
+            gender = HeroGender.FEMALE,
+            age = 24,
+            stats = HeroStats(valor = 90),
+            playerRelation = RelationType.LOVER,
+            nativePlayerMetrics = RelationMetrics(favor = 1200),
+        )
+        val pair = HeroPair.of(player.heroId, npc.heroId)
+        val baseCompat = CompatibilityCalculator.evaluate(player, npc).score
+
+        val playerResult = processor.process(
+            event = DayTickEvent(GameDate(191, 6, 1), listOf(player, npc)),
+            existingRelationships = mapOf(
+                pair to Relationship(
+                    pair = pair,
+                    type = RelationType.FRIEND,
+                    metrics = RelationMetrics(favor = 1200),
+                    compatibility = DynamicCompatibility(social = (24 - baseCompat).coerceIn(-10, 6)),
+                ),
+            ),
+            playerHeroId = player.heroId,
+            playerBondsSynced = true,
+        )
+        assertTrue(playerResult.commands.isEmpty())
+        assertTrue(playerResult.pendingChoices.isEmpty())
+
+        val other = npc.copy(heroId = HeroId("hero_other"), playerRelation = RelationType.STRANGER, nativeRelations = mapOf(HeroId("hero_a") to RelationType.LOVER))
+        val heroA = player.copy(heroId = HeroId("hero_a"))
+        val npcPair = HeroPair.of(heroA.heroId, other.heroId)
+        val npcResult = processor.process(
+            event = DayTickEvent(GameDate(191, 6, 1), listOf(heroA, other)),
+            existingRelationships = mapOf(
+                npcPair to Relationship(
+                    pair = npcPair,
+                    type = RelationType.FRIEND,
+                    metrics = RelationMetrics(favor = 1200),
+                    compatibility = DynamicCompatibility(social = (20 - baseCompat).coerceIn(-10, 6)),
+                ),
+            ),
+            playerHeroId = null,
+        )
+        assertTrue(npcResult.commands.isEmpty())
+        assertTrue(npcResult.updatedRelationships.isEmpty())
+    }
 }

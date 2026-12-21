@@ -50,6 +50,19 @@ internal object MilestoneEligibility {
             partner.playerRelation == RelationType.SPOUSE
     }
 
+    fun isNativeLover(
+        heroA: HeroSnapshot,
+        heroB: HeroSnapshot,
+        playerHeroId: HeroId?,
+    ): Boolean {
+        if (heroA.nativeRelations[heroB.heroId] == RelationType.LOVER ||
+            heroB.nativeRelations[heroA.heroId] == RelationType.LOVER
+        ) {
+            return true
+        }
+        return getPlayerNpcPartner(heroA, heroB, playerHeroId)?.playerRelation == RelationType.LOVER
+    }
+
     fun partnersAvailable(
         heroA: HeroSnapshot,
         heroB: HeroSnapshot,

@@ -120,4 +120,21 @@ class HistoricalRelationSeederTest {
         assertEquals(-160, zhangBond.metrics.total)
         assertEquals(-2, zhangBond.level)
     }
+
+    @Test
+    fun nativeSwornBondDoesNotOverwriteExistingLover() {
+        val player = HeroId("hero_player")
+        val lover = HeroSnapshot(
+            heroId = HeroId("hero_lover"),
+            name = "Lover",
+            playerRelation = RelationType.SWORN_BOND,
+            nativePlayerMetrics = RelationMetrics(favor = 1200),
+        )
+        val pair = HeroPair.of(player, lover.heroId)
+        val existing = mapOf(
+            pair to Relationship(pair = pair, type = RelationType.LOVER, metrics = RelationMetrics(favor = 1200)),
+        )
+        val updated = nativePlayerBonds(listOf(lover), player, existing)
+        kotlin.test.assertTrue(updated.isEmpty())
+    }
 }

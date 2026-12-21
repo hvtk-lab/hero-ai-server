@@ -62,4 +62,46 @@ class ProposalDecisionHandlerTest {
         assertEquals(2006, declined.updatedRelationships.single().cooldownUntilMonthIndex)
         assertTrue(declined.commands.isEmpty())
     }
+
+    @Test
+    fun swornProposalRejectedWhenAlreadyLoverOrSpouseAndViceVersa() {
+        var seq = 0
+        val processor = PlayerDecisionProcessor(
+            random = Random(1),
+            nextCommandId = { CommandId("cmd-${++seq}") },
+        )
+        val player = HeroId("hero_player")
+        val npc = HeroId("hero_diaochan")
+        val pair = HeroPair.of(player, npc)
+
+        fun accept(kind: ProposalKind, existingType: RelationType) = processor.process(
+            context = PendingChoiceContext.Proposal(
+                commandId = CommandId("cmd_prop"),
+                kind = kind,
+                npcId = npc,
+                npcName = "Diaochan",
+                effectivePoints = 1200,
+                totalCompat = 28,
+            ),
+            choiceIndex = 0,
+            playerHeroId = player,
+            relationships = mapOf(
+                pair to Relationship(pair = pair, type = existingType, metrics = RelationMetrics(favor = 1200)),
+            ),
+            gameDay = 1000,
+            monthIndex = 2000,
+        )
+
+        for (type in listOf(RelationType.LOVER, RelationType.SPOUSE)) {
+            val result = accept(ProposalKind.SWORN, type)
+            assertTrue(result.commands.isEmpty(), "SWORN must not overwrite $type")
+            assertTrue(result.updatedRelationships.isEmpty(), "SWORN must not update $type")
+        }
+
+        for (kind in listOf(ProposalKind.CONFESS, ProposalKind.MARRY)) {
+            val result = accept(kind, RelationType.SWORN_BOND)
+            assertTrue(result.commands.isEmpty(), "$kind must not overwrite SWORN_BOND")
+            assertTrue(result.updatedRelationships.isEmpty(), "$kind must not update SWORN_BOND")
+        }
+    }
 }

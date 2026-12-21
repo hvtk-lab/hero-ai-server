@@ -57,12 +57,15 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
             }
             return false
         }
-        if (relationship.type == RelationType.LOVER) {
+        if (relationship.type == RelationType.LOVER ||
+            relationship.type == RelationType.SPOUSE ||
+            MilestoneEligibility.isNativeLover(heroA, heroB, playerHeroId)
+        ) {
             log.debug(
                 DiagLog.line(
                     "milestone_skipped",
                     "milestone" to "SWORN",
-                    "reason" to "already_lover",
+                    "reason" to "already_romantic_partner",
                     "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
                 ),
             )
