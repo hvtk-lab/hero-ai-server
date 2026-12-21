@@ -232,7 +232,10 @@ internal class ProposalDecisionHandler(
         relationships: Map<HeroPair, Relationship>,
     ): Boolean = when (kind) {
         ProposalKind.SWORN -> {
-            if (existing.type == RelationType.SWORN_BOND) return false
+            if (existing.type == RelationType.SWORN_BOND ||
+                existing.type == RelationType.LOVER ||
+                existing.type == RelationType.SPOUSE
+            ) return false
             val maxSworn = maxSwornSiblings
                 .coerceIn(SocialSettings.MIN_SWORN_SIBLINGS, SocialSettings.MAX_SWORN_SIBLINGS)
             val npcSwornCount = countSwornSiblings(npcId, relationships)
@@ -240,12 +243,17 @@ internal class ProposalDecisionHandler(
         }
 
         ProposalKind.CONFESS -> {
-            if (existing.type == RelationType.LOVER || existing.type == RelationType.SPOUSE) return false
+            if (existing.type == RelationType.SWORN_BOND ||
+                existing.type == RelationType.LOVER ||
+                existing.type == RelationType.SPOUSE
+            ) return false
             !npcHasOtherRomancePartner(npcId, playerHeroId, relationships)
         }
 
         ProposalKind.MARRY -> {
-            if (existing.type == RelationType.SPOUSE) return false
+            if (existing.type == RelationType.SWORN_BOND ||
+                existing.type == RelationType.SPOUSE
+            ) return false
             !npcHasOtherRomancePartner(npcId, playerHeroId, relationships)
         }
     }

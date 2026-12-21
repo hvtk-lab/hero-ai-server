@@ -34,6 +34,34 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
         val effPts = MilestoneEligibility.effectivePoints(relationship, heroA, heroB, playerHeroId)
         val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
         val involvesPlayer = playerPartner != null
+        if (relationship.type == RelationType.LOVER ||
+            relationship.type == RelationType.SPOUSE ||
+            MilestoneEligibility.isNativeLover(heroA, heroB, playerHeroId)
+        ) {
+            log.debug(
+                DiagLog.line(
+                    "milestone_skipped",
+                    "milestone" to "SWORN",
+                    "reason" to "already_romantic_partner",
+                    "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                ),
+            )
+            return false
+        }
+        if (involvesPlayer &&
+            (playerPartner.heroId in markedCrushes || playerPartner.isPlayerCrush)
+        ) {
+            log.debug(
+                DiagLog.line(
+                    "milestone_skipped",
+                    "milestone" to "SWORN",
+                    "reason" to "player_marked_crush",
+                    "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                ),
+            )
+            return false
+        }
+
         val threshold = if (involvesPlayer) BondRules.SWORN_PLAYER else BondRules.SWORN_NPC
         if (!threshold.isMet(effPts, totalCompat)) {
             if (effPts >= threshold.minPoints) {
@@ -55,17 +83,6 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
                     ),
                 )
             }
-            return false
-        }
-        if (relationship.type == RelationType.LOVER) {
-            log.debug(
-                DiagLog.line(
-                    "milestone_skipped",
-                    "milestone" to "SWORN",
-                    "reason" to "already_lover",
-                    "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
-                ),
-            )
             return false
         }
 

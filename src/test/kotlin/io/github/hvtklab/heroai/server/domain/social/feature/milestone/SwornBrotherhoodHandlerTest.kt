@@ -198,4 +198,160 @@ class SwornBrotherhoodHandlerTest {
         assertEquals(RelationType.FRIEND, updated.type)
         assertEquals(date.inWholeMonths + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
+
+    @Test
+    fun swornBrotherhoodBlockedForNativeLoverEvenWhenRelationshipTypeIsUnsynced() {
+        var seq = 0
+        val processor = MonthlyMajorEventsProcessor(
+            random = Random(1),
+            nextCommandId = { CommandId("cmd-${++seq}") },
+        )
+        val faction = FactionId("shu")
+        val player = HeroSnapshot(
+            heroId = HeroId("hero_player"),
+            name = "Player",
+            factionId = faction,
+            gender = HeroGender.MALE,
+            age = 26,
+            stats = HeroStats(valor = 90),
+        )
+        val npc = HeroSnapshot(
+            heroId = HeroId("hero_lover"),
+            name = "Lover",
+            factionId = faction,
+            gender = HeroGender.FEMALE,
+            age = 24,
+            stats = HeroStats(valor = 90),
+            playerRelation = RelationType.LOVER,
+            nativePlayerMetrics = RelationMetrics(favor = 1200),
+        )
+        val pair = HeroPair.of(player.heroId, npc.heroId)
+        val baseCompat = CompatibilityCalculator.evaluate(player, npc).score
+
+        val playerResult = processor.process(
+            event = DayTickEvent(GameDate(191, 6, 1), listOf(player, npc)),
+            existingRelationships = mapOf(
+                pair to Relationship(
+                    pair = pair,
+                    type = RelationType.FRIEND,
+                    metrics = RelationMetrics(favor = 1200),
+                    compatibility = DynamicCompatibility(social = (24 - baseCompat).coerceIn(-10, 6)),
+                ),
+            ),
+            playerHeroId = player.heroId,
+            playerBondsSynced = true,
+        )
+        assertTrue(playerResult.commands.isEmpty())
+        assertTrue(playerResult.pendingChoices.isEmpty())
+
+        val other = npc.copy(heroId = HeroId("hero_other"), playerRelation = RelationType.STRANGER, nativeRelations = mapOf(HeroId("hero_a") to RelationType.LOVER))
+        val heroA = player.copy(heroId = HeroId("hero_a"))
+        val npcPair = HeroPair.of(heroA.heroId, other.heroId)
+        val npcResult = processor.process(
+            event = DayTickEvent(GameDate(191, 6, 1), listOf(heroA, other)),
+            existingRelationships = mapOf(
+                npcPair to Relationship(
+                    pair = npcPair,
+                    type = RelationType.FRIEND,
+                    metrics = RelationMetrics(favor = 1200),
+                    compatibility = DynamicCompatibility(social = (20 - baseCompat).coerceIn(-10, 6)),
+                ),
+            ),
+            playerHeroId = null,
+        )
+        assertTrue(npcResult.commands.isEmpty())
+        assertTrue(npcResult.updatedRelationships.isEmpty())
+    }
+
+    @Test
+    fun swornBrotherhoodBlockedForPlayerMarkedCrushButAllowedForNpcToNpc() {
+        val alwaysPassRandom = object : Random() {
+            override fun nextBits(bitCount: Int): Int = 0
+            override fun nextInt(until: Int): Int = 0
+        }
+        var seq = 0
+        val processor = MonthlyMajorEventsProcessor(
+            random = alwaysPassRandom,
+            nextCommandId = { CommandId("cmd-${++seq}") },
+        )
+        val faction = FactionId("shu")
+        val player = HeroSnapshot(
+            heroId = HeroId("hero_player"),
+            name = "Player",
+            factionId = faction,
+            gender = HeroGender.MALE,
+            age = 26,
+            stats = HeroStats(valor = 90),
+        )
+        // Same gender bypasses romance so SwornBrotherhoodHandler is directly exercised.
+        val crushNpc = HeroSnapshot(
+            heroId = HeroId("hero_crush"),
+            name = "Crush",
+            factionId = faction,
+            gender = HeroGender.MALE,
+            age = 25,
+            stats = HeroStats(valor = 90),
+            nativePlayerMetrics = RelationMetrics(favor = 1200),
+        )
+        val playerPair = HeroPair.of(player.heroId, crushNpc.heroId)
+        val baseCompat = CompatibilityCalculator.evaluate(player, crushNpc).score
+        val playerRel = mapOf(
+            playerPair to Relationship(
+                pair = playerPair,
+                type = RelationType.FRIEND,
+                metrics = RelationMetrics(favor = 1200),
+                compatibility = DynamicCompatibility(social = (24 - baseCompat).coerceIn(-10, 6)),
+            ),
+        )
+
+        // Control: unmarked NPC proposes sworn brotherhood to the player.
+        val control = processor.process(
+            event = DayTickEvent(GameDate(191, 6, 1), listOf(player, crushNpc)),
+            existingRelationships = playerRel,
+            playerHeroId = player.heroId,
+            playerBondsSynced = true,
+        )
+        assertEquals(1, control.pendingChoices.size)
+
+        // Blocked when NPC is in markedCrushes.
+        val blockedByMarked = processor.process(
+            event = DayTickEvent(GameDate(191, 6, 1), listOf(player, crushNpc)),
+            existingRelationships = playerRel,
+            playerHeroId = player.heroId,
+            playerBondsSynced = true,
+            markedCrushes = setOf(crushNpc.heroId),
+        )
+        assertTrue(blockedByMarked.commands.isEmpty())
+        assertTrue(blockedByMarked.pendingChoices.isEmpty())
+
+        // Blocked when HeroSnapshot.isPlayerCrush is true.
+        val blockedBySnapshotFlag = processor.process(
+            event = DayTickEvent(GameDate(191, 6, 1), listOf(player, crushNpc.copy(isPlayerCrush = true))),
+            existingRelationships = playerRel,
+            playerHeroId = player.heroId,
+            playerBondsSynced = true,
+        )
+        assertTrue(blockedBySnapshotFlag.commands.isEmpty())
+        assertTrue(blockedBySnapshotFlag.pendingChoices.isEmpty())
+
+        // NPC-to-NPC sworn brotherhood is still allowed even when one NPC is the player's marked crush.
+        val otherNpc = crushNpc.copy(heroId = HeroId("hero_ally"), name = "Ally", nativePlayerMetrics = RelationMetrics())
+        val npcPair = HeroPair.of(crushNpc.heroId, otherNpc.heroId)
+        val npcBaseCompat = CompatibilityCalculator.evaluate(crushNpc, otherNpc).score
+        val npcResult = processor.process(
+            event = DayTickEvent(GameDate(191, 6, 1), listOf(player, crushNpc, otherNpc)),
+            existingRelationships = mapOf(
+                npcPair to Relationship(
+                    pair = npcPair,
+                    type = RelationType.FRIEND,
+                    metrics = RelationMetrics(favor = 1200),
+                    compatibility = DynamicCompatibility(social = (20 - npcBaseCompat).coerceIn(-10, 6)),
+                ),
+            ),
+            playerHeroId = player.heroId,
+            playerBondsSynced = true,
+            markedCrushes = setOf(crushNpc.heroId),
+        )
+        assertEquals(RelationType.SWORN_BOND, npcResult.updatedRelationships.single().type)
+    }
 }

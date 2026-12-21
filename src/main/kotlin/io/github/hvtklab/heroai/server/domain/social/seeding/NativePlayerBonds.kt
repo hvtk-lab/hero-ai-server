@@ -22,7 +22,9 @@ internal fun nativePlayerBonds(
                 native.copy(type = RelationType.SPOUSE)
             }
 
-            npc.playerRelation == RelationType.SWORN_BOND && native.type != RelationType.SPOUSE -> {
+            npc.playerRelation == RelationType.SWORN_BOND &&
+                native.type != RelationType.SPOUSE &&
+                native.type != RelationType.LOVER -> {
                 native.copy(type = RelationType.SWORN_BOND)
             }
 
