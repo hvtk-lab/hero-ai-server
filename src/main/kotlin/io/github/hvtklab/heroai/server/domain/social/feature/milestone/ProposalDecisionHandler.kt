@@ -83,18 +83,6 @@ internal class ProposalDecisionHandler(
                     "cooldownUntilMonthIndex" to nextCooldown,
                 ),
             )
-            log.info(
-                DiagLog.line(
-                    "proposal_decision",
-                    "commandId" to context.commandId.value,
-                    "kind" to context.kind.name,
-                    "decision" to "decline",
-                    "playerHeroId" to playerHeroId.value,
-                    "npcId" to context.npcId.value,
-                    "npcName" to context.npcName,
-                    "cooldownUntilMonthIndex" to nextCooldown,
-                ),
-            )
             return PlayerDecisionResult(
                 updatedRelationships = listOf(declined),
                 memories = memories,
@@ -186,20 +174,6 @@ internal class ProposalDecisionHandler(
                 journalDetail("POINTS", updatedMetrics.total),
                 journalDetail("COMPAT", context.totalCompat),
                 context.cityId?.let { journalDetail("CITY", it.value) },
-            ),
-        )
-
-        log.info(
-            DiagLog.line(
-                "proposal_decision",
-                "commandId" to context.commandId.value,
-                "kind" to context.kind.name,
-                "decision" to "accept",
-                "playerHeroId" to playerHeroId.value,
-                "npcId" to context.npcId.value,
-                "npcName" to context.npcName,
-                "nextType" to nextType.name,
-                "favorTotal" to updatedMetrics.total,
             ),
         )
 
