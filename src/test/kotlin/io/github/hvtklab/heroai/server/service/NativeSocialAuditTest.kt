@@ -4,6 +4,7 @@ import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
@@ -24,6 +25,24 @@ class NativeSocialAuditTest {
         GameDate(190, 3, 15),
         listOf(HeroSnapshot(player, "Private player"), HeroSnapshot(npc, "Private hero")),
     )
+
+    @Test
+    fun swornProgressionDoesNotRequireOutgoingLevelsOrChangeGameplay() {
+        for ((stage, code) in listOf(RelationStage.GOOD_BROTHER to 6, RelationStage.BEST_BROTHER to 7)) {
+            val pair = NativePlayerRelationship(
+                RelationType.SWORN_BOND, NativeRelationStage(stage), NativeRelationLevel(unknownCode = code),
+                NativePlayerMetrics(1831, 300, 300, 100), 2531,
+            )
+            val observed = NativeSocialSnapshot(playerRelationship = pair, outgoingLevels = emptyMap())
+            val input = tick.copy(heroes = listOf(tick.heroes.first(), tick.heroes.last().copy(nativeSocial = observed)))
+            val lines = mutableListOf<String>()
+            assertEquals(tick, input.auditNativeSocial(player) { lines.add(it) })
+            val fields = lines.single().split(' ')
+            assertTrue("playerSwornStages=[${stage.name}:1]" in fields)
+            assertTrue("unknownPlayerLevelCodes=[$code:1]" in fields)
+            assertTrue("unknownOutgoingLevelCodes=[]" in fields)
+        }
+    }
 
     @Test
     fun legacyTicksPassThroughWithoutAudit() {
