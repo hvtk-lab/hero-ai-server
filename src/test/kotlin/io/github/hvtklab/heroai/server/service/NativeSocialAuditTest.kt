@@ -4,6 +4,7 @@ import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
@@ -42,6 +43,22 @@ class NativeSocialAuditTest {
             assertTrue("unknownPlayerLevelCodes=[$code:1]" in fields)
             assertTrue("unknownOutgoingLevelCodes=[]" in fields)
         }
+    }
+
+    @Test
+    fun countsOnlyExplicitNegativeLevelsWithoutInferringReverseOrUnknownValues() {
+        val levels = RelationLevel.entries.filter { it.tier < 0 }
+        val outgoing = levels.associate { HeroId("target_${it.name}") to NativeRelationLevel(it) } +
+            (outside to NativeRelationLevel(unknownCode = -6)) +
+            (player to NativeRelationLevel(RelationLevel.FRIEND))
+        val npcRow = tick.heroes.last().copy(nativeSocial = NativeSocialSnapshot(outgoingLevels = outgoing))
+        val lines = mutableListOf<String>()
+        assertEquals(tick, tick.copy(heroes = listOf(tick.heroes.first(), npcRow)).auditNativeSocial(player) { lines.add(it) })
+        val fields = lines.single().split(' ')
+        val expected = levels.map { it.name }.sorted().joinToString(",") { "$it:1" }
+        assertTrue("negativeOutgoingLevels=[$expected]" in fields)
+        assertTrue("unknownOutgoingLevelCodes=[-6:1]" in fields)
+        assertTrue("oneWayLevels=0" in fields)
     }
 
     @Test

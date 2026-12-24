@@ -19,6 +19,7 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
     var oneWayLevels = 0
     val playerCodes = sortedMapOf<Int, Int>()
     val outgoingCodes = sortedMapOf<Int, Int>()
+    val negativeOutgoingLevels = sortedMapOf<String, Int>()
     val stageCodes = sortedMapOf<Int, Int>()
     val swornStages = sortedMapOf<String, Int>()
     var specialMaps = 0
@@ -45,6 +46,7 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
             if (levels.isEmpty()) emptyLevels++
             for ((partner, level) in levels) {
                 level.unknownCode?.let { outgoingCodes.merge(it, 1, Int::plus) }
+                level.level?.takeIf { it.tier < 0 }?.let { negativeOutgoingLevels.merge(it.name, 1, Int::plus) }
                 val reverse = byId[partner]?.nativeSocial?.outgoingLevels ?: continue
                 if (hero.heroId !in reverse) oneWayLevels++
             }
@@ -72,6 +74,7 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
             "unknownLevels" to playerCodes.values.sum() + outgoingCodes.values.sum(),
             "unknownPlayerLevelCodes" to playerCodes.histogram(),
             "unknownOutgoingLevelCodes" to outgoingCodes.histogram(),
+            "negativeOutgoingLevels" to negativeOutgoingLevels.histogram(),
             "unknownStages" to stageCodes.values.sum(),
             "unknownStageCodes" to stageCodes.histogram(),
             "specialMaps" to specialMaps,
