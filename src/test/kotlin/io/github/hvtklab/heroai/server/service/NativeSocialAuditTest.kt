@@ -1,0 +1,62 @@
+package io.github.hvtklab.heroai.server.service
+
+import io.github.hvtklab.heroai.contract.common.GameDate
+import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
+import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
+import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
+import io.github.hvtklab.heroai.contract.social.observation.NativeRelationStage
+import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class NativeSocialAuditTest {
+    private val player = HeroId("player")
+    private val npc = HeroId("npc")
+    private val outside = HeroId("outside")
+    private val tick = DayTickEvent(
+        GameDate(190, 3, 15),
+        listOf(HeroSnapshot(player, "Private player"), HeroSnapshot(npc, "Private hero")),
+    )
+
+    @Test
+    fun legacyTicksPassThroughWithoutAudit() {
+        assertSame(tick, tick.auditNativeSocial(player) { error(it) })
+    }
+
+    @Test
+    fun auditStripsNewFieldsAndCountsOnlyVerifiableDirections() {
+        val unknown = NativeRelationLevel(unknownCode = 0)
+        val observed = NativeSocialSnapshot(
+            playerRelationship = NativePlayerRelationship(
+                RelationType.LOVER, NativeRelationStage(unknownCode = 31), unknown,
+                NativePlayerMetrics(1, 2, 3, 4), -350,
+            ),
+            outgoingLevels = mapOf(player to unknown, outside to unknown),
+        )
+        val input = tick.copy(
+            heroes = listOf(
+                tick.heroes.first().copy(nativeSocial = NativeSocialSnapshot(
+                    outgoingLevels = emptyMap(), specialRelations = emptyMap(),
+                )),
+                tick.heroes.last().copy(nativeSocial = observed),
+            ),
+            referencedHeroNames = mapOf(outside to "Private name"),
+        )
+        val lines = mutableListOf<String>()
+        assertEquals(tick, input.auditNativeSocial(player) { lines.add(it) })
+        val line = lines.single()
+        assertFalse("Private" in line)
+        for (field in listOf(
+            "playerObservations=1", "legacyTypeDifferences=1", "totalVsSumDifferences=1",
+            "levelMaps=2", "emptyLevelMaps=1", "oneWayLevels=1", "unknownLevels=3",
+            "unknownStages=1", "specialMaps=1", "emptySpecialMaps=1", "referencedNames=1",
+        )) assertTrue(field in line.split(' '), line)
+    }
+}
