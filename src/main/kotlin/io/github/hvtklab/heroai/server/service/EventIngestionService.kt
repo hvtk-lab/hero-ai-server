@@ -117,6 +117,7 @@ class EventIngestionService(
         val batchStartNs = nanoTime()
         var loggedSlowDayTick = false
         var queuedInBatch = 0
+        val audits = mutableListOf<String>()
         val result = transactionRunner.inTransaction {
             val session = request.sessionEpoch?.let {
                 bridgeSessionDao.requireSession(it, request.campaignKey.value, log)
@@ -191,7 +192,8 @@ class EventIngestionService(
                         if (session != null && event.heroes.isNotEmpty()) {
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
-                        val outcome = handleDayTick(campaign, playerHeroId, event)
+                        val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
+                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -217,6 +219,7 @@ class EventIngestionService(
                 queuedCommands = queuedInBatch,
             )
         }
+        for (summary in audits) log.info("{} sessionEpoch={} batchSequence={}", summary, request.sessionEpoch, request.batchSequence)
         val batchTotalMs = nanosToMs(nanoTime() - batchStartNs)
         if (batchTotalMs >= slowThresholdMs && !loggedSlowDayTick) {
             slowLog(

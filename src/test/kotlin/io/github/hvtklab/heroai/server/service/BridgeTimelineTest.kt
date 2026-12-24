@@ -23,6 +23,8 @@ import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -59,6 +61,34 @@ class BridgeTimelineTest {
     private val partner = HeroId("partner")
     private val start = GameDate(190, 3, 15)
     private val later = start.copy(day = 19)
+
+    @Test
+    fun auditDoesNotPromoteObservedSpouseOrQueueACommandOnRetry() = runTest {
+        val directory = Files.createTempDirectory("audit-only").toFile()
+        try {
+            withDatabase(directory.resolve("memory.db").absolutePath) { db ->
+                val services = Services(db)
+                val key = services.session.syncSession(sync(1, start)).campaignKey
+                val roster = listOf(
+                    HeroSnapshot(hero, "Player"),
+                    HeroSnapshot(
+                        partner, "Partner", playerRelation = RelationType.SWORN_BOND,
+                        nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(hero to SpecialRelationType.SPOUSE)),
+                    ),
+                )
+                val batch = BridgeSendEventsRequest(
+                    campaignKey = key, events = listOf(DayTickEvent(start, roster)),
+                    sessionEpoch = 1, batchSequence = 1,
+                )
+                repeat(2) {
+                    assertEquals(EventIngestionResult.Accepted(1, 0), services.ingestion.ingest(batch))
+                }
+                assertEquals(RelationType.SWORN_BOND, db.relationshipDao().findActiveByCampaign(key.value).single().relationType)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 
     @Test
     fun nativePlayerCountersReplaceSeedAndSurviveReloadAndRewind() = runTest {
