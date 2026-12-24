@@ -38,7 +38,7 @@ class NativeSocialAuditTest {
                 RelationType.LOVER, NativeRelationStage(unknownCode = 31), unknown,
                 NativePlayerMetrics(1, 2, 3, 4), -350,
             ),
-            outgoingLevels = mapOf(player to unknown, outside to unknown),
+            outgoingLevels = mapOf(player to unknown, outside to NativeRelationLevel(unknownCode = -5)),
         )
         val input = tick.copy(
             heroes = listOf(
@@ -56,7 +56,8 @@ class NativeSocialAuditTest {
         for (field in listOf(
             "playerObservations=1", "legacyTypeDifferences=1", "totalVsSumDifferences=1",
             "levelMaps=2", "emptyLevelMaps=1", "oneWayLevels=1", "unknownLevels=3",
-            "unknownStages=1", "specialMaps=1", "emptySpecialMaps=1", "referencedNames=1",
+            "unknownPlayerLevelCodes=[0:1]", "unknownOutgoingLevelCodes=[-5:1,0:1]",
+            "unknownStageCodes=[31:1]", "unknownStages=1", "specialMaps=1", "emptySpecialMaps=1", "referencedNames=1",
         )) assertTrue(field in line.split(' '), line)
     }
 }
