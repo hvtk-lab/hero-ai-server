@@ -21,10 +21,14 @@ class HistoricalRelationSeeder {
     ): List<Relationship> {
         val working = existingRelationships.toMutableMap()
         val seededPairs = linkedSetOf<HeroPair>()
+        val liveHeroIds = heroes.mapTo(hashSetOf()) { it.heroId }
 
         for (hero in heroes) {
             hero.nativeSocial?.specialRelations?.forEach { (otherId, specialRole) ->
                 if (otherId == hero.heroId) return@forEach
+                // Deceased historical partners (absent from live roster) are recorded as ENDED/PARTNER_DIED
+                // in special_relations rather than seeded as active bonds in relationships.
+                if (!specialRole.isBloodRelative && otherId !in liveHeroIds) return@forEach
                 val pair = HeroPair.of(hero.heroId, otherId)
                 val current = working[pair] ?: Relationship(pair = pair)
                 val updated = applyNativeRelation(current, specialRole.toServerRelationType(), gameDay)

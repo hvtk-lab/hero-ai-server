@@ -92,7 +92,7 @@ class ProposalDecisionHandlerTest {
             monthIndex = 2000,
         )
 
-        for (type in listOf(RelationType.LOVER, RelationType.SPOUSE)) {
+        for (type in listOf(RelationType.BELOVED, RelationType.LOVER, RelationType.SPOUSE)) {
             val result = accept(ProposalKind.SWORN, type)
             assertTrue(result.commands.isEmpty(), "SWORN must not overwrite $type")
             assertTrue(result.updatedRelationships.isEmpty(), "SWORN must not update $type")
@@ -103,5 +103,68 @@ class ProposalDecisionHandlerTest {
             assertTrue(result.commands.isEmpty(), "$kind must not overwrite SWORN_BOND")
             assertTrue(result.updatedRelationships.isEmpty(), "$kind must not update SWORN_BOND")
         }
+    }
+
+    @Test
+    fun confessAndMarryAcceptOmitDoubleBonusAndAllowWidowedNpcWithDeadSpouseRow() {
+        var seq = 0
+        val processor = PlayerDecisionProcessor(
+            random = Random(1),
+            nextCommandId = { CommandId("cmd-${++seq}") },
+        )
+        val player = HeroId("WJ10028")
+        val wuGuotai = HeroId("WJ10039")
+        val sunJianDead = HeroId("WJ10038")
+        val playerPair = HeroPair.of(player, wuGuotai)
+        val deadSpousePair = HeroPair.of(sunJianDead, wuGuotai)
+        val liveRoster = setOf(player, wuGuotai)
+
+        val confessResult = processor.process(
+            context = PendingChoiceContext.Proposal(
+                commandId = CommandId("cmd_confess"),
+                kind = ProposalKind.CONFESS,
+                npcId = wuGuotai,
+                npcName = "Wu Guotai",
+                effectivePoints = 900,
+                totalCompat = 24,
+            ),
+            choiceIndex = 0,
+            playerHeroId = player,
+            relationships = mapOf(
+                deadSpousePair to Relationship(deadSpousePair, RelationType.SPOUSE, RelationMetrics(favor = 1100)),
+                playerPair to Relationship(playerPair, RelationType.FRIEND, RelationMetrics(favor = 900)),
+            ),
+            gameDay = 72710,
+            monthIndex = 2345,
+            liveHeroIds = liveRoster,
+        )
+        assertEquals(RelationType.BELOVED, confessResult.updatedRelationships.single().type)
+        assertEquals(900, confessResult.updatedRelationships.single().metrics.total)
+        assertTrue(confessResult.commands.filterIsInstance<AdjustRelationMetricsCommand>().isEmpty())
+        assertEquals(BondType.BELOVED, confessResult.commands.filterIsInstance<SetRelationCommand>().single().relation)
+
+        val marryResult = processor.process(
+            context = PendingChoiceContext.Proposal(
+                commandId = CommandId("cmd_marry"),
+                kind = ProposalKind.MARRY,
+                npcId = wuGuotai,
+                npcName = "Wu Guotai",
+                effectivePoints = 1200,
+                totalCompat = 28,
+            ),
+            choiceIndex = 0,
+            playerHeroId = player,
+            relationships = mapOf(
+                deadSpousePair to Relationship(deadSpousePair, RelationType.SPOUSE, RelationMetrics(favor = 1100)),
+                playerPair to Relationship(playerPair, RelationType.BELOVED, RelationMetrics(favor = 1200)),
+            ),
+            gameDay = 72740,
+            monthIndex = 2346,
+            liveHeroIds = liveRoster,
+        )
+        assertEquals(RelationType.SPOUSE, marryResult.updatedRelationships.single().type)
+        assertEquals(1200, marryResult.updatedRelationships.single().metrics.total)
+        assertTrue(marryResult.commands.filterIsInstance<AdjustRelationMetricsCommand>().isEmpty())
+        assertEquals(BondType.SPOUSE, marryResult.commands.filterIsInstance<SetRelationCommand>().single().relation)
     }
 }

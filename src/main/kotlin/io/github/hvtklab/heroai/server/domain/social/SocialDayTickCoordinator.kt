@@ -63,9 +63,10 @@ internal class SocialDayTickCoordinator(
         fun process(
             player: HeroId,
             existing: Map<HeroPair, Relationship>,
-            pendingPairs: Set<HeroPair>,
+            pendingMetricPairs: Set<HeroPair>,
             activeChoices: List<PendingChoiceContext>,
             markedCrushes: Set<HeroId> = emptySet(),
+            pendingBondPairs: Set<HeroPair> = emptySet(),
         ): SocialDayDiff {
             val bonds = existing.toMutableMap()
             val changes = mutableListOf<SocialChange>()
@@ -75,9 +76,9 @@ internal class SocialDayTickCoordinator(
                     seeder.seed(event.heroes, existing, day).associateByTo(synced) { it.pair }
                     bonds.putAll(synced)
                 }
-                // The game may have sampled the roster before applying an unacknowledged delta.
-                for (bond in nativePlayerBonds(event.heroes, player, bonds)) {
-                    if (bond.pair !in pendingPairs) synced[bond.pair] = bond
+                // The game may have sampled the roster before applying an unacknowledged metric or bond command.
+                for (bond in nativePlayerBonds(event.heroes, player, bonds, pendingMetricPairs, pendingBondPairs)) {
+                    synced[bond.pair] = bond
                 }
                 if (synced.isNotEmpty()) {
                     bonds.putAll(synced)

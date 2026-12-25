@@ -38,7 +38,8 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
         if (relationship.type == RelationType.BELOVED ||
             relationship.type == RelationType.LOVER ||
             relationship.type == RelationType.SPOUSE ||
-            MilestoneEligibility.isNativeLover(heroA, heroB, playerHeroId)
+            MilestoneEligibility.isNativeLover(heroA, heroB, playerHeroId) ||
+            MilestoneEligibility.areAlreadyNativeSwornOrSpouse(heroA, heroB, playerHeroId)
         ) {
             log.debug(
                 DiagLog.line(

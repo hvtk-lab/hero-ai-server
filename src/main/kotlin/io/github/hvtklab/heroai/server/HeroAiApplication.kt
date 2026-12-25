@@ -34,6 +34,7 @@ fun main(args: Array<String>) {
         transactionRunner = transactionRunner,
         pendingChoiceDao = database.pendingChoiceDao(),
         bridgeSessionDao = database.bridgeSessionDao(),
+        specialRelationDao = database.specialRelationDao(),
     )
     val socialSettingsStore = SocialSettingsStore()
     val eventIngestionService = EventIngestionService(
@@ -49,6 +50,7 @@ fun main(args: Array<String>) {
         pendingChoiceDao = database.pendingChoiceDao(),
         bridgeSessionDao = database.bridgeSessionDao(),
         playerCrushDao = database.playerCrushDao(),
+        specialRelationDao = database.specialRelationDao(),
     )
     val commandQueueService = CommandQueueService(
         pendingCommandDao = database.pendingCommandDao(),

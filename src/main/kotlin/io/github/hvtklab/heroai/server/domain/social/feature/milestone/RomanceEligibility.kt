@@ -57,7 +57,7 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
             return false
         }
 
-        if (!MilestoneEligibility.partnersAvailable(heroA, heroB, playerHeroId, working)) {
+        if (!MilestoneEligibility.partnersAvailable(heroA, heroB, playerHeroId, working, heroById.keys)) {
             logBlocked(round, "ROMANCE", "partner_unavailable", relationship, involvesPlayer, effPts, totalCompat)
             return false
         }
