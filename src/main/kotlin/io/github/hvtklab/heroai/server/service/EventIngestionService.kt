@@ -193,7 +193,7 @@ class EventIngestionService(
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
                         val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
-                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick)
+                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -301,6 +301,8 @@ class EventIngestionService(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: DayTickEvent,
+        rawEvent: DayTickEvent,
+        audits: MutableList<String>,
     ): DayTickOutcome {
         val tickStartNs = nanoTime()
         val gameDay = event.date.gameDay
@@ -326,6 +328,14 @@ class EventIngestionService(
             playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
         } else emptySet()
         val afterLoadNs = nanoTime()
+        if (tick.needsAllBonds || tick.hasRoster) {
+            rawEvent.reconcileNativeSocialShadow(
+                playerId = playerHeroId,
+                existing = existing,
+                includesNpcPairs = tick.needsAllBonds,
+                report = { audits.add(it) },
+            )
+        }
 
         val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices, markedCrushes)
         val afterEvalNs = nanoTime()
