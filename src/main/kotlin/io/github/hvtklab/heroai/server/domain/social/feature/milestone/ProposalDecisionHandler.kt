@@ -90,7 +90,8 @@ internal class ProposalDecisionHandler(
         }
 
         val (nextType, favorBonus, category) = when (context.kind) {
-            ProposalKind.SWORN -> Triple(RelationType.SWORN_BOND, SWORN_ACCEPT_FAVOR, MemoryCategory.MILESTONE)
+            // Native sworn ceremony (RelationUp event 1903005) already adds +100 and floors the bond at 700.
+            ProposalKind.SWORN -> Triple(RelationType.SWORN_BOND, 0, MemoryCategory.MILESTONE)
             ProposalKind.MARRY -> Triple(RelationType.SPOUSE, MARRY_ACCEPT_FAVOR, MemoryCategory.ROMANCE)
             ProposalKind.CONFESS -> Triple(RelationType.LOVER, CONFESS_ACCEPT_FAVOR, MemoryCategory.ROMANCE)
         }
@@ -127,11 +128,13 @@ internal class ProposalDecisionHandler(
             lastInteractionDay = gameDay,
         )
 
-        commands += AdjustRelationMetricsCommand(
-            commandId = nextCommandId(),
-            pair = pair,
-            delta = RelationMetrics(favor = favorBonus),
-        )
+        if (favorBonus != 0) {
+            commands += AdjustRelationMetricsCommand(
+                commandId = nextCommandId(),
+                pair = pair,
+                delta = RelationMetrics(favor = favorBonus),
+            )
+        }
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = pair,
@@ -251,7 +254,6 @@ internal class ProposalDecisionHandler(
     }
 
     private companion object {
-        const val SWORN_ACCEPT_FAVOR = 100
         const val MARRY_ACCEPT_FAVOR = 120
         const val CONFESS_ACCEPT_FAVOR = 80
     }
