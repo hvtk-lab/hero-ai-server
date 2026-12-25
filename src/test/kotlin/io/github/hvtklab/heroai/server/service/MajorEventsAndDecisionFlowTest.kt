@@ -11,6 +11,7 @@ import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
@@ -153,7 +154,7 @@ class MajorEventsAndDecisionFlowTest {
 
             val afterCommands = commandQueueService.poll(sync.campaignKey).commands
             val setRel = afterCommands.filterIsInstance<SetRelationCommand>().single()
-            assertEquals(SpecialRelationType.SWORN_BOND, setRel.relation)
+            assertEquals(BondType.SWORN_BOND, setRel.relation)
 
             // Rewind before the seeding day: historicalSeeded resets so next tick re-seeds native relations
             sessionService.syncSession(

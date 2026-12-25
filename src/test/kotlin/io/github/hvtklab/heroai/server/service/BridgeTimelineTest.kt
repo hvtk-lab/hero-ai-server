@@ -20,6 +20,7 @@ import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.server.domain.social.model.RelationType
@@ -378,7 +379,7 @@ class BridgeTimelineTest {
             withDatabase(path) { db ->
                 val command = Services(db).queue.poll(key).commands.single()
                 assertEquals(CommandId("legacy"), command.commandId)
-                assertEquals(SpecialRelationType.SWORN_BOND, (command as io.github.hvtklab.heroai.contract.command.SetRelationCommand).relation)
+                assertEquals(BondType.SWORN_BOND, (command as io.github.hvtklab.heroai.contract.command.SetRelationCommand).relation)
                 db.pendingCommandDao().markAcked(key.value, listOf("legacy"))
             }
             withDatabase(path) { db -> assertTrue(Services(db).queue.poll(key).commands.isEmpty()) }

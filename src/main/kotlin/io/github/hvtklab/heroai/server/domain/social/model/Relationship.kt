@@ -89,11 +89,11 @@ internal object FriendshipStages {
         nextCommandId: () -> CommandId,
     ): SetRelationCommand? {
         if (updated.type == previous.type) return null
-        val special = updated.type.toSpecialRelationTypeOrNull() ?: return null
+        val bond = updated.type.toBondTypeOrNull() ?: return null
         return SetRelationCommand(
             commandId = nextCommandId(),
             pair = updated.pair,
-            relation = special,
+            relation = bond,
         )
     }
 }

@@ -6,7 +6,7 @@ import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
@@ -356,14 +356,14 @@ internal class LoveRivalDecisionHandler(
         commands: MutableList<ServerCommand>,
     ): Relationship {
         val nextType = if (context.isMarriage) RelationType.SPOUSE else RelationType.LOVER
-        val nextSpecial = if (context.isMarriage) SpecialRelationType.SPOUSE else SpecialRelationType.LOVER
+        val nextBond = if (context.isMarriage) BondType.SPOUSE else BondType.LOVER
         val updatedMetrics = if (context.isMarriage) {
             val deficit = BondRules.MILESTONE_POINTS - suitorCrushRel.metrics.total
             if (deficit > 0) suitorCrushRel.metrics.copy(favor = suitorCrushRel.metrics.favor + deficit) else suitorCrushRel.metrics
         } else {
             suitorCrushRel.metrics.copy(favor = suitorCrushRel.metrics.favor + BondRules.CONFESSION_FAVOR_BONUS)
         }
-        commands += SetRelationCommand(nextCommandId(), suitorCrushRel.pair, nextSpecial)
+        commands += SetRelationCommand(nextCommandId(), suitorCrushRel.pair, nextBond)
         commands += ShowNotificationCommand(
             commandId = nextCommandId(),
             title = LocalizedText(

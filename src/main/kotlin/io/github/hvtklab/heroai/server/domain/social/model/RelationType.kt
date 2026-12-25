@@ -1,5 +1,6 @@
 package io.github.hvtklab.heroai.server.domain.social.model
 
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
@@ -46,6 +47,23 @@ internal fun RelationType.toSpecialRelationTypeOrNull(): SpecialRelationType? = 
     RelationType.BELOVED -> SpecialRelationType.BELOVED
     RelationType.LOVER -> SpecialRelationType.LOVER
     RelationType.SPOUSE -> SpecialRelationType.SPOUSE
+    RelationType.HOSTILE,
+    RelationType.STRANGER,
+    RelationType.ACQUAINTED,
+    RelationType.FRIEND,
+    -> null
+}
+
+internal fun RelationType.toBondTypeOrNull(): BondType? = when (this) {
+    RelationType.SWORN_BOND -> BondType.SWORN_BOND
+    RelationType.BELOVED -> BondType.BELOVED
+    RelationType.LOVER -> BondType.LOVER
+    RelationType.SPOUSE -> BondType.SPOUSE
+    RelationType.FATHER,
+    RelationType.MOTHER,
+    RelationType.CHILDREN,
+    RelationType.BROTHER,
+    RelationType.SISTER,
     RelationType.HOSTILE,
     RelationType.STRANGER,
     RelationType.ACQUAINTED,

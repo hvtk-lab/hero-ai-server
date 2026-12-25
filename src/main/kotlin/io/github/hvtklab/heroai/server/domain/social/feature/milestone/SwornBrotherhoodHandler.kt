@@ -5,7 +5,7 @@ import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -213,7 +213,7 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = updated.pair,
-            relation = SpecialRelationType.SWORN_BOND,
+            relation = BondType.SWORN_BOND,
         )
         commands += ShowNotificationCommand(
             commandId = nextCommandId(),

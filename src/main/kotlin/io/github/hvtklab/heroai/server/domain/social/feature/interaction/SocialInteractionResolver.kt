@@ -161,7 +161,7 @@ internal class SocialInteractionResolver(
     ): SocialInteractionOutcome {
         var gain = random.nextInt(MIN_BASE_HARMONY_GAIN, MAX_BASE_HARMONY_GAIN_EXCLUSIVE) +
             (totalCompat / 4).coerceIn(-10, 15)
-        if (relationship.type == RelationType.LOVER) {
+        if (relationship.type == RelationType.BELOVED || relationship.type == RelationType.LOVER) {
             gain = (gain * COURTING_GAIN_MULTIPLIER).roundToInt()
         }
         gain = maxOf(MIN_FINAL_HARMONY_GAIN, gain)

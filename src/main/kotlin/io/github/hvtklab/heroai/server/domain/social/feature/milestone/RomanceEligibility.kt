@@ -6,9 +6,9 @@ import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroGender
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.server.domain.social.model.RelationType
-import io.github.hvtklab.heroai.server.domain.social.model.toSpecialRelationTypeOrNull
+import io.github.hvtklab.heroai.server.domain.social.model.toBondTypeOrNull
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -280,7 +280,7 @@ internal sealed class RomanceHandler(private val nextType: RelationType) {
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = updated.pair,
-            relation = nextType.toSpecialRelationTypeOrNull() ?: SpecialRelationType.LOVER,
+            relation = nextType.toBondTypeOrNull() ?: BondType.LOVER,
         )
         commands += ShowNotificationCommand(
             commandId = nextCommandId(),
