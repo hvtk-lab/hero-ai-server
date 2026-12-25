@@ -7,8 +7,8 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -92,7 +92,7 @@ class DailySocialConflictTest {
         val calmB = HeroSnapshot(heroId = HeroId("hero_b"), name = "B", traits = listOf("Humble"))
         val swornRel = Relationship(
             pair = pair,
-            type = RelationType.SWORN_BOND,
+            specialRole = SpecialRelationType.SWORN_BOND,
             metrics = RelationMetrics(favor = 1500),
         )
 
@@ -113,7 +113,7 @@ class DailySocialConflictTest {
         )
 
         // Rival (+15%) + proud (+4%) + hotTempered (+4%) + low compat (-10 -> base 26%) = 49%
-        val rivalRel = Relationship(pair = pair, type = RelationType.HOSTILE)
+        val rivalRel = Relationship(pair = pair, metrics = RelationMetrics(favor = -350))
         assertEquals(
             49,
             processor.computeArgueChance(proudA, hotB, rivalRel, totalCompat = -10),
@@ -152,7 +152,7 @@ class DailySocialConflictTest {
         val existing = mapOf(
             pair to Relationship(
                 pair = pair,
-                type = RelationType.SWORN_BOND,
+                specialRole = SpecialRelationType.SWORN_BOND,
                 metrics = RelationMetrics(favor = 1500),
                 compatibility = DynamicCompatibility(battle = 15, social = 6),
             ),

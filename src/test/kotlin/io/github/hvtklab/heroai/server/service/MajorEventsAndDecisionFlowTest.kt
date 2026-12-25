@@ -16,7 +16,6 @@ import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
@@ -120,7 +119,7 @@ class MajorEventsAndDecisionFlowTest {
                 HeroPair.of(playerId, guanyu.heroId).heroA.value,
                 HeroPair.of(playerId, guanyu.heroId).heroB.value,
             )
-            assertEquals(RelationType.SWORN_BOND, swornSeeded?.relationType)
+            assertEquals(SpecialRelationType.SWORN_BOND, swornSeeded?.specialRole)
 
             val polled = commandQueueService.poll(sync.campaignKey)
             val prompt = polled.commands.filterIsInstance<PromptPlayerChoiceCommand>().single()
@@ -150,7 +149,7 @@ class MajorEventsAndDecisionFlowTest {
                 zhaoPair.heroA.value,
                 zhaoPair.heroB.value,
             )
-            assertEquals(RelationType.SWORN_BOND, zhaoRel?.relationType)
+            assertEquals(SpecialRelationType.SWORN_BOND, zhaoRel?.specialRole)
 
             val afterCommands = commandQueueService.poll(sync.campaignKey).commands
             val setRel = afterCommands.filterIsInstance<SetRelationCommand>().single()
@@ -175,7 +174,7 @@ class MajorEventsAndDecisionFlowTest {
                 HeroPair.of(playerId, guanyu.heroId).heroA.value,
                 HeroPair.of(playerId, guanyu.heroId).heroB.value,
             )
-            assertEquals(RelationType.SWORN_BOND, reseeded?.relationType)
+            assertEquals(SpecialRelationType.SWORN_BOND, reseeded?.specialRole)
         } finally {
             db.close()
             tempDir.deleteRecursively()

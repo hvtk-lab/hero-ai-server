@@ -3,7 +3,7 @@ package io.github.hvtklab.heroai.server.domain.social.feature.interaction
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.common.random.RandomSampling
@@ -150,19 +150,20 @@ class DailySocialProcessor(
 
             val pair = HeroPair.of(heroA.heroId, heroB.heroId)
             val relationship = existingRelationships[pair]
-            val relationType = relationship?.type ?: RelationType.STRANGER
+            val specialRole = relationship?.specialRole
             val compatibility = PairCompatibility(
                 base = CompatibilityCalculator.evaluate(heroA, heroB),
                 dynamic = relationship?.compatibility ?: DynamicCompatibility(),
             )
-            val points = maxOf(relationship?.metrics?.total ?: 0, 0)
-            val weight = computeCandidateWeight(
+            val points = maxOf(relationship?.stanceOf(heroA.heroId)?.total ?: 0, 0)
+            val baseWeight = computeCandidateWeight(
                 points = points,
                 totalCompat = compatibility.total,
-                isCourting = relationType == RelationType.LOVER,
+                isCourting = specialRole == SpecialRelationType.BELOVED || specialRole == SpecialRelationType.LOVER,
                 sameCity = heroA.cityId != null && heroA.cityId == heroB.cityId,
                 sameFaction = heroA.factionId != null && heroA.factionId == heroB.factionId,
             )
+            val weight = if (relationship?.isHostile == true) baseWeight * HOSTILE_WEIGHT_MULTIPLIER else baseWeight
 
             choices += WeightedChoice(value = heroB, weight = weight)
         }
@@ -172,5 +173,6 @@ class DailySocialProcessor(
     companion object {
         const val SAME_CITY_WEIGHT_MULTIPLIER = 1.5
         const val SAME_FACTION_WEIGHT_MULTIPLIER = 1.35
+        const val HOSTILE_WEIGHT_MULTIPLIER = 0.35
     }
 }

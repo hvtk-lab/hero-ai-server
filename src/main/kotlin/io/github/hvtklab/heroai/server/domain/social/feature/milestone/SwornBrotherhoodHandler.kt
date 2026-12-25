@@ -6,7 +6,9 @@ import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.BondType
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
+import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
@@ -35,9 +37,9 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
         val effPts = MilestoneEligibility.effectivePoints(relationship, heroA, heroB, playerHeroId)
         val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
         val involvesPlayer = playerPartner != null
-        if (relationship.type == RelationType.BELOVED ||
-            relationship.type == RelationType.LOVER ||
-            relationship.type == RelationType.SPOUSE ||
+        if (relationship.specialRole == SpecialRelationType.BELOVED ||
+            relationship.specialRole == SpecialRelationType.LOVER ||
+            relationship.specialRole == SpecialRelationType.SPOUSE ||
             MilestoneEligibility.isNativeLover(heroA, heroB, playerHeroId) ||
             MilestoneEligibility.areAlreadyNativeSwornOrSpouse(heroA, heroB, playerHeroId)
         ) {
@@ -199,16 +201,17 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
             return false
         }
 
-        val newMetrics = if (relationship.metrics.total < BondRules.MILESTONE_POINTS) {
-            relationship.metrics.copy(
-                favor = relationship.metrics.favor + (BondRules.MILESTONE_POINTS - relationship.metrics.total),
+        fun floorSworn(stance: DirectionalStance): DirectionalStance {
+            val deficit = (BondRules.MILESTONE_POINTS - stance.total).coerceAtLeast(0)
+            return DirectionalStance(
+                metrics = stance.metrics.copy(favor = stance.metrics.favor + deficit),
+                stage = SpecialRelationType.SWORN_BOND.defaultStage(),
             )
-        } else {
-            relationship.metrics
         }
         val updated = relationship.copy(
-            type = RelationType.SWORN_BOND,
-            metrics = newMetrics,
+            specialRole = SpecialRelationType.SWORN_BOND,
+            aToB = floorSworn(relationship.aToB),
+            bToA = floorSworn(relationship.bToA),
             lastInteractionDay = gameDay,
         )
         commands += SetRelationCommand(

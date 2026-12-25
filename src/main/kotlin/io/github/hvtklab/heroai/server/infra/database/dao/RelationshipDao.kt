@@ -34,7 +34,7 @@ interface RelationshipDao {
     ): RelationshipEntity?
 
     /**
-     * Loads the latest non-reverted snapshot per pair for a campaign, sorted by total relation points.
+     * Loads the latest non-reverted snapshot per pair for a campaign, sorted by highest directional total.
      *
      * Complexity: Time `O(R_c log R_c)`, Space `O(R_c)` due to grouping and sorting `R_c` active campaign rows.
      */
@@ -52,13 +52,15 @@ interface RelationshipDao {
             "AND r.hero_b_id = latest.hero_b_id " +
             "AND r.game_day = latest.max_game_day " +
             "AND r.is_reverted = 0 " +
-            "ORDER BY (r.favor + r.respect + r.gratitude + r.approval) DESC, r.hero_a_id ASC, r.hero_b_id ASC " +
+            "ORDER BY MAX(r.favor + r.respect + r.gratitude + r.approval, " +
+            "             r.favor_b_to_a + r.respect_b_to_a + r.gratitude_b_to_a + r.approval_b_to_a) DESC, " +
+            "r.hero_a_id ASC, r.hero_b_id ASC " +
             "LIMIT :limit",
     )
     suspend fun findActiveByCampaign(campaignKey: String, limit: Int = -1, participant: String? = null): List<RelationshipEntity>
 
     /**
-     * Loads the latest non-reverted non-`STRANGER` snapshot per pair involving [heroId],
+     * Loads the latest non-reverted known (non-stranger) snapshot per pair involving [heroId],
      * sorted by total relation points descending.
      *
      * Complexity: Time `O(R_c log R_c)`, Space `O(R_h)` due to grouping campaign rows and sorting [heroId] rows.
@@ -77,8 +79,16 @@ interface RelationshipDao {
             "AND r.hero_b_id = latest.hero_b_id " +
             "AND r.game_day = latest.max_game_day " +
             "AND r.is_reverted = 0 " +
-            "WHERE r.relation_type != 'STRANGER' " +
-            "ORDER BY (r.favor + r.respect + r.gratitude + r.approval) DESC, r.hero_a_id ASC, r.hero_b_id ASC",
+            "WHERE r.special_role IS NOT NULL " +
+            "OR r.stage_a_to_b != 'NONE' " +
+            "OR r.stage_b_to_a != 'NONE' " +
+            "OR (r.favor + r.respect + r.gratitude + r.approval) >= 100 " +
+            "OR (r.favor + r.respect + r.gratitude + r.approval) <= -50 " +
+            "OR (r.favor_b_to_a + r.respect_b_to_a + r.gratitude_b_to_a + r.approval_b_to_a) >= 100 " +
+            "OR (r.favor_b_to_a + r.respect_b_to_a + r.gratitude_b_to_a + r.approval_b_to_a) <= -50 " +
+            "ORDER BY MAX(r.favor + r.respect + r.gratitude + r.approval, " +
+            "             r.favor_b_to_a + r.respect_b_to_a + r.gratitude_b_to_a + r.approval_b_to_a) DESC, " +
+            "r.hero_a_id ASC, r.hero_b_id ASC",
     )
     suspend fun findActiveByHero(campaignKey: String, heroId: String): List<RelationshipEntity>
 

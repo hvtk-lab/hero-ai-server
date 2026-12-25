@@ -6,11 +6,15 @@ import io.github.hvtklab.heroai.contract.common.i18n.LocalizedParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.CityId
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 
 internal object JournalMessages {
     private enum class Template(val key: String) {
         CONFLICT("conflict"),
         HARMONY("harmony"),
+        FRIENDSHIP_PROMOTED("friendship_promoted"),
+        HOSTILITY_ESCALATED("hostility_escalated"),
+        RECONCILIATION("reconciliation"),
         BATTLE_WON("battle_won"),
         BATTLE_LOST("battle_lost"),
         SWORN("sworn"),
@@ -38,6 +42,28 @@ internal object JournalMessages {
     fun harmony(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
         Template.HARMONY, "${first.fallbackName} and ${second.fallbackName} socialized harmoniously (+$favorDelta).",
         "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
+    )
+
+    fun friendshipPromoted(actor: HeroParam, target: HeroParam, level: RelationLevel) = text(
+        Template.FRIENDSHIP_PROMOTED,
+        "${actor.fallbackName} came to regard ${target.fallbackName} as a ${formatLevelLabel(level)}.",
+        "actor" to actor,
+        "target" to target,
+    )
+
+    fun hostilityEscalated(actor: HeroParam, target: HeroParam, level: RelationLevel, favorDelta: Int) = text(
+        Template.HOSTILITY_ESCALATED,
+        "After a heated disagreement ($favorDelta), ${actor.fallbackName}'s resentment toward ${target.fallbackName} deepened to ${formatLevelLabel(level)}.",
+        "actor" to actor,
+        "target" to target,
+        "delta" to TextParam(favorDelta.toString()),
+    )
+
+    fun reconciliation(actor: HeroParam, target: HeroParam, level: RelationLevel) = text(
+        Template.RECONCILIATION,
+        "${actor.fallbackName} eased past grievances with ${target.fallbackName} (${formatLevelLabel(level)}).",
+        "actor" to actor,
+        "target" to target,
     )
 
     fun battle(won: Boolean, heroCount: Int, cityId: CityId?, cityName: String): LocalizedText {
@@ -109,6 +135,11 @@ internal object JournalMessages {
         Template.RIVAL_REJECTED, "You rejected ${suitor.fallbackName}'s pursuit of ${crush.fallbackName}.",
         "suitor" to suitor, "crush" to crush,
     )
+
+    private fun formatLevelLabel(level: RelationLevel): String =
+        level.name.lowercase().split('_').joinToString(" ") { word ->
+            word.replaceFirstChar { it.uppercaseChar() }
+        }
 
     private fun text(template: Template, fallback: String, vararg params: Pair<String, LocalizedParam>) =
         LocalizedText("journal.${template.key}", params.toMap(), fallback)

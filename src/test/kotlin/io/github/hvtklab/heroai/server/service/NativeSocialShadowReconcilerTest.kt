@@ -8,7 +8,6 @@ import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
@@ -40,9 +39,9 @@ class NativeSocialShadowReconcilerTest {
             ),
         )
         val existing = mapOf(
-            HeroPair.of(sunJianDead, wuGuotai) to Relationship(HeroPair.of(sunJianDead, wuGuotai), RelationType.SPOUSE),
-            HeroPair.of(sunJianDead, wuYi) to Relationship(HeroPair.of(sunJianDead, wuYi), RelationType.SPOUSE),
-            HeroPair.of(player, zhouYu) to Relationship(HeroPair.of(player, zhouYu), RelationType.SWORN_BOND),
+            HeroPair.of(sunJianDead, wuGuotai) to Relationship(HeroPair.of(sunJianDead, wuGuotai), specialRole = SpecialRelationType.SPOUSE),
+            HeroPair.of(sunJianDead, wuYi) to Relationship(HeroPair.of(sunJianDead, wuYi), specialRole = SpecialRelationType.SPOUSE),
+            HeroPair.of(player, zhouYu) to Relationship(HeroPair.of(player, zhouYu), specialRole = SpecialRelationType.SWORN_BOND),
         )
         val lines = mutableListOf<String>()
         tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = true) { lines.add(it) }
@@ -78,8 +77,8 @@ class NativeSocialShadowReconcilerTest {
             ),
         )
         val existing = mapOf(
-            HeroPair.of(sunJianDead, wuGuotai) to Relationship(HeroPair.of(sunJianDead, wuGuotai), RelationType.SPOUSE),
-            HeroPair.of(sunJianDead, wuYi) to Relationship(HeroPair.of(sunJianDead, wuYi), RelationType.SPOUSE),
+            HeroPair.of(sunJianDead, wuGuotai) to Relationship(HeroPair.of(sunJianDead, wuGuotai), specialRole = SpecialRelationType.SPOUSE),
+            HeroPair.of(sunJianDead, wuYi) to Relationship(HeroPair.of(sunJianDead, wuYi), specialRole = SpecialRelationType.SPOUSE),
         )
         val lines = mutableListOf<String>()
         tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = true) { lines.add(it) }
@@ -137,18 +136,16 @@ class NativeSocialShadowReconcilerTest {
         )
         val existing = mapOf(
             HeroPair.of(player, wuGuotai) to Relationship(
-                HeroPair.of(player, wuGuotai),
-                RelationType.FRIEND,
-                RelationMetrics(favor = 400),
+                pair = HeroPair.of(player, wuGuotai),
+                metrics = RelationMetrics(favor = 400),
             ),
             HeroPair.of(zhouYu, wuYi) to Relationship(
-                HeroPair.of(zhouYu, wuYi),
-                RelationType.FRIEND,
-                RelationMetrics(favor = 300),
+                pair = HeroPair.of(zhouYu, wuYi),
+                metrics = RelationMetrics(favor = 300),
             ),
             HeroPair.of(wuGuotai, wuYi) to Relationship(
-                HeroPair.of(wuGuotai, wuYi),
-                RelationType.SWORN_BOND,
+                pair = HeroPair.of(wuGuotai, wuYi),
+                specialRole = SpecialRelationType.SWORN_BOND,
             ),
         )
         val lines = mutableListOf<String>()
@@ -189,7 +186,7 @@ class NativeSocialShadowReconcilerTest {
                 },
         )
         val existing = mapOf(
-            HeroPair.of(npcIds[0], npcIds[1]) to Relationship(HeroPair.of(npcIds[0], npcIds[1]), RelationType.SPOUSE),
+            HeroPair.of(npcIds[0], npcIds[1]) to Relationship(HeroPair.of(npcIds[0], npcIds[1]), specialRole = SpecialRelationType.SPOUSE),
         )
         val lines = mutableListOf<String>()
         tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = false, maxDetails = 5) { lines.add(it) }

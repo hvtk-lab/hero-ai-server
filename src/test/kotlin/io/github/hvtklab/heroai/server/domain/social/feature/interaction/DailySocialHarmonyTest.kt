@@ -7,8 +7,9 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
@@ -48,7 +49,7 @@ class DailySocialHarmonyTest {
         val existing = mapOf(
             pair to Relationship(
                 pair = pair,
-                type = RelationType.FRIEND,
+                specialRole = SpecialRelationType.SWORN_BOND,
                 metrics = RelationMetrics(favor = 1390),
                 compatibility = DynamicCompatibility(social = 5),
             ),
@@ -63,8 +64,8 @@ class DailySocialHarmonyTest {
         assertEquals(1, outcomes.size)
         val outcome = outcomes.single()
         assertEquals(SocialInteractionKind.HARMONY, outcome.kind)
-        assertTrue(outcome.delta.favor >= 6)
-        assertEquals(1390 + outcome.delta.favor, outcome.updated.metrics.total)
+        assertTrue(outcome.delta.favor >= 4)
+        assertEquals(1390 + outcome.delta.total, outcome.updated.metrics.total)
         assertEquals(DynamicCompatibility.MAX_SOCIAL, outcome.updated.compatibility.social)
         assertEquals(MemoryCategory.SOCIAL, outcome.memoryCategory)
         assertTrue(outcome.commands.isEmpty())
@@ -81,7 +82,7 @@ class DailySocialHarmonyTest {
         val existing = mapOf(
             pair to Relationship(
                 pair = pair,
-                type = RelationType.LOVER,
+                specialRole = SpecialRelationType.LOVER,
                 metrics = RelationMetrics(favor = 1850),
             ),
         )

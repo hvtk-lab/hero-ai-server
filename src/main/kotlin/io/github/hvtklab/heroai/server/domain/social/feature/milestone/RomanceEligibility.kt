@@ -7,8 +7,8 @@ import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.BondType
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
-import io.github.hvtklab.heroai.server.domain.social.model.toBondTypeOrNull
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -63,8 +63,8 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
         }
 
         val handler = if (
-            relationship.type == RelationType.LOVER ||
-            relationship.type == RelationType.BELOVED ||
+            relationship.specialRole == SpecialRelationType.LOVER ||
+            relationship.specialRole == SpecialRelationType.BELOVED ||
             MarriageHandler.isEligible(effPts, totalCompat, involvesPlayer)
         ) {
             MarriageHandler
@@ -257,13 +257,13 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
     }
 }
 
-internal sealed class RomanceHandler(private val nextType: RelationType) {
+internal sealed class RomanceHandler(private val nextRole: SpecialRelationType) {
     abstract fun eligible(points: Int, compatibility: Int): Boolean
     abstract fun eligibleForPlayer(points: Int, compatibility: Int): Boolean
     fun isEligible(points: Int, compatibility: Int, involvesPlayer: Boolean): Boolean =
         if (involvesPlayer) eligibleForPlayer(points, compatibility) else eligible(points, compatibility)
     abstract fun chance(points: Int, compatibility: Int, charmRatio: Double): Int
-    abstract fun metrics(relationship: Relationship): RelationMetrics
+    abstract fun updatedStance(stance: DirectionalStance): DirectionalStance
 
     fun complete(
         round: MonthlyRound,
@@ -274,13 +274,18 @@ internal sealed class RomanceHandler(private val nextType: RelationType) {
         totalCompat: Int,
         chance: Int,
     ): Relationship = with(round) {
-        val isMarriage = nextType == RelationType.SPOUSE
-        val updated = relationship.copy(type = nextType, metrics = metrics(relationship), lastInteractionDay = gameDay)
+        val isMarriage = nextRole == SpecialRelationType.SPOUSE
+        val updated = relationship.copy(
+            specialRole = nextRole,
+            aToB = updatedStance(relationship.aToB),
+            bToA = updatedStance(relationship.bToA),
+            lastInteractionDay = gameDay,
+        )
 
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = updated.pair,
-            relation = nextType.toBondTypeOrNull() ?: BondType.LOVER,
+            relation = nextRole.toBondTypeOrNull() ?: BondType.LOVER,
         )
         commands += ShowNotificationCommand(
             commandId = nextCommandId(),

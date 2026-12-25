@@ -59,15 +59,15 @@ class MonthlyMajorEventsProcessor(
 
         var cooldownSkipped = 0
         for (rel in working.values) {
-            if (rel.metrics.total < MIN_CANDIDATE_POINTS ||
+            if (rel.mutualPoints < MIN_CANDIDATE_POINTS ||
                 rel.cooldownUntilMonthIndex <= round.currentMonthIndex ||
-                !MilestoneEligibility.isMajorEventEligibleStage(rel.type)
+                !MilestoneEligibility.isMajorEventEligibleStage(rel.specialRole)
             ) {
                 continue
             }
             val heroA = round.heroById[rel.pair.heroA] ?: continue
             val heroB = round.heroById[rel.pair.heroB] ?: continue
-            if (MilestoneEligibility.areBloodRelatives(heroA, heroB, rel.type)) continue
+            if (MilestoneEligibility.areBloodRelatives(heroA, heroB, rel.specialRole)) continue
             if (MilestoneEligibility.areAlreadyNativeSwornOrSpouse(heroA, heroB, playerHeroId)) continue
             cooldownSkipped++
             val effPts = MilestoneEligibility.effectivePoints(rel, heroA, heroB, playerHeroId)
@@ -93,9 +93,9 @@ class MonthlyMajorEventsProcessor(
 
         val candidates = working.values
             .filter { rel ->
-                rel.metrics.total >= MIN_CANDIDATE_POINTS &&
+                rel.mutualPoints >= MIN_CANDIDATE_POINTS &&
                     rel.cooldownUntilMonthIndex <= round.currentMonthIndex &&
-                    MilestoneEligibility.isMajorEventEligibleStage(rel.type)
+                    MilestoneEligibility.isMajorEventEligibleStage(rel.specialRole)
             }
             .shuffled(random)
 
@@ -114,7 +114,7 @@ class MonthlyMajorEventsProcessor(
                 continue
             }
 
-            if (MilestoneEligibility.areBloodRelatives(heroA, heroB, current.type)) {
+            if (MilestoneEligibility.areBloodRelatives(heroA, heroB, current.specialRole)) {
                 log.debug(
                     DiagLog.line(
                         "milestone_skipped",
