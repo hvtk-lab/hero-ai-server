@@ -5,7 +5,7 @@ import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.session.ServerStatusDto
@@ -17,6 +17,7 @@ import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
+import io.github.hvtklab.heroai.server.domain.social.model.toSpecialRelationTypeOrNull
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
@@ -169,10 +170,10 @@ class SocialOverviewService(
     }
 
     private fun RelationshipEntity.toDto(names: Map<String, String>) = SocialRelationshipDto(
-        HeroRef(HeroId(heroAId), names[heroAId] ?: heroAId),
-        HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
-        relationType,
-        RelationMetrics(favor, respect, gratitude, approval),
+        heroA = HeroRef(HeroId(heroAId), names[heroAId] ?: heroAId),
+        heroB = HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
+        metrics = RelationMetrics(favor, respect, gratitude, approval),
+        specialRole = relationType.toSpecialRelationTypeOrNull(),
         relationLevel = FriendshipStages.levelForPoints(totalRelationPoints),
     )
 
@@ -180,6 +181,7 @@ class SocialOverviewService(
         val MAJOR_BOND_TYPES = setOf(
             RelationType.SPOUSE,
             RelationType.SWORN_BOND,
+            RelationType.BELOVED,
             RelationType.LOVER,
             RelationType.FATHER,
             RelationType.MOTHER,

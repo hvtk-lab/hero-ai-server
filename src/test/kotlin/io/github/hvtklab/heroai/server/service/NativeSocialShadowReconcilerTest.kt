@@ -8,7 +8,7 @@ import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
@@ -103,7 +103,6 @@ class NativeSocialShadowReconcilerTest {
                     nativeSocial = NativeSocialSnapshot(
                         specialRelations = mapOf(zhouYu to SpecialRelationType.SPOUSE),
                         playerRelationship = NativePlayerRelationship(
-                            type = RelationType.SWORN_BOND,
                             stage = NativeRelationStage(RelationStage.BEST_BROTHER),
                             level = NativeRelationLevel(RelationLevel.LIFEBOUND),
                             metrics = NativePlayerMetrics(1831, 300, 300, 100),
@@ -118,7 +117,6 @@ class NativeSocialShadowReconcilerTest {
                     nativeSocial = NativeSocialSnapshot(
                         specialRelations = mapOf(wuGuotai to SpecialRelationType.SPOUSE),
                         playerRelationship = NativePlayerRelationship(
-                            type = RelationType.FRIEND,
                             stage = NativeRelationStage(RelationStage.FRIEND),
                             level = NativeRelationLevel(RelationLevel.FRIEND),
                             metrics = NativePlayerMetrics(350, 0, 0, 0),
@@ -181,7 +179,6 @@ class NativeSocialShadowReconcilerTest {
                         nativeSocial = NativeSocialSnapshot(
                             specialRelations = emptyMap(),
                             playerRelationship = NativePlayerRelationship(
-                                type = RelationType.FRIEND,
                                 stage = NativeRelationStage(RelationStage.FRIEND),
                                 level = NativeRelationLevel(RelationLevel.FRIEND),
                                 metrics = NativePlayerMetrics(300, 0, 0, 0),

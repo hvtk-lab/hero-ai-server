@@ -13,7 +13,7 @@ import io.github.hvtklab.heroai.contract.session.ServerSyncSessionResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId

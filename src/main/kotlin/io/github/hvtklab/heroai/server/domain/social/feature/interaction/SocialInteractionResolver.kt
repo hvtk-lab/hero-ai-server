@@ -5,7 +5,7 @@ import io.github.hvtklab.heroai.contract.command.NotificationImportance
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -250,6 +250,7 @@ internal class SocialInteractionResolver(
         RelationType.SISTER,
         -> -3
 
+        RelationType.BELOVED,
         RelationType.LOVER,
         RelationType.FRIEND,
         -> -(points / 250)

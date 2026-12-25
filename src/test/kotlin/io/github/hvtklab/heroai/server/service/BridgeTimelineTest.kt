@@ -22,7 +22,7 @@ import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -63,7 +63,7 @@ class BridgeTimelineTest {
     private val later = start.copy(day = 19)
 
     @Test
-    fun auditDoesNotPromoteObservedSpouseOrQueueACommandOnRetry() = runTest {
+    fun observedNativeSpecialSpouseIsRecordedWithoutQueuingACommandOnRetry() = runTest {
         val directory = Files.createTempDirectory("audit-only").toFile()
         try {
             withDatabase(directory.resolve("memory.db").absolutePath) { db ->
@@ -72,7 +72,7 @@ class BridgeTimelineTest {
                 val roster = listOf(
                     HeroSnapshot(hero, "Player"),
                     HeroSnapshot(
-                        partner, "Partner", playerRelation = RelationType.SWORN_BOND,
+                        partner, "Partner",
                         nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(hero to SpecialRelationType.SPOUSE)),
                     ),
                 )
@@ -83,7 +83,7 @@ class BridgeTimelineTest {
                 repeat(2) {
                     assertEquals(EventIngestionResult.Accepted(1, 0), services.ingestion.ingest(batch))
                 }
-                assertEquals(RelationType.SWORN_BOND, db.relationshipDao().findActiveByCampaign(key.value).single().relationType)
+                assertEquals(RelationType.SPOUSE, db.relationshipDao().findActiveByCampaign(key.value).single().relationType)
             }
         } finally {
             directory.deleteRecursively()
@@ -99,10 +99,10 @@ class BridgeTimelineTest {
                 withDatabase(path) { db ->
                     val services = Services(db)
                     val key = services.session.syncSession(sync(epoch, date)).campaignKey
-                    val sworn = RelationType.SWORN_BOND
+                    val sworn = SpecialRelationType.SWORN_BOND
                     val roster = listOf(
-                        HeroSnapshot(hero, "Player", nativeRelations = mapOf(partner to sworn)),
-                        HeroSnapshot(partner, "Partner", playerRelation = sworn, nativePlayerMetrics = metrics),
+                        HeroSnapshot(hero, "Player", nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(partner to sworn))),
+                        HeroSnapshot(partner, "Partner", nativePlayerMetrics = metrics, nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(hero to sworn))),
                     )
                     services.ingestion.ingest(
                         BridgeSendEventsRequest(
@@ -113,7 +113,7 @@ class BridgeTimelineTest {
                         ),
                     )
                     val row = db.relationshipDao().findActiveByCampaign(key.value).single()
-                    assertEquals(sworn, row.relationType)
+                    assertEquals(RelationType.SWORN_BOND, row.relationType)
                     assertEquals(expected, RelationMetrics(row.favor, row.respect, row.gratitude, row.approval))
                 }
             }
@@ -192,7 +192,7 @@ class BridgeTimelineTest {
                 assertEquals("journal.battle_won", localizedBattle.templateKey)
                 assertEquals(battle.description, localizedBattle.fallbackText)
                 val journal = services.overview.journal(key.value, 100, partner)
-                assertEquals(RelationType.STRANGER, overview.relationships.single().relationType)
+                assertEquals(null, overview.relationships.single().specialRole)
                 assertTrue(journal.relationships.isEmpty())
                 assertEquals(overview.recentEvents, journal.recentEvents)
                 val unrelated = services.overview.journal(key.value, 100, HeroId("unrelated"))
@@ -378,7 +378,7 @@ class BridgeTimelineTest {
             withDatabase(path) { db ->
                 val command = Services(db).queue.poll(key).commands.single()
                 assertEquals(CommandId("legacy"), command.commandId)
-                assertEquals(RelationType.SWORN_BOND, (command as io.github.hvtklab.heroai.contract.command.SetRelationCommand).relationType)
+                assertEquals(SpecialRelationType.SWORN_BOND, (command as io.github.hvtklab.heroai.contract.command.SetRelationCommand).relation)
                 db.pendingCommandDao().markAcked(key.value, listOf("legacy"))
             }
             withDatabase(path) { db -> assertTrue(Services(db).queue.poll(key).commands.isEmpty()) }

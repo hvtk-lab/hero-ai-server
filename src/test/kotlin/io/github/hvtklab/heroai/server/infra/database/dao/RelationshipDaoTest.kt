@@ -1,6 +1,6 @@
 package io.github.hvtklab.heroai.server.infra.database.dao
 
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File

@@ -1,6 +1,6 @@
 package io.github.hvtklab.heroai.server.infra.database
 
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

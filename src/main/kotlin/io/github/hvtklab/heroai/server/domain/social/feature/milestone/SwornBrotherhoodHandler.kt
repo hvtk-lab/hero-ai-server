@@ -5,7 +5,8 @@ import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
@@ -34,7 +35,8 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
         val effPts = MilestoneEligibility.effectivePoints(relationship, heroA, heroB, playerHeroId)
         val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
         val involvesPlayer = playerPartner != null
-        if (relationship.type == RelationType.LOVER ||
+        if (relationship.type == RelationType.BELOVED ||
+            relationship.type == RelationType.LOVER ||
             relationship.type == RelationType.SPOUSE ||
             MilestoneEligibility.isNativeLover(heroA, heroB, playerHeroId)
         ) {
@@ -211,7 +213,7 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = updated.pair,
-            relationType = RelationType.SWORN_BOND,
+            relation = SpecialRelationType.SWORN_BOND,
         )
         commands += ShowNotificationCommand(
             commandId = nextCommandId(),

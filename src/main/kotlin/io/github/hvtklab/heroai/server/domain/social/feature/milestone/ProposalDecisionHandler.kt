@@ -6,7 +6,9 @@ import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.toSpecialRelationTypeOrNull
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -138,7 +140,7 @@ internal class ProposalDecisionHandler(
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = pair,
-            relationType = nextType,
+            relation = nextType.toSpecialRelationTypeOrNull() ?: SpecialRelationType.LOVER,
         )
         commands += ShowNotificationCommand(
             commandId = nextCommandId(),

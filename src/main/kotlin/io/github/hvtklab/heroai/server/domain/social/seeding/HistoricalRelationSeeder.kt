@@ -2,9 +2,10 @@ package io.github.hvtklab.heroai.server.domain.social.seeding
 
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.toServerRelationType
 
 class HistoricalRelationSeeder {
     /**
@@ -22,11 +23,23 @@ class HistoricalRelationSeeder {
         val seededPairs = linkedSetOf<HeroPair>()
 
         for (hero in heroes) {
-            for ((otherId, relationType) in hero.nativeRelations) {
-                if (otherId == hero.heroId) continue
+            hero.nativeSocial?.specialRelations?.forEach { (otherId, specialRole) ->
+                if (otherId == hero.heroId) return@forEach
                 val pair = HeroPair.of(hero.heroId, otherId)
                 val current = working[pair] ?: Relationship(pair = pair)
-                val updated = applyNativeRelation(current, relationType, gameDay)
+                val updated = applyNativeRelation(current, specialRole.toServerRelationType(), gameDay)
+                if (updated != current || pair !in working) {
+                    working[pair] = updated
+                    seededPairs += pair
+                }
+            }
+            hero.nativeSocial?.outgoingLevels?.forEach { (otherId, nativeLevel) ->
+                if (otherId == hero.heroId) return@forEach
+                val tier = nativeLevel.level?.tier ?: return@forEach
+                if (tier > -2) return@forEach
+                val pair = HeroPair.of(hero.heroId, otherId)
+                val current = working[pair] ?: Relationship(pair = pair)
+                val updated = applyNativeRelation(current, RelationType.HOSTILE, gameDay)
                 if (updated != current || pair !in working) {
                     working[pair] = updated
                     seededPairs += pair
@@ -95,10 +108,12 @@ class HistoricalRelationSeeder {
             }
         }
 
-        RelationType.LOVER -> {
+        RelationType.BELOVED,
+        RelationType.LOVER,
+        -> {
             if (FriendshipStages.isMutableFriendshipStage(current.type)) {
                 current.copy(
-                    type = RelationType.LOVER,
+                    type = relationType,
                     metrics = ensureMinTotalPoints(current, LOVER_MIN_POINTS),
                     lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
                 )

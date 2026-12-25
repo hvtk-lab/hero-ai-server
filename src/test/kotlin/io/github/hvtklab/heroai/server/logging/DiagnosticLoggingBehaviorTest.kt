@@ -13,7 +13,9 @@ import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.hero.HeroRef
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -115,7 +117,7 @@ class DiagnosticLoggingBehaviorTest {
             gender = HeroGender.MALE,
             age = 28,
             traits = listOf("LikeWine"),
-            nativeRelations = mapOf(HeroId("hero_other") to RelationType.SWORN_BOND),
+            nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("hero_other") to SpecialRelationType.SWORN_BOND)),
         )
         val maxSwornB = HeroSnapshot(
             heroId = HeroId("hero_sworn_b"),

@@ -2,7 +2,7 @@ package io.github.hvtklab.heroai.server.domain.social.feature.friendship
 
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -50,14 +50,7 @@ class FriendshipStageUpdaterTest {
         assertEquals(RelationType.ACQUAINTED, after.type)
 
         val cmd = FriendshipStageUpdater.transitionCommand(before, after) { CommandId("cmd_1") }
-        assertEquals(
-            SetRelationCommand(
-                commandId = CommandId("cmd_1"),
-                pair = npcPair,
-                relationType = RelationType.ACQUAINTED,
-            ),
-            cmd,
-        )
+        assertEquals(null, cmd)
 
         val unchanged = FriendshipStageUpdater.updateStage(after)
         assertNull(FriendshipStageUpdater.transitionCommand(after, unchanged) { CommandId("cmd_2") })

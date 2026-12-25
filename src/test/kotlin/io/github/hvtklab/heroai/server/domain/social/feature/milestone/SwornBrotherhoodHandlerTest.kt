@@ -8,7 +8,15 @@ import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
+import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
+import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
+import io.github.hvtklab.heroai.contract.social.observation.NativeRelationStage
+import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
@@ -67,8 +75,8 @@ class SwornBrotherhoodHandlerTest {
         )
 
         // A reverse-only native tie must suppress an otherwise eligible oath.
-        for (tie in listOf(RelationType.BROTHER, RelationType.SWORN_BOND, RelationType.SPOUSE)) {
-            val blocked = evaluate(b.copy(nativeRelations = mapOf(a.heroId to tie)))
+        for (tie in listOf(SpecialRelationType.BROTHER, SpecialRelationType.SWORN_BOND, SpecialRelationType.SPOUSE)) {
+            val blocked = evaluate(b.copy(nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(a.heroId to tie))))
             assertTrue(blocked.commands.isEmpty())
             assertTrue(blocked.updatedRelationships.isEmpty())
             assertTrue(blocked.memories.isEmpty())
@@ -77,7 +85,7 @@ class SwornBrotherhoodHandlerTest {
         val updated = result.updatedRelationships.single()
         assertEquals(RelationType.SWORN_BOND, updated.type)
         val setCmd = result.commands.filterIsInstance<SetRelationCommand>().single()
-        assertEquals(RelationType.SWORN_BOND, setCmd.relationType)
+        assertEquals(SpecialRelationType.SWORN_BOND, setCmd.relation)
         assertEquals(1, result.memories.size)
     }
 
@@ -222,7 +230,14 @@ class SwornBrotherhoodHandlerTest {
             gender = HeroGender.FEMALE,
             age = 24,
             stats = HeroStats(valor = 90),
-            playerRelation = RelationType.LOVER,
+            nativeSocial = NativeSocialSnapshot(
+                playerRelationship = NativePlayerRelationship(
+                    NativeRelationStage(RelationStage.LOVER),
+                    NativeRelationLevel(RelationLevel.BONDED),
+                    NativePlayerMetrics(1200, 0, 0, 0),
+                    1200,
+                ),
+            ),
             nativePlayerMetrics = RelationMetrics(favor = 1200),
         )
         val pair = HeroPair.of(player.heroId, npc.heroId)
@@ -244,7 +259,7 @@ class SwornBrotherhoodHandlerTest {
         assertTrue(playerResult.commands.isEmpty())
         assertTrue(playerResult.pendingChoices.isEmpty())
 
-        val other = npc.copy(heroId = HeroId("hero_other"), playerRelation = RelationType.STRANGER, nativeRelations = mapOf(HeroId("hero_a") to RelationType.LOVER))
+        val other = npc.copy(heroId = HeroId("hero_other"), nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("hero_a") to SpecialRelationType.LOVER)))
         val heroA = player.copy(heroId = HeroId("hero_a"))
         val npcPair = HeroPair.of(heroA.heroId, other.heroId)
         val npcResult = processor.process(

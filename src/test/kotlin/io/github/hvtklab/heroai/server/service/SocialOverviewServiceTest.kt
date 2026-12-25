@@ -6,7 +6,7 @@ import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
@@ -249,7 +249,7 @@ class SocialOverviewServiceTest {
                 partners,
             )
             val hostileDto = journal.relationships.first { it.heroB.heroId.value == "npc_hostile" }
-            assertEquals(RelationType.HOSTILE, hostileDto.relationType)
+            assertEquals(null, hostileDto.specialRole)
             assertEquals(-193, hostileDto.metrics.total)
             assertEquals(RelationLevel.GRUDGE, hostileDto.relationLevel)
 

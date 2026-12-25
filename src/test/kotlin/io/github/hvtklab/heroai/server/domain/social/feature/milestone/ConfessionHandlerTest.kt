@@ -8,7 +8,8 @@ import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
@@ -72,7 +73,7 @@ class ConfessionHandlerTest {
         val updated = result.updatedRelationships.single()
         assertEquals(RelationType.LOVER, updated.type)
         val setCmd = result.commands.filterIsInstance<SetRelationCommand>().single()
-        assertEquals(RelationType.LOVER, setCmd.relationType)
+        assertEquals(SpecialRelationType.LOVER, setCmd.relation)
     }
 
     @Test

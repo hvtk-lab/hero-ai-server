@@ -4,7 +4,9 @@ import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationPath
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
@@ -248,10 +250,13 @@ internal object LoveRivalEvaluator {
         ) {
             return false
         }
-        if (target.nativePlayerMetrics.total >= BondRules.CONFESSION_MIN_POINTS) return true
-        if (target.playerRelation == RelationType.LOVER ||
-            (target.playerRelation == RelationType.FRIEND &&
-                target.nativePlayerMetrics.total >= BondRules.CONFESSION_MIN_POINTS)
+        val nativeTotal = target.nativeSocial?.playerRelationship?.total ?: target.nativePlayerMetrics.total
+        if (nativeTotal >= BondRules.CONFESSION_MIN_POINTS) return true
+        val nativeSpecial = target.nativeSocial?.specialRelations?.get(playerHero.heroId)
+        val nativeStage = target.nativeSocial?.playerRelationship?.stage?.stage
+        if (nativeSpecial == SpecialRelationType.BELOVED ||
+            nativeSpecial == SpecialRelationType.LOVER ||
+            nativeStage?.path == RelationPath.ROMANCE
         ) {
             return true
         }

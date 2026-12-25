@@ -3,7 +3,7 @@ package io.github.hvtklab.heroai.server.domain.social.model
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 
@@ -63,6 +63,7 @@ internal object FriendshipStages {
         -> true
 
         RelationType.SWORN_BOND,
+        RelationType.BELOVED,
         RelationType.LOVER,
         RelationType.SPOUSE,
         RelationType.FATHER,
@@ -88,10 +89,11 @@ internal object FriendshipStages {
         nextCommandId: () -> CommandId,
     ): SetRelationCommand? {
         if (updated.type == previous.type) return null
+        val special = updated.type.toSpecialRelationTypeOrNull() ?: return null
         return SetRelationCommand(
             commandId = nextCommandId(),
             pair = updated.pair,
-            relationType = updated.type,
+            relation = special,
         )
     }
 }
