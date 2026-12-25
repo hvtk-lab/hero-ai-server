@@ -2,10 +2,9 @@ package io.github.hvtklab.heroai.server.domain.social.feature.decay
 
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.ServerCommand
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
-import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
@@ -23,7 +22,8 @@ class MonthlyDecayProcessor(
 
     /**
      * Evaluates monthly per-metric affinity decay for non-protected pairs inactive for more than
-     * [INACTIVITY_DAYS_THRESHOLD] days (12 full `GameDate` months).
+     * [INACTIVITY_DAYS_THRESHOLD] days (12 full `GameDate` months), decaying both `aToB` and `bToA`
+     * stances independently with hysteresis demotion.
      *
      * Complexity: Time `O(R)`, Space `O(D)` where `R = relationships.size` and `D <= R` is the number of decayed pairs.
      */
@@ -38,48 +38,52 @@ class MonthlyDecayProcessor(
         val outcomes = mutableListOf<MonthlyDecayOutcome>()
 
         for (relationship in relationships) {
-            if (relationship.type in protectedRelations) continue
+            if (relationship.isProtectedFromDecay) continue
             if (relationship.lastInteractionDay <= 0) continue
             if ((currentGameDay - relationship.lastInteractionDay) <= INACTIVITY_DAYS_THRESHOLD) continue
 
-            val metrics = relationship.metrics
-            val favorDrop = decayMetric(metrics.favor, annualRate)
-            val respectDrop = decayMetric(metrics.respect, annualRate)
-            val gratitudeDrop = decayMetric(metrics.gratitude, annualRate)
-            val approvalDrop = decayMetric(metrics.approval, annualRate)
-            if (favorDrop == 0 && respectDrop == 0 && gratitudeDrop == 0 && approvalDrop == 0) continue
+            val deltaA = decayDelta(relationship.aToB.metrics, annualRate)
+            val deltaB = decayDelta(relationship.bToA.metrics, annualRate)
+            if (deltaA == RelationMetrics() && deltaB == RelationMetrics()) continue
 
-            val delta = RelationMetrics(
-                favor = -favorDrop,
-                respect = -respectDrop,
-                gratitude = -gratitudeDrop,
-                approval = -approvalDrop,
+            val decayed = relationship.copy(
+                aToB = relationship.aToB.copy(metrics = relationship.aToB.metrics + deltaA),
+                bToA = relationship.bToA.copy(metrics = relationship.bToA.metrics + deltaB),
             )
-            val updated = FriendshipStages.updateStage(
-                relationship.copy(
-                    metrics = metrics + delta,
-                ),
-            )
+            val updated = FriendshipStages.updateStage(decayed)
             val involvesPlayer = playerHeroId != null &&
                 (relationship.pair.heroA == playerHeroId || relationship.pair.heroB == playerHeroId)
             val commands = mutableListOf<ServerCommand>()
-            if (involvesPlayer) {
+            if (involvesPlayer && deltaA != RelationMetrics()) {
                 commands += AdjustRelationMetricsCommand(
                     commandId = nextCommandId(),
                     pair = relationship.pair,
-                    delta = delta,
+                    delta = deltaA,
                 )
             }
             FriendshipStages.transitionCommand(relationship, updated, nextCommandId)?.let { commands += it }
 
             outcomes += MonthlyDecayOutcome(
                 updated = updated,
-                delta = delta,
+                delta = deltaA,
                 commands = commands,
             )
         }
 
         return outcomes
+    }
+
+    private fun decayDelta(metrics: RelationMetrics, annualRate: Double): RelationMetrics {
+        val favorDrop = decayMetric(metrics.favor, annualRate)
+        val respectDrop = decayMetric(metrics.respect, annualRate)
+        val gratitudeDrop = decayMetric(metrics.gratitude, annualRate)
+        val approvalDrop = decayMetric(metrics.approval, annualRate)
+        return RelationMetrics(
+            favor = -favorDrop,
+            respect = -respectDrop,
+            gratitude = -gratitudeDrop,
+            approval = -approvalDrop,
+        )
     }
 
     private fun decayMetric(value: Int, annualRate: Double): Int {
@@ -96,15 +100,5 @@ class MonthlyDecayProcessor(
         const val DEFAULT_ANNUAL_DECAY_RATE_PERCENT = SocialSettings.DEFAULT_ANNUAL_DECAY_RATE_PERCENT
         const val ANNUAL_DECAY_RATE = 0.05
         const val MIN_METRIC_MONTHLY_DECAY = 1
-
-        private val protectedRelations: Set<RelationType> = setOf(
-            RelationType.SWORN_BOND,
-            RelationType.SPOUSE,
-            RelationType.FATHER,
-            RelationType.MOTHER,
-            RelationType.CHILDREN,
-            RelationType.BROTHER,
-            RelationType.SISTER,
-        )
     }
 }

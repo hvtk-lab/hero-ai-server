@@ -29,6 +29,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayP
 import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
@@ -673,12 +674,24 @@ class EventIngestionService(
 
     private fun RelationshipEntity.toRelationship(pair: HeroPair): Relationship = Relationship(
         pair = pair,
-        type = relationType,
-        metrics = RelationMetrics(
-            favor = favor,
-            respect = respect,
-            gratitude = gratitude,
-            approval = approval,
+        specialRole = specialRole,
+        aToB = DirectionalStance(
+            metrics = RelationMetrics(
+                favor = favor,
+                respect = respect,
+                gratitude = gratitude,
+                approval = approval,
+            ),
+            stage = stageAToB,
+        ),
+        bToA = DirectionalStance(
+            metrics = RelationMetrics(
+                favor = favorBToA,
+                respect = respectBToA,
+                gratitude = gratitudeBToA,
+                approval = approvalBToA,
+            ),
+            stage = stageBToA,
         ),
         compatibility = DynamicCompatibility(
             battle = battleCompat,
@@ -696,13 +709,19 @@ class EventIngestionService(
         heroAId = pair.heroA.value,
         heroBId = pair.heroB.value,
         gameDay = gameDay,
-        favor = metrics.favor,
-        respect = metrics.respect,
-        gratitude = metrics.gratitude,
-        approval = metrics.approval,
+        favor = aToB.metrics.favor,
+        respect = aToB.metrics.respect,
+        gratitude = aToB.metrics.gratitude,
+        approval = aToB.metrics.approval,
+        favorBToA = bToA.metrics.favor,
+        respectBToA = bToA.metrics.respect,
+        gratitudeBToA = bToA.metrics.gratitude,
+        approvalBToA = bToA.metrics.approval,
         battleCompat = compatibility.battle,
         socialCompat = compatibility.social,
-        relationType = type,
+        specialRole = specialRole,
+        stageAToB = aToB.stage,
+        stageBToA = bToA.stage,
         lastInteractionDay = lastInteractionDay,
         cooldownUntilMonthIndex = cooldownUntilMonthIndex,
         isReverted = false,

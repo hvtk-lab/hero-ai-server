@@ -23,7 +23,7 @@ import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -84,7 +84,7 @@ class BridgeTimelineTest {
                 repeat(2) {
                     assertEquals(EventIngestionResult.Accepted(1, 0), services.ingestion.ingest(batch))
                 }
-                assertEquals(RelationType.SPOUSE, db.relationshipDao().findActiveByCampaign(key.value).single().relationType)
+                assertEquals(SpecialRelationType.SPOUSE, db.relationshipDao().findActiveByCampaign(key.value).single().specialRole)
             }
         } finally {
             directory.deleteRecursively()
@@ -114,7 +114,7 @@ class BridgeTimelineTest {
                         ),
                     )
                     val row = db.relationshipDao().findActiveByCampaign(key.value).single()
-                    assertEquals(RelationType.SWORN_BOND, row.relationType)
+                    assertEquals(SpecialRelationType.SWORN_BOND, row.specialRole)
                     assertEquals(expected, RelationMetrics(row.favor, row.respect, row.gratitude, row.approval))
                 }
             }
@@ -424,7 +424,9 @@ class BridgeTimelineTest {
                         heroBId = pair.heroB.value,
                         gameDay = start.gameDay,
                         favor = 900,
-                        relationType = RelationType.FRIEND,
+                        favorBToA = 900,
+                        stageAToB = RelationStage.GOOD_FRIEND,
+                        stageBToA = RelationStage.GOOD_FRIEND,
                     ),
                 )
 
@@ -457,7 +459,8 @@ class BridgeTimelineTest {
                 )
 
                 val pairAfter = assertNotNull(db.relationshipDao().findActivePair(key.value, pair.heroA.value, pair.heroB.value))
-                assertEquals(RelationType.FRIEND, pairAfter.relationType)
+                assertNull(pairAfter.specialRole)
+                assertEquals(RelationStage.GOOD_FRIEND, pairAfter.stageAToB)
                 assertTrue(services.overview.journal(key.value, 1L, crush).recentEvents.any {
                     it.localizedDescription?.templateKey == "journal.rival_rejected" &&
                         it.primaryReason?.code == ReasonCode("RIVAL_REJECTED") &&

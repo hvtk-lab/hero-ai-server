@@ -4,7 +4,7 @@ import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
@@ -38,7 +38,7 @@ class DailySocialPacingAndWeightTest {
             listOf(
                 "115 h1/h4 33 [cmd-1 AdjustRelationMetricsCommand, cmd-2 ShowNotificationCommand]",
                 "115 h5/h6 32 []",
-                "115 h2/h3 0 []",
+                "115 h2/h3 -15 []",
                 "130 h3/h4 37 []",
                 "130 h5/h6 -15 []",
                 "130 h1/h2 34 [cmd-3 AdjustRelationMetricsCommand, cmd-4 ShowNotificationCommand]",
@@ -89,15 +89,15 @@ class DailySocialPacingAndWeightTest {
         val pairs = mapOf(
             HeroPair.of(a.heroId, b.heroId) to Relationship(
                 pair = HeroPair.of(a.heroId, b.heroId),
-                type = RelationType.SWORN_BOND,
+                specialRole = SpecialRelationType.SWORN_BOND,
             ),
             HeroPair.of(a.heroId, c.heroId) to Relationship(
                 pair = HeroPair.of(a.heroId, c.heroId),
-                type = RelationType.SPOUSE,
+                specialRole = SpecialRelationType.SPOUSE,
             ),
             HeroPair.of(b.heroId, c.heroId) to Relationship(
                 pair = HeroPair.of(b.heroId, c.heroId),
-                type = RelationType.BROTHER,
+                specialRole = SpecialRelationType.BROTHER,
             ),
         )
 

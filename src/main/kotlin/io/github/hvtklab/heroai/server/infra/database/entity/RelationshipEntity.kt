@@ -3,7 +3,8 @@ package io.github.hvtklab.heroai.server.infra.database.entity
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.Index
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 
 @Entity(
     tableName = "relationships",
@@ -30,12 +31,24 @@ data class RelationshipEntity(
     val gratitude: Int = 0,
     @ColumnInfo(name = "approval")
     val approval: Int = 0,
+    @ColumnInfo(name = "favor_b_to_a", defaultValue = "0")
+    val favorBToA: Int = 0,
+    @ColumnInfo(name = "respect_b_to_a", defaultValue = "0")
+    val respectBToA: Int = 0,
+    @ColumnInfo(name = "gratitude_b_to_a", defaultValue = "0")
+    val gratitudeBToA: Int = 0,
+    @ColumnInfo(name = "approval_b_to_a", defaultValue = "0")
+    val approvalBToA: Int = 0,
     @ColumnInfo(name = "battle_compat")
     val battleCompat: Int = 0,
     @ColumnInfo(name = "social_compat")
     val socialCompat: Int = 0,
-    @ColumnInfo(name = "relation_type")
-    val relationType: RelationType = RelationType.STRANGER,
+    @ColumnInfo(name = "special_role")
+    val specialRole: SpecialRelationType? = null,
+    @ColumnInfo(name = "stage_a_to_b", defaultValue = "'NONE'")
+    val stageAToB: RelationStage = RelationStage.NONE,
+    @ColumnInfo(name = "stage_b_to_a", defaultValue = "'NONE'")
+    val stageBToA: RelationStage = RelationStage.NONE,
     @ColumnInfo(name = "last_interaction_day")
     val lastInteractionDay: Int = 0,
     @ColumnInfo(name = "cooldown_until_month_index")
@@ -45,4 +58,7 @@ data class RelationshipEntity(
 ) {
     val totalRelationPoints: Int
         get() = favor + respect + gratitude + approval
+
+    val totalRelationPointsBToA: Int
+        get() = favorBToA + respectBToA + gratitudeBToA + approvalBToA
 }

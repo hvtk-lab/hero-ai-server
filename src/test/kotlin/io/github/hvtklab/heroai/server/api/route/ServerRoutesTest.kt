@@ -13,7 +13,8 @@ import io.github.hvtklab.heroai.contract.session.ServerSyncSessionResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
@@ -367,7 +368,7 @@ class ServerRoutesTest {
                         heroBId = "hero_diaochan",
                         gameDay = 10,
                         favor = 120,
-                        relationType = RelationType.ACQUAINTED,
+                        favorBToA = 120,
                     ),
                     RelationshipEntity(
                         campaignKey = syncDto.campaignKey.value,
@@ -375,7 +376,10 @@ class ServerRoutesTest {
                         heroBId = "hero_lubu",
                         gameDay = 10,
                         favor = 800,
-                        relationType = RelationType.SPOUSE,
+                        favorBToA = 800,
+                        specialRole = SpecialRelationType.SPOUSE,
+                        stageAToB = RelationStage.COUPLE,
+                        stageBToA = RelationStage.COUPLE,
                     ),
                     RelationshipEntity(
                         campaignKey = syncDto.campaignKey.value,
@@ -383,7 +387,9 @@ class ServerRoutesTest {
                         heroBId = "hero_guanyu",
                         gameDay = 10,
                         favor = 350,
-                        relationType = RelationType.FRIEND,
+                        favorBToA = 350,
+                        stageAToB = RelationStage.FRIEND,
+                        stageBToA = RelationStage.FRIEND,
                     ),
                     RelationshipEntity(
                         campaignKey = syncDto.campaignKey.value,
@@ -391,7 +397,7 @@ class ServerRoutesTest {
                         heroBId = "hero_zhangfei",
                         gameDay = 10,
                         favor = 10,
-                        relationType = RelationType.STRANGER,
+                        favorBToA = 10,
                     ),
                 ),
             )

@@ -6,7 +6,6 @@ import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
@@ -103,7 +102,7 @@ internal object LoveRivalEvaluator {
                     cityId = cityId,
                     cityName = cityName,
                     isMarriage = isMarriageStep,
-                    pairPoints = relationship.metrics.total,
+                    pairPoints = relationship.mutualPoints,
                     totalCompat = totalCompat,
                     contestMode = contest.mode,
                     contestModeLabel = contest.modeLabel,
@@ -127,7 +126,7 @@ internal object LoveRivalEvaluator {
                         "suitorName" to rival.name,
                         "crushId" to crush.heroId.value,
                         "crushName" to crush.name,
-                        "effPts" to relationship.metrics.total,
+                        "effPts" to relationship.mutualPoints,
                         "totalCompat" to totalCompat,
                         "contestMode" to contest.mode.name,
                         "playerScore" to contest.playerContestScore,
@@ -147,7 +146,7 @@ internal object LoveRivalEvaluator {
                     "suitorId" to rival.heroId.value,
                     "crushId" to crush.heroId.value,
                     "involvesPlayer" to false,
-                    "effPts" to relationship.metrics.total,
+                    "effPts" to relationship.mutualPoints,
                     "totalCompat" to totalCompat,
                     "cooldownUntilMonthIndex" to relationship.cooldownUntilMonthIndex,
                 ),

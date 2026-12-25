@@ -17,7 +17,6 @@ import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelation
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationStage
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
@@ -67,7 +66,6 @@ class SwornBrotherhoodHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1250),
                     compatibility = DynamicCompatibility(battle = 9, social = 3),
                 ),
@@ -84,7 +82,7 @@ class SwornBrotherhoodHandlerTest {
         }
         val result = evaluate(b)
         val updated = result.updatedRelationships.single()
-        assertEquals(RelationType.SWORN_BOND, updated.type)
+        assertEquals(SpecialRelationType.SWORN_BOND, updated.specialRole)
         val setCmd = result.commands.filterIsInstance<SetRelationCommand>().single()
         assertEquals(BondType.SWORN_BOND, setCmd.relation)
         assertEquals(1, result.memories.size)
@@ -129,7 +127,6 @@ class SwornBrotherhoodHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = points),
                     compatibility = DynamicCompatibility(social = (targetCompat - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -177,7 +174,6 @@ class SwornBrotherhoodHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = points),
                     compatibility = DynamicCompatibility(social = (targetCompat - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -197,14 +193,14 @@ class SwornBrotherhoodHandlerTest {
         assertTrue(runWith(passingRandom, points = 999, targetCompat = 20).commands.isEmpty())
         assertTrue(runWith(passingRandom, points = 1000, targetCompat = 19).commands.isEmpty())
         assertEquals(
-            RelationType.SWORN_BOND,
-            runWith(passingRandom, points = 1000, targetCompat = 20).updatedRelationships.single().type,
+            SpecialRelationType.SWORN_BOND,
+            runWith(passingRandom, points = 1000, targetCompat = 20).updatedRelationships.single().specialRole,
         )
 
         val missed = runWith(failingRandom, points = 1000, targetCompat = 20)
         assertTrue(missed.commands.isEmpty())
         val updated = missed.updatedRelationships.single()
-        assertEquals(RelationType.FRIEND, updated.type)
+        assertEquals(null, updated.specialRole)
         assertEquals(date.inWholeMonths + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
 
@@ -249,7 +245,6 @@ class SwornBrotherhoodHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1200),
                     compatibility = DynamicCompatibility(social = (24 - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -268,7 +263,6 @@ class SwornBrotherhoodHandlerTest {
             existingRelationships = mapOf(
                 npcPair to Relationship(
                     pair = npcPair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1200),
                     compatibility = DynamicCompatibility(social = (20 - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -314,7 +308,6 @@ class SwornBrotherhoodHandlerTest {
         val playerRel = mapOf(
             playerPair to Relationship(
                 pair = playerPair,
-                type = RelationType.FRIEND,
                 metrics = RelationMetrics(favor = 1200),
                 compatibility = DynamicCompatibility(social = (24 - baseCompat).coerceIn(-10, 6)),
             ),
@@ -359,7 +352,6 @@ class SwornBrotherhoodHandlerTest {
             existingRelationships = mapOf(
                 npcPair to Relationship(
                     pair = npcPair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1200),
                     compatibility = DynamicCompatibility(social = (20 - npcBaseCompat).coerceIn(-10, 6)),
                 ),
@@ -368,6 +360,6 @@ class SwornBrotherhoodHandlerTest {
             playerBondsSynced = true,
             markedCrushes = setOf(crushNpc.heroId),
         )
-        assertEquals(RelationType.SWORN_BOND, npcResult.updatedRelationships.single().type)
+        assertEquals(SpecialRelationType.SWORN_BOND, npcResult.updatedRelationships.single().specialRole)
     }
 }

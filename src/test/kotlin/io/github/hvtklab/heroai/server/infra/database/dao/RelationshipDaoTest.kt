@@ -1,17 +1,22 @@
 package io.github.hvtklab.heroai.server.infra.database.dao
 
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlinx.coroutines.test.runTest
 
 class RelationshipDaoTest {
     @Test
-    fun findActiveByHeroReturnsLatestNonRevertedNonStrangerPairsForHero() = runTest {
+    fun findActiveByHeroReturnsLatestNonRevertedKnownPairsForHero() = runTest {
         val tempDir = Files.createTempDirectory("hero-ai-relationship-dao-test").toFile()
         val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
 
@@ -27,7 +32,10 @@ class RelationshipDaoTest {
                         gameDay = 10,
                         favor = 200,
                         respect = 150,
-                        relationType = RelationType.FRIEND,
+                        favorBToA = 200,
+                        respectBToA = 150,
+                        stageAToB = RelationStage.FRIEND,
+                        stageBToA = RelationStage.FRIEND,
                     ),
                     // Hero as hero_b_id (SPOUSE), superseded by a reverted snapshot on day 30
                     RelationshipEntity(
@@ -37,7 +45,11 @@ class RelationshipDaoTest {
                         gameDay = 12,
                         favor = 400,
                         respect = 300,
-                        relationType = RelationType.SPOUSE,
+                        favorBToA = 400,
+                        respectBToA = 300,
+                        specialRole = SpecialRelationType.SPOUSE,
+                        stageAToB = RelationStage.COUPLE,
+                        stageBToA = RelationStage.COUPLE,
                     ),
                     RelationshipEntity(
                         campaignKey = "camp_1",
@@ -45,26 +57,24 @@ class RelationshipDaoTest {
                         heroBId = "hero_diaochan",
                         gameDay = 30,
                         favor = 50,
-                        relationType = RelationType.STRANGER,
                         isReverted = true,
                     ),
-                    // Pure STRANGER pair involving hero -> must be excluded
+                    // Pure stranger pair involving hero -> must be excluded
                     RelationshipEntity(
                         campaignKey = "camp_1",
                         heroAId = "hero_diaochan",
                         heroBId = "hero_guanyu",
                         gameDay = 10,
                         favor = 40,
-                        relationType = RelationType.STRANGER,
                     ),
-                    // Decayed from ACQUAINTANCE on day 10 to STRANGER on day 25 -> must be excluded (must not fall back to day 10)
+                    // Decayed from ACQUAINTED on day 10 to stranger on day 25 -> must be excluded
                     RelationshipEntity(
                         campaignKey = "camp_1",
                         heroAId = "hero_diaochan",
                         heroBId = "hero_zhangfei",
                         gameDay = 10,
                         favor = 120,
-                        relationType = RelationType.ACQUAINTED,
+                        favorBToA = 120,
                     ),
                     RelationshipEntity(
                         campaignKey = "camp_1",
@@ -72,7 +82,7 @@ class RelationshipDaoTest {
                         heroBId = "hero_zhangfei",
                         gameDay = 25,
                         favor = 20,
-                        relationType = RelationType.STRANGER,
+                        favorBToA = 20,
                     ),
                     // Unrelated pair not involving hero -> must be excluded
                     RelationshipEntity(
@@ -81,7 +91,9 @@ class RelationshipDaoTest {
                         heroBId = "hero_guanyu",
                         gameDay = 10,
                         favor = 600,
-                        relationType = RelationType.SWORN_BOND,
+                        specialRole = SpecialRelationType.SWORN_BOND,
+                        stageAToB = RelationStage.BROTHER,
+                        stageBToA = RelationStage.BROTHER,
                     ),
                     // Different campaign -> must be excluded
                     RelationshipEntity(
@@ -90,7 +102,9 @@ class RelationshipDaoTest {
                         heroBId = "hero_sunce",
                         gameDay = 10,
                         favor = 500,
-                        relationType = RelationType.LOVER,
+                        specialRole = SpecialRelationType.LOVER,
+                        stageAToB = RelationStage.LOVER,
+                        stageBToA = RelationStage.LOVER,
                     ),
                 ),
             )
@@ -103,8 +117,73 @@ class RelationshipDaoTest {
                 ),
                 results.map { it.heroAId to it.heroBId },
             )
-            assertEquals(listOf(RelationType.SPOUSE, RelationType.FRIEND), results.map { it.relationType })
+            assertEquals(listOf(SpecialRelationType.SPOUSE, null), results.map { it.specialRole })
+            assertEquals(listOf(RelationStage.COUPLE, RelationStage.FRIEND), results.map { it.stageAToB })
             assertEquals(listOf(12, 10), results.map { it.gameDay })
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun migration7To8ConvertsLegacyRelationTypeToDirectedThreeAxisAndResetsHistoricalSeeded() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-v7-to-v8-test").toFile()
+        val dbFile = File(tempDir, "memory.db")
+
+        // Initialize full schema (Room creates tables lazily on first query), then replace `relationships` with exact v7 DDL.
+        val initDb = openHeroAiDatabase(dbFile.absolutePath)
+        try {
+            initDb.campaignDao().findByKey("init")
+        } finally {
+            initDb.close()
+        }
+
+        val conn = BundledSQLiteDriver().open(dbFile.absolutePath)
+        try {
+            conn.execSQL("DROP TABLE relationships")
+            conn.execSQL(
+                """CREATE TABLE relationships (
+                    campaign_key TEXT NOT NULL, hero_a_id TEXT NOT NULL, hero_b_id TEXT NOT NULL, game_day INTEGER NOT NULL,
+                    favor INTEGER NOT NULL, respect INTEGER NOT NULL, gratitude INTEGER NOT NULL, approval INTEGER NOT NULL,
+                    battle_compat INTEGER NOT NULL, social_compat INTEGER NOT NULL, relation_type TEXT NOT NULL,
+                    last_interaction_day INTEGER NOT NULL, cooldown_until_month_index INTEGER NOT NULL, is_reverted INTEGER NOT NULL,
+                    PRIMARY KEY(campaign_key, hero_a_id, hero_b_id, game_day)
+                )""",
+            )
+            conn.execSQL("CREATE INDEX index_relationships_campaign_key_is_reverted_game_day ON relationships (campaign_key, is_reverted, game_day)")
+            conn.execSQL("CREATE INDEX index_relationships_campaign_key_hero_a_id_hero_b_id_is_reverted_game_day ON relationships (campaign_key, hero_a_id, hero_b_id, is_reverted, game_day)")
+
+            conn.execSQL("INSERT INTO campaigns VALUES ('camp_v7', 'WJ10028', 'S10202', 'Lu Su', 172, NULL, 195, 6, 1, 72700, 72695, 2345, 1)")
+            conn.execSQL("INSERT INTO relationships VALUES ('camp_v7', 'WJ10028', 'WJ10039', 72700, 521, 300, 200, 300, 0, 4, 'BELOVED', 72700, 0, 0)")
+            conn.execSQL("INSERT INTO relationships VALUES ('camp_v7', 'WJ_A', 'WJ_B', 72700, 700, 200, 100, 100, 6, 4, 'FRIEND', 72700, 0, 0)")
+            conn.execSQL("INSERT INTO relationships VALUES ('camp_v7', 'WJ_SUNCE', 'WJ_HUANGZU', 72700, 0, 0, 0, 0, 0, -6, 'HOSTILE', 72700, 0, 0)")
+            conn.execSQL("PRAGMA user_version = 7")
+        } finally {
+            conn.close()
+        }
+
+        val db = openHeroAiDatabase(dbFile.absolutePath)
+        try {
+            val campaign = db.campaignDao().findByKey("camp_v7")!!
+            assertFalse(campaign.historicalSeeded, "Migration v7->v8 must reset historical_seeded so outgoingLevels backfill runs")
+
+            val beloved = db.relationshipDao().findActivePair("camp_v7", "WJ10028", "WJ10039")!!
+            assertEquals(SpecialRelationType.BELOVED, beloved.specialRole)
+            assertEquals(RelationStage.GIRLFRIEND, beloved.stageAToB)
+            assertEquals(RelationStage.GIRLFRIEND, beloved.stageBToA)
+            assertEquals(521, beloved.favor)
+            assertEquals(521, beloved.favorBToA)
+
+            val bestFriend = db.relationshipDao().findActivePair("camp_v7", "WJ_A", "WJ_B")!!
+            assertNull(bestFriend.specialRole)
+            assertEquals(RelationStage.BEST_FRIEND, bestFriend.stageAToB)
+            assertEquals(1100, bestFriend.totalRelationPointsBToA)
+
+            val legacyHostile = db.relationshipDao().findActivePair("camp_v7", "WJ_SUNCE", "WJ_HUANGZU")!!
+            assertNull(legacyHostile.specialRole)
+            assertEquals(RelationStage.NONE, legacyHostile.stageAToB)
+            assertEquals(0, legacyHostile.totalRelationPoints)
         } finally {
             db.close()
             tempDir.deleteRecursively()

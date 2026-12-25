@@ -2,59 +2,87 @@ package io.github.hvtklab.heroai.server.domain.social.seeding
 
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
+import io.github.hvtklab.heroai.server.domain.social.model.NativeSocialRules
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
-import io.github.hvtklab.heroai.server.domain.social.model.toServerRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
 
 class HistoricalRelationSeeder {
     /**
-     * Seeds initial native bonds (sworn siblings, spouses, blood relatives, lovers) and historical
+     * Seeds initial native bonds (sworn siblings, spouses, blood relatives, lovers), directed
+     * native `outgoingLevels` (preserving all 6 negative tiers, positive tiers, and one-way
+     * asymmetry without ever synthesizing the reverse direction), and fallback historical
      * affinity/rivalry scores from [heroes] into [existingRelationships].
      *
-     * Complexity: Time `O(H * (N_rel + H_aff))`, Space `O(H + P_seeded)` where `H = heroes.size`.
+     * Idempotent: untouched directions are populated once; directions that already hold
+     * non-zero metrics or a promoted stage are preserved.
+     *
+     * Complexity: Time `O(H * (N_rel + N_lvl + H_aff))`, Space `O(H + P_seeded)` where `H = heroes.size`.
      */
     fun seed(
         heroes: List<HeroSnapshot>,
         existingRelationships: Map<HeroPair, Relationship>,
         gameDay: Int,
     ): List<Relationship> {
+        val heroById = heroes.associateBy { it.heroId }
         val working = existingRelationships.toMutableMap()
         val seededPairs = linkedSetOf<HeroPair>()
-        val liveHeroIds = heroes.mapTo(hashSetOf()) { it.heroId }
 
+        // Pass 1: Special relations (sworn, spouse, beloved, lover, blood kinship).
         for (hero in heroes) {
             hero.nativeSocial?.specialRelations?.forEach { (otherId, specialRole) ->
                 if (otherId == hero.heroId) return@forEach
-                // Deceased historical partners (absent from live roster) are recorded as ENDED/PARTNER_DIED
-                // in special_relations rather than seeded as active bonds in relationships.
-                if (!specialRole.isBloodRelative && otherId !in liveHeroIds) return@forEach
+                // Deceased historical spouses are tracked as ENDED/PARTNER_DIED in special_relations, not live SPOUSE rows.
+                if (specialRole == SpecialRelationType.SPOUSE && otherId !in heroById) return@forEach
                 val pair = HeroPair.of(hero.heroId, otherId)
                 val current = working[pair] ?: Relationship(pair = pair)
-                val updated = applyNativeRelation(current, specialRole.toServerRelationType(), gameDay)
+                val updated = applyNativeSpecialRelation(current, specialRole, gameDay)
                 if (updated != current || pair !in working) {
                     working[pair] = updated
                     seededPairs += pair
                 }
             }
+        }
+
+        // Pass 2: Directed native outgoingLevels (owner -> partner only; never synthesize reverse).
+        for (hero in heroes) {
             hero.nativeSocial?.outgoingLevels?.forEach { (otherId, nativeLevel) ->
                 if (otherId == hero.heroId) return@forEach
-                val tier = nativeLevel.level?.tier ?: return@forEach
-                if (tier > -2) return@forEach
+                val level = nativeLevel.level ?: return@forEach
+                if (level == RelationLevel.UNACQUAINTED) return@forEach
                 val pair = HeroPair.of(hero.heroId, otherId)
                 val current = working[pair] ?: Relationship(pair = pair)
-                val updated = applyNativeRelation(current, RelationType.HOSTILE, gameDay)
+                val updated = applyDirectedOutgoingLevel(
+                    current = current,
+                    owner = hero,
+                    target = heroById[otherId],
+                    level = level,
+                    gameDay = gameDay,
+                )
                 if (updated != current || pair !in working) {
                     working[pair] = updated
                     seededPairs += pair
                 }
             }
+        }
 
+        // Pass 3: Historical affinity / rivalry fallback for directions still untouched.
+        for (hero in heroes) {
             for ((otherId, score) in hero.historicalAffinity) {
                 if (otherId == hero.heroId) continue
                 val pair = HeroPair.of(hero.heroId, otherId)
                 val current = working[pair] ?: Relationship(pair = pair)
-                val updated = applyHistoricalAffinity(current, score, gameDay)
+                val updated = applyHistoricalAffinity(
+                    current = current,
+                    owner = hero,
+                    target = heroById[otherId],
+                    score = score,
+                    gameDay = gameDay,
+                )
                 if (updated != current) {
                     working[pair] = updated
                     seededPairs += pair
@@ -65,46 +93,55 @@ class HistoricalRelationSeeder {
         return seededPairs.mapNotNull { working[it] }
     }
 
-    private fun applyNativeRelation(
+    private fun applyNativeSpecialRelation(
         current: Relationship,
-        relationType: RelationType,
+        role: SpecialRelationType,
         gameDay: Int,
-    ): Relationship = when (relationType) {
-        RelationType.SPOUSE -> {
-            if (current.type == RelationType.SPOUSE && current.metrics.total >= MILESTONE_MIN_POINTS) {
-                current
-            } else {
-                current.copy(
-                    type = RelationType.SPOUSE,
-                    metrics = ensureMinTotalPoints(current, MILESTONE_MIN_POINTS),
-                    lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
-                )
-            }
-        }
-
-        RelationType.SWORN_BOND -> {
-            if (current.type == RelationType.SPOUSE ||
-                (current.type == RelationType.SWORN_BOND && current.metrics.total >= MILESTONE_MIN_POINTS)
+    ): Relationship = when (role) {
+        SpecialRelationType.SPOUSE -> {
+            if (current.specialRole == SpecialRelationType.SPOUSE &&
+                current.aToB.total >= MILESTONE_MIN_POINTS &&
+                current.bToA.total >= MILESTONE_MIN_POINTS
             ) {
                 current
             } else {
                 current.copy(
-                    type = RelationType.SWORN_BOND,
-                    metrics = ensureMinTotalPoints(current, MILESTONE_MIN_POINTS),
+                    specialRole = SpecialRelationType.SPOUSE,
+                    aToB = ensureMinStance(current.aToB, MILESTONE_MIN_POINTS, SpecialRelationType.SPOUSE),
+                    bToA = ensureMinStance(current.bToA, MILESTONE_MIN_POINTS, SpecialRelationType.SPOUSE),
                     lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
                 )
             }
         }
 
-        RelationType.FATHER,
-        RelationType.MOTHER,
-        RelationType.CHILDREN,
-        RelationType.BROTHER,
-        RelationType.SISTER,
+        SpecialRelationType.SWORN_BOND -> {
+            if (current.specialRole == SpecialRelationType.SPOUSE ||
+                (current.specialRole == SpecialRelationType.SWORN_BOND &&
+                    current.aToB.total >= MILESTONE_MIN_POINTS &&
+                    current.bToA.total >= MILESTONE_MIN_POINTS)
+            ) {
+                current
+            } else {
+                current.copy(
+                    specialRole = SpecialRelationType.SWORN_BOND,
+                    aToB = ensureMinStance(current.aToB, MILESTONE_MIN_POINTS, SpecialRelationType.SWORN_BOND),
+                    bToA = ensureMinStance(current.bToA, MILESTONE_MIN_POINTS, SpecialRelationType.SWORN_BOND),
+                    lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
+                )
+            }
+        }
+
+        SpecialRelationType.FATHER,
+        SpecialRelationType.MOTHER,
+        SpecialRelationType.CHILD,
+        SpecialRelationType.BROTHER,
+        SpecialRelationType.SISTER,
         -> {
-            if (FriendshipStages.isMutableFriendshipStage(current.type)) {
+            if (FriendshipStages.isMutableFriendshipStage(current.specialRole)) {
                 current.copy(
-                    type = relationType,
+                    specialRole = role,
+                    aToB = current.aToB.copy(stage = role.defaultStage()),
+                    bToA = current.bToA.copy(stage = role.defaultStage()),
                     lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
                 )
             } else {
@@ -112,91 +149,134 @@ class HistoricalRelationSeeder {
             }
         }
 
-        RelationType.BELOVED,
-        RelationType.LOVER,
+        SpecialRelationType.BELOVED,
+        SpecialRelationType.LOVER,
         -> {
-            if (FriendshipStages.isMutableFriendshipStage(current.type)) {
+            if (FriendshipStages.isMutableFriendshipStage(current.specialRole)) {
                 current.copy(
-                    type = relationType,
-                    metrics = ensureMinTotalPoints(current, LOVER_MIN_POINTS),
+                    specialRole = role,
+                    aToB = ensureMinStance(current.aToB, LOVER_MIN_POINTS, role),
+                    bToA = ensureMinStance(current.bToA, LOVER_MIN_POINTS, role),
                     lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
                 )
             } else {
                 current
             }
         }
+    }
 
-        RelationType.HOSTILE -> {
-            if (current.type == RelationType.STRANGER) {
-                current.copy(
-                    type = RelationType.HOSTILE,
-                    compatibility = current.compatibility.copy(
-                        social = minOf(current.compatibility.social, RIVAL_SOCIAL_COMPAT),
-                    ),
-                    lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
-                )
-            } else {
-                current
-            }
+    private fun applyDirectedOutgoingLevel(
+        current: Relationship,
+        owner: HeroSnapshot,
+        target: HeroSnapshot?,
+        level: RelationLevel,
+        gameDay: Int,
+    ): Relationship {
+        val currentOwnerStance = current.stanceOf(owner.heroId)
+        if (!currentOwnerStance.isUntouched) {
+            return current
         }
 
-        RelationType.STRANGER,
-        RelationType.ACQUAINTED,
-        RelationType.FRIEND,
-        -> current
+        val seededStance = NativeSocialRules.seedStanceFromLevel(
+            level = level,
+            owner = owner,
+            target = target,
+            specialRole = current.specialRole,
+        )
+        val otherId = if (owner.heroId == current.pair.heroA) current.pair.heroB else current.pair.heroA
+        val otherStance = current.stanceOf(otherId)
+
+        val nextSocialCompat = when {
+            level.tier < 0 -> {
+                val floor = NativeSocialRules.negativeSocialCompatFloor(level) ?: RIVAL_SOCIAL_COMPAT
+                val adjustedFloor = if (otherStance.level.tier >= RelationLevel.FRIEND.tier) {
+                    maxOf(floor, ASYMMETRIC_HOSTILE_SOCIAL_COMPAT)
+                } else {
+                    floor
+                }
+                minOf(current.compatibility.social, adjustedFloor)
+            }
+
+            level.tier >= RelationLevel.FRIEND.tier && !otherStance.isHostile ->
+                maxOf(current.compatibility.social, FRIEND_SOCIAL_COMPAT)
+
+            else -> current.compatibility.social
+        }
+
+        return current
+            .withStance(owner.heroId, seededStance)
+            .copy(
+                compatibility = current.compatibility.copy(social = nextSocialCompat),
+                lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
+            )
     }
 
     private fun applyHistoricalAffinity(
         current: Relationship,
+        owner: HeroSnapshot,
+        target: HeroSnapshot?,
         score: Int,
         gameDay: Int,
     ): Relationship {
-        if (current.type == RelationType.SWORN_BOND ||
-            current.type == RelationType.SPOUSE ||
-            current.type == RelationType.FATHER ||
-            current.type == RelationType.MOTHER ||
-            current.type == RelationType.CHILDREN ||
-            current.type == RelationType.BROTHER ||
-            current.type == RelationType.SISTER ||
-            current.type == RelationType.HOSTILE
-        ) {
-            return current
-        }
+        if (current.specialRole != null) return current
+        val ownerStance = current.stanceOf(owner.heroId)
+        if (!ownerStance.isUntouched) return current
 
         return when {
             score >= FRIEND_SCORE_THRESHOLD -> {
+                if (current.isHostile) return current
                 val basePoints = if (score >= SOULMATE_SCORE_THRESHOLD) SOULMATE_BASE_POINTS else FRIEND_BASE_POINTS
-                val withMetrics = current.copy(
-                    metrics = ensureMinTotalPoints(current, basePoints),
-                    compatibility = current.compatibility.copy(
-                        social = maxOf(current.compatibility.social, FRIEND_SOCIAL_COMPAT),
-                    ),
-                    lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
+                val oppositeSex = NativeSocialRules.isOppositeSex(owner, target)
+                val seededStance = DirectionalStance(
+                    metrics = RelationMetrics(favor = basePoints),
+                    stage = FriendshipStages.stageForPoints(basePoints, oppositeSex),
                 )
-                FriendshipStages.updateStage(withMetrics)
+                current
+                    .withStance(owner.heroId, seededStance)
+                    .copy(
+                        compatibility = current.compatibility.copy(
+                            social = maxOf(current.compatibility.social, FRIEND_SOCIAL_COMPAT),
+                        ),
+                        lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
+                    )
             }
 
             score in RIVAL_SCORE_MIN..RIVAL_SCORE_MAX -> {
-                current.copy(
-                    type = if (current.type == RelationType.STRANGER) RelationType.HOSTILE else current.type,
-                    compatibility = current.compatibility.copy(
-                        social = minOf(current.compatibility.social, RIVAL_SOCIAL_COMPAT),
-                    ),
-                    lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
+                val seededStance = NativeSocialRules.seedStanceFromLevel(
+                    level = RelationLevel.ANTAGONISTIC,
+                    owner = owner,
+                    target = target,
+                    specialRole = null,
                 )
+                current
+                    .withStance(owner.heroId, seededStance)
+                    .copy(
+                        compatibility = current.compatibility.copy(
+                            social = minOf(current.compatibility.social, RIVAL_SOCIAL_COMPAT),
+                        ),
+                        lastInteractionDay = maxOf(current.lastInteractionDay, gameDay),
+                    )
             }
 
             else -> current
         }
     }
 
-    private fun ensureMinTotalPoints(current: Relationship, minTotal: Int): io.github.hvtklab.heroai.contract.social.model.RelationMetrics {
-        val deficit = minTotal - current.metrics.total
-        return if (deficit > 0) {
-            current.metrics.copy(favor = current.metrics.favor + deficit)
+    private fun ensureMinStance(
+        stance: DirectionalStance,
+        minTotal: Int,
+        role: SpecialRelationType,
+    ): DirectionalStance {
+        val deficit = minTotal - stance.total
+        val nextMetrics = if (deficit > 0) {
+            stance.metrics.copy(favor = stance.metrics.favor + deficit)
         } else {
-            current.metrics
+            stance.metrics
         }
+        return DirectionalStance(
+            metrics = nextMetrics,
+            stage = role.defaultStage(),
+        )
     }
 
     companion object {
@@ -210,5 +290,6 @@ class HistoricalRelationSeeder {
         const val RIVAL_SCORE_MIN = 1
         const val RIVAL_SCORE_MAX = 3
         const val RIVAL_SOCIAL_COMPAT = -6
+        const val ASYMMETRIC_HOSTILE_SOCIAL_COMPAT = -2
     }
 }

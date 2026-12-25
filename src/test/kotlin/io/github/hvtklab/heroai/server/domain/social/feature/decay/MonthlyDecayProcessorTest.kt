@@ -1,11 +1,11 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.decay
 
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
-import io.github.hvtklab.heroai.contract.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
-import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,25 +25,25 @@ class MonthlyDecayProcessorTest {
             relationships = listOf(
                 Relationship(
                     pair = friendPair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(
                         favor = 1_200, // 5
                         respect = 480, // 2
                         gratitude = 100, // min 1
                         approval = 0, // 0
                     ),
+                    stage = RelationStage.BEST_FRIEND,
                     lastInteractionDay = 600, // 400 > 372
                 ),
                 Relationship(
                     pair = npcLoverPair,
-                    type = RelationType.LOVER,
+                    specialRole = SpecialRelationType.LOVER,
                     metrics = RelationMetrics(favor = 0, respect = 600, gratitude = 240, approval = 10),
                     lastInteractionDay = 600,
                 ),
                 Relationship(
                     pair = recentPair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 500),
+                    stage = RelationStage.FRIEND,
                     lastInteractionDay = 628, // 372 <= 372 -> no decay yet
                 ),
             ),
@@ -67,41 +67,53 @@ class MonthlyDecayProcessorTest {
     }
 
     @Test
-    fun emitsSetRelationCommandWhenDecayDropsStageBelowThresholdForNpcPair() {
+    fun appliesHysteresisOnDecayRetainingFriendAt299AndDemotingBelow150() {
         val processor = MonthlyDecayProcessor()
-        val npcPair = HeroPair.of(HeroId("c"), HeroId("d"))
+        val retainPair = HeroPair.of(HeroId("c"), HeroId("d"))
+        val demotePair = HeroPair.of(HeroId("e"), HeroId("f"))
+
         val outcomes = processor.process(
             currentGameDay = 1_000,
             relationships = listOf(
                 Relationship(
-                    pair = npcPair,
-                    type = RelationType.FRIEND,
+                    pair = retainPair,
                     metrics = RelationMetrics(favor = 300),
+                    stage = RelationStage.FRIEND,
+                    lastInteractionDay = 100,
+                ),
+                Relationship(
+                    pair = demotePair,
+                    metrics = RelationMetrics(favor = 150),
+                    stage = RelationStage.FRIEND,
                     lastInteractionDay = 100,
                 ),
             ),
             playerHeroId = HeroId("a"),
         )
 
-        val outcome = outcomes.single()
-        assertEquals(RelationType.ACQUAINTED, outcome.updated.type)
-        assertTrue(outcome.commands.isEmpty())
+        val retained = outcomes.first { it.updated.pair == retainPair }
+        assertEquals(RelationStage.FRIEND, retained.updated.aToB.stage)
+        assertTrue(retained.commands.isEmpty())
+
+        val demoted = outcomes.first { it.updated.pair == demotePair }
+        assertEquals(RelationStage.NONE, demoted.updated.aToB.stage)
+        assertTrue(demoted.commands.isEmpty())
     }
 
     @Test
     fun exemptsSwornSiblingsSpousesAndBloodRelatives() {
         val processor = MonthlyDecayProcessor()
-        val protectedTypes = listOf(
-            RelationType.SWORN_BOND,
-            RelationType.SPOUSE,
-            RelationType.FATHER,
-            RelationType.CHILDREN,
-            RelationType.BROTHER,
+        val protectedRoles = listOf(
+            SpecialRelationType.SWORN_BOND,
+            SpecialRelationType.SPOUSE,
+            SpecialRelationType.FATHER,
+            SpecialRelationType.CHILD,
+            SpecialRelationType.BROTHER,
         )
-        val relationships = protectedTypes.mapIndexed { idx, rel ->
+        val relationships = protectedRoles.mapIndexed { idx, role ->
             Relationship(
                 pair = HeroPair.of(HeroId("a"), HeroId("p_$idx")),
-                type = rel,
+                specialRole = role,
                 metrics = RelationMetrics(favor = 1_200),
                 lastInteractionDay = 100,
             )

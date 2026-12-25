@@ -15,7 +15,6 @@ import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelation
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationStage
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
@@ -73,7 +72,6 @@ class MilestoneEligibilityTest {
             existingRelationships = mapOf(
                 rivalPair to Relationship(
                     pair = rivalPair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 950),
                     compatibility = DynamicCompatibility(social = 4),
                 ),
@@ -109,7 +107,6 @@ class MilestoneEligibilityTest {
             existingRelationships = mapOf(
                 childPair to Relationship(
                     pair = childPair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1300),
                     compatibility = DynamicCompatibility(battle = 9, social = 4),
                 ),
@@ -148,10 +145,13 @@ class MilestoneEligibilityTest {
         val swornCappedResult = processor.process(
             event = DayTickEvent(GameDate(192, 5, 1), listOf(heroWithTwoNative, candidateSworn)),
             existingRelationships = mapOf(
-                organicPair to Relationship(organicPair, RelationType.SWORN_BOND, RelationMetrics(favor = 1200)),
+                organicPair to Relationship(
+                    pair = organicPair,
+                    specialRole = SpecialRelationType.SWORN_BOND,
+                    metrics = RelationMetrics(favor = 1200),
+                ),
                 candPair to Relationship(
                     pair = candPair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1300),
                     compatibility = DynamicCompatibility(battle = 9, social = 4),
                 ),
@@ -227,7 +227,7 @@ class MilestoneEligibilityTest {
         )
 
         val synced = result.updatedRelationships.first { it.pair == HeroPair.of(player.heroId, existingSwornNpc.heroId) }
-        assertEquals(RelationType.SWORN_BOND, synced.type)
+        assertEquals(SpecialRelationType.SWORN_BOND, synced.specialRole)
         val prompts = result.commands.filterIsInstance<PromptPlayerChoiceCommand>()
         assertEquals(1, prompts.size)
         assertTrue(prompts.single().description.fallbackText?.contains("Candidate") == true)
@@ -292,21 +292,19 @@ class MilestoneEligibilityTest {
             ),
             existingRelationships = mapOf(
                 HeroPair.of(deadSunJian, widowedWuGuotai.heroId) to Relationship(
-                    HeroPair.of(deadSunJian, widowedWuGuotai.heroId),
-                    RelationType.SPOUSE,
-                    RelationMetrics(favor = 1100),
+                    pair = HeroPair.of(deadSunJian, widowedWuGuotai.heroId),
+                    specialRole = SpecialRelationType.SPOUSE,
+                    metrics = RelationMetrics(favor = 1100),
                 ),
                 HeroPair.of(player.heroId, widowedWuGuotai.heroId) to Relationship(
-                    HeroPair.of(player.heroId, widowedWuGuotai.heroId),
-                    RelationType.FRIEND,
-                    RelationMetrics(favor = 950),
-                    DynamicCompatibility(social = 6),
+                    pair = HeroPair.of(player.heroId, widowedWuGuotai.heroId),
+                    metrics = RelationMetrics(favor = 950),
+                    compatibility = DynamicCompatibility(social = 6),
                 ),
                 HeroPair.of(player.heroId, marriedLady.heroId) to Relationship(
-                    HeroPair.of(player.heroId, marriedLady.heroId),
-                    RelationType.FRIEND,
-                    RelationMetrics(favor = 950),
-                    DynamicCompatibility(social = 6),
+                    pair = HeroPair.of(player.heroId, marriedLady.heroId),
+                    metrics = RelationMetrics(favor = 950),
+                    compatibility = DynamicCompatibility(social = 6),
                 ),
             ),
             playerHeroId = player.heroId,

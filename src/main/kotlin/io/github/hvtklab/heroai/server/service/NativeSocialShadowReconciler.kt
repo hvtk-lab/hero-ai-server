@@ -4,11 +4,11 @@ import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
-import io.github.hvtklab.heroai.server.domain.social.model.deriveServerRelationType
+import io.github.hvtklab.heroai.server.domain.social.seeding.deriveSpecialRole
 import io.github.hvtklab.heroai.server.logging.DiagLog
 
 /**
@@ -18,7 +18,7 @@ import io.github.hvtklab.heroai.server.logging.DiagLog
  * Follows TD-0002 completeness rules:
  * - Null/unavailable maps are never treated as empty or absent.
  * - Absent outgoing levels on `SWORN_BOND` pairs are counted as valid native exceptions.
- * - NPC-NPC diffs are evaluated only when [includesNpcPairs] is true (full bond map loaded).
+ * - NPC-NPC diffs are evaluated per exact direction (`owner -> partner`) when [includesNpcPairs] is true.
  */
 internal fun DayTickEvent.reconcileNativeSocialShadow(
     playerId: HeroId,
@@ -30,7 +30,12 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     if (heroes.none { it.nativeSocial != null }) return
 
     val byId = heroes.associateBy { it.heroId }
-    val trackedSpecialTypes = setOf(RelationType.SPOUSE, RelationType.BELOVED, RelationType.LOVER, RelationType.SWORN_BOND)
+    val trackedSpecialRoles = setOf(
+        SpecialRelationType.SPOUSE,
+        SpecialRelationType.BELOVED,
+        SpecialRelationType.LOVER,
+        SpecialRelationType.SWORN_BOND,
+    )
     var staleSpouseDead = 0
     var staleSpouseAbsent = 0
     var staleLoverDead = 0
@@ -53,10 +58,10 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
         report(DiagLog.line("native_social_shadow_diff", "gameDay" to date.gameDay, *fields))
     }
 
-    // 1. Check persisted special bonds (SPOUSE/LOVER/SWORN_BOND) against live roster & complete specialRelations.
+    // 1. Check persisted special bonds (SPOUSE/BELOVED/LOVER/SWORN_BOND) against live roster & complete specialRelations.
     for ((pair, rel) in existing) {
-        if (rel.type !in trackedSpecialTypes) continue
-        val expectedRole = rel.type.toSpecialRole() ?: continue
+        val expectedRole = rel.specialRole ?: continue
+        if (expectedRole !in trackedSpecialRoles) continue
         val involvesPlayer = pair.heroA == playerId || pair.heroB == playerId
         if (!includesNpcPairs && !involvesPlayer) continue
 
@@ -77,7 +82,6 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
         val confirmedAbsentOrDifferent = if (isDeadPartner) {
             ownerSpecial != null && ownerSpecial[partnerId] != expectedRole
         } else {
-            // For living pairs, flag only when every available complete map omits/mismatches the role.
             val available = listOfNotNull(
                 aSpecial?.let { it[pair.heroB] != expectedRole },
                 bSpecial?.let { it[pair.heroA] != expectedRole },
@@ -91,18 +95,18 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             isDeadPartner -> ownerSpecial?.get(partnerId)?.name ?: "absent"
             else -> (aSpecial?.get(pair.heroB) ?: bSpecial?.get(pair.heroA))?.name ?: "absent"
         }
-        when (rel.type) {
-            RelationType.SPOUSE -> if (isDeadPartner) staleSpouseDead++ else staleSpouseAbsent++
-            RelationType.BELOVED, RelationType.LOVER -> if (isDeadPartner) staleLoverDead++ else staleLoverAbsent++
-            RelationType.SWORN_BOND -> if (isDeadPartner) staleSwornDead++ else staleSwornAbsent++
+        when (expectedRole) {
+            SpecialRelationType.SPOUSE -> if (isDeadPartner) staleSpouseDead++ else staleSpouseAbsent++
+            SpecialRelationType.BELOVED, SpecialRelationType.LOVER -> if (isDeadPartner) staleLoverDead++ else staleLoverAbsent++
+            SpecialRelationType.SWORN_BOND -> if (isDeadPartner) staleSwornDead++ else staleSwornAbsent++
             else -> Unit
         }
-        val kind = "stale_${rel.type.name.lowercase()}_${if (isDeadPartner) "dead" else "absent"}"
+        val kind = "stale_${expectedRole.name.lowercase()}_${if (isDeadPartner) "dead" else "absent"}"
         detail(
             "kind" to kind,
             "owner" to ownerId.value,
             "partner" to partnerId.value,
-            "dbType" to rel.type.name,
+            "dbRole" to expectedRole.name,
             "nativeRole" to nativeRoleLabel,
         )
     }
@@ -114,7 +118,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     for (hero in heroes) {
         val special = hero.nativeSocial?.specialRelations ?: continue
         for ((partnerId, role) in special) {
-            val expectedType = role.toRelationType() ?: continue
+            if (role !in trackedSpecialRoles) continue
             if (partnerId == hero.heroId) continue
             val pair = HeroPair.of(hero.heroId, partnerId)
             val involvesPlayer = pair.heroA == playerId || pair.heroB == playerId
@@ -126,19 +130,20 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
                     "owner" to hero.heroId.value,
                     "partner" to partnerId.value,
                     "nativeRole" to role.name,
-                    "dbType" to (existing[pair]?.type?.name ?: "absent"),
+                    "dbRole" to (existing[pair]?.specialRole?.name ?: "absent"),
                 )
             }
             if (!checkedSpecialPairs.add(pair)) continue
+            if (role == SpecialRelationType.SPOUSE && partnerId !in byId) continue
             val current = existing[pair]
-            if (current?.type == expectedType) continue
+            if (current?.specialRole == role) continue
             missingNativeSpecial++
             detail(
                 "kind" to "missing_native_special",
                 "owner" to hero.heroId.value,
                 "partner" to partnerId.value,
                 "nativeRole" to role.name,
-                "dbType" to (current?.type?.name ?: "absent"),
+                "dbRole" to (current?.specialRole?.name ?: "absent"),
             )
         }
     }
@@ -147,32 +152,36 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     for (hero in heroes) {
         if (hero.heroId == playerId) continue
         val nativePlayer = hero.nativeSocial?.playerRelationship ?: continue
-        val nativeType = nativePlayer.deriveServerRelationType(hero.nativeSocial?.specialRelations?.get(playerId))
+        val nativeRole = nativePlayer.deriveSpecialRole(hero.nativeSocial?.specialRelations?.get(playerId))
+        val nativeStage = nativePlayer.stage.stage
         val pair = HeroPair.of(playerId, hero.heroId)
         val current = existing[pair]
         if (current == null) {
-            if (nativeType != RelationType.STRANGER) {
+            if (nativeRole != null || (nativeStage != null && nativeStage != RelationStage.NONE) || nativePlayer.total != 0) {
                 playerMissingInDb++
                 detail(
                     "kind" to "player_missing_in_db",
                     "owner" to hero.heroId.value,
-                    "nativeType" to nativeType.name,
+                    "nativeRole" to (nativeRole?.name ?: "NONE"),
+                    "nativeStage" to (nativeStage?.name ?: "UNKNOWN"),
                     "nativeLevel" to (nativePlayer.level.level?.tier ?: nativePlayer.level.unknownCode),
                 )
             }
             continue
         }
-        if (current.type != nativeType) {
+        if (current.specialRole != nativeRole || (nativeStage != null && current.aToB.stage != nativeStage)) {
             playerTypeDiffs++
             detail(
-                "kind" to "player_type_diff",
+                "kind" to "player_role_or_stage_diff",
                 "owner" to hero.heroId.value,
-                "nativeType" to nativeType.name,
-                "dbType" to current.type.name,
+                "nativeRole" to (nativeRole?.name ?: "NONE"),
+                "dbRole" to (current.specialRole?.name ?: "NONE"),
+                "nativeStage" to (nativeStage?.name ?: "UNKNOWN"),
+                "dbStage" to current.aToB.stage.name,
             )
         }
         nativePlayer.level.level?.let { nativeLevel ->
-            val dbLevel = FriendshipStages.pointsToLevel(current.metrics.total)
+            val dbLevel = FriendshipStages.pointsToLevel(current.metrics.total, current.aToB.stage, current.specialRole)
             if (dbLevel != nativeLevel.tier) {
                 playerLevelDiffs++
                 detail(
@@ -194,7 +203,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
         }
     }
 
-    // 4. Check NPC-NPC outgoing levels vs working DB when full bond set is loaded.
+    // 4. Check NPC-NPC directed outgoing levels vs working DB when full bond set is loaded.
     if (includesNpcPairs) {
         for (hero in heroes) {
             if (hero.heroId == playerId) continue
@@ -202,15 +211,16 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             for ((partnerId, nativeLevel) in outgoing) {
                 if (partnerId == playerId || partnerId == hero.heroId || partnerId !in byId) continue
                 val current = existing[HeroPair.of(hero.heroId, partnerId)] ?: continue
-                if (current.type == RelationType.SWORN_BOND) continue
+                if (current.specialRole == SpecialRelationType.SWORN_BOND) continue
                 val known = nativeLevel.level ?: continue
-                if (current.level != known.tier) {
+                val directedLevel = current.stanceOf(hero.heroId).level.tier
+                if (directedLevel != known.tier) {
                     npcLevelDiffs++
                 }
             }
         }
         for ((pair, rel) in existing) {
-            if (rel.type != RelationType.SWORN_BOND) continue
+            if (rel.specialRole != SpecialRelationType.SWORN_BOND) continue
             if (pair.heroA == playerId || pair.heroB == playerId) continue
             val aOutgoing = byId[pair.heroA]?.nativeSocial?.outgoingLevels
             val bOutgoing = byId[pair.heroB]?.nativeSocial?.outgoingLevels
@@ -241,20 +251,4 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             "detailsEmitted" to detailsEmitted,
         ),
     )
-}
-
-private fun RelationType.toSpecialRole(): SpecialRelationType? = when (this) {
-    RelationType.SPOUSE -> SpecialRelationType.SPOUSE
-    RelationType.BELOVED -> SpecialRelationType.BELOVED
-    RelationType.LOVER -> SpecialRelationType.LOVER
-    RelationType.SWORN_BOND -> SpecialRelationType.SWORN_BOND
-    else -> null
-}
-
-private fun SpecialRelationType.toRelationType(): RelationType? = when (this) {
-    SpecialRelationType.SPOUSE -> RelationType.SPOUSE
-    SpecialRelationType.BELOVED -> RelationType.BELOVED
-    SpecialRelationType.LOVER -> RelationType.LOVER
-    SpecialRelationType.SWORN_BOND -> RelationType.SWORN_BOND
-    else -> null
 }
