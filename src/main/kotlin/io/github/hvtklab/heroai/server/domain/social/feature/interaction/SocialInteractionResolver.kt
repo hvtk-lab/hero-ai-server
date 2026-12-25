@@ -5,7 +5,7 @@ import io.github.hvtklab.heroai.contract.command.NotificationImportance
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -161,7 +161,7 @@ internal class SocialInteractionResolver(
     ): SocialInteractionOutcome {
         var gain = random.nextInt(MIN_BASE_HARMONY_GAIN, MAX_BASE_HARMONY_GAIN_EXCLUSIVE) +
             (totalCompat / 4).coerceIn(-10, 15)
-        if (relationship.type == RelationType.LOVER) {
+        if (relationship.type == RelationType.BELOVED || relationship.type == RelationType.LOVER) {
             gain = (gain * COURTING_GAIN_MULTIPLIER).roundToInt()
         }
         gain = maxOf(MIN_FINAL_HARMONY_GAIN, gain)
@@ -250,6 +250,7 @@ internal class SocialInteractionResolver(
         RelationType.SISTER,
         -> -3
 
+        RelationType.BELOVED,
         RelationType.LOVER,
         RelationType.FRIEND,
         -> -(points / 250)

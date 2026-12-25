@@ -7,7 +7,9 @@ import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
@@ -104,7 +106,7 @@ class MarriageHandlerTest {
             factionId = faction,
             gender = HeroGender.MALE,
             age = 26,
-            playerRelation = RelationType.SPOUSE,
+            nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("hero_player") to SpecialRelationType.SPOUSE)),
         )
         val suitor2 = HeroSnapshot(
             heroId = HeroId("hero_husband2"),

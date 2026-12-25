@@ -5,8 +5,10 @@ import io.github.hvtklab.heroai.contract.command.NotificationImportance
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.toBondTypeOrNull
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -138,7 +140,7 @@ internal class ProposalDecisionHandler(
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = pair,
-            relationType = nextType,
+            relation = nextType.toBondTypeOrNull() ?: BondType.LOVER,
         )
         commands += ShowNotificationCommand(
             commandId = nextCommandId(),
@@ -210,6 +212,7 @@ internal class ProposalDecisionHandler(
     ): Boolean = when (kind) {
         ProposalKind.SWORN -> {
             if (existing.type == RelationType.SWORN_BOND ||
+                existing.type == RelationType.BELOVED ||
                 existing.type == RelationType.LOVER ||
                 existing.type == RelationType.SPOUSE
             ) return false
@@ -221,6 +224,7 @@ internal class ProposalDecisionHandler(
 
         ProposalKind.CONFESS -> {
             if (existing.type == RelationType.SWORN_BOND ||
+                existing.type == RelationType.BELOVED ||
                 existing.type == RelationType.LOVER ||
                 existing.type == RelationType.SPOUSE
             ) return false
@@ -248,7 +252,7 @@ internal class ProposalDecisionHandler(
         playerHeroId: HeroId,
         relationships: Map<HeroPair, Relationship>,
     ): Boolean = relationships.values.any { rel ->
-        (rel.type == RelationType.LOVER || rel.type == RelationType.SPOUSE) &&
+        (rel.type == RelationType.BELOVED || rel.type == RelationType.LOVER || rel.type == RelationType.SPOUSE) &&
             ((rel.pair.heroA == npcId && rel.pair.heroB != playerHeroId) ||
                 (rel.pair.heroB == npcId && rel.pair.heroA != playerHeroId))
     }

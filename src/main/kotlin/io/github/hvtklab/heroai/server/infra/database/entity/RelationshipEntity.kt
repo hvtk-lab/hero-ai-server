@@ -3,7 +3,7 @@ package io.github.hvtklab.heroai.server.infra.database.entity
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.Index
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 
 @Entity(
     tableName = "relationships",

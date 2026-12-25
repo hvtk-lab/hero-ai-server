@@ -1,7 +1,7 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.friendship
 
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.server.domain.social.compatibility.addBattle

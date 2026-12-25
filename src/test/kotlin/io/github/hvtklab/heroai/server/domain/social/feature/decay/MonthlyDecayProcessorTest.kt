@@ -3,7 +3,7 @@ package io.github.hvtklab.heroai.server.domain.social.feature.decay
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
@@ -85,9 +85,7 @@ class MonthlyDecayProcessorTest {
 
         val outcome = outcomes.single()
         assertEquals(RelationType.ACQUAINTED, outcome.updated.type)
-        val setCmd = outcome.commands.single() as SetRelationCommand
-        assertEquals(npcPair, setCmd.pair)
-        assertEquals(RelationType.ACQUAINTED, setCmd.relationType)
+        assertTrue(outcome.commands.isEmpty())
     }
 
     @Test

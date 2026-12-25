@@ -4,10 +4,11 @@ import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.deriveServerRelationType
 import io.github.hvtklab.heroai.server.logging.DiagLog
 
 /**
@@ -29,7 +30,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     if (heroes.none { it.nativeSocial != null }) return
 
     val byId = heroes.associateBy { it.heroId }
-    val trackedSpecialTypes = setOf(RelationType.SPOUSE, RelationType.LOVER, RelationType.SWORN_BOND)
+    val trackedSpecialTypes = setOf(RelationType.SPOUSE, RelationType.BELOVED, RelationType.LOVER, RelationType.SWORN_BOND)
     var staleSpouseDead = 0
     var staleSpouseAbsent = 0
     var staleLoverDead = 0
@@ -92,7 +93,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
         }
         when (rel.type) {
             RelationType.SPOUSE -> if (isDeadPartner) staleSpouseDead++ else staleSpouseAbsent++
-            RelationType.LOVER -> if (isDeadPartner) staleLoverDead++ else staleLoverAbsent++
+            RelationType.BELOVED, RelationType.LOVER -> if (isDeadPartner) staleLoverDead++ else staleLoverAbsent++
             RelationType.SWORN_BOND -> if (isDeadPartner) staleSwornDead++ else staleSwornAbsent++
             else -> Unit
         }
@@ -146,26 +147,27 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     for (hero in heroes) {
         if (hero.heroId == playerId) continue
         val nativePlayer = hero.nativeSocial?.playerRelationship ?: continue
+        val nativeType = nativePlayer.deriveServerRelationType(hero.nativeSocial?.specialRelations?.get(playerId))
         val pair = HeroPair.of(playerId, hero.heroId)
         val current = existing[pair]
         if (current == null) {
-            if (nativePlayer.type != RelationType.STRANGER) {
+            if (nativeType != RelationType.STRANGER) {
                 playerMissingInDb++
                 detail(
                     "kind" to "player_missing_in_db",
                     "owner" to hero.heroId.value,
-                    "nativeType" to nativePlayer.type.name,
+                    "nativeType" to nativeType.name,
                     "nativeLevel" to (nativePlayer.level.level?.tier ?: nativePlayer.level.unknownCode),
                 )
             }
             continue
         }
-        if (current.type != nativePlayer.type) {
+        if (current.type != nativeType) {
             playerTypeDiffs++
             detail(
                 "kind" to "player_type_diff",
                 "owner" to hero.heroId.value,
-                "nativeType" to nativePlayer.type.name,
+                "nativeType" to nativeType.name,
                 "dbType" to current.type.name,
             )
         }
@@ -243,6 +245,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
 
 private fun RelationType.toSpecialRole(): SpecialRelationType? = when (this) {
     RelationType.SPOUSE -> SpecialRelationType.SPOUSE
+    RelationType.BELOVED -> SpecialRelationType.BELOVED
     RelationType.LOVER -> SpecialRelationType.LOVER
     RelationType.SWORN_BOND -> SpecialRelationType.SWORN_BOND
     else -> null
@@ -250,6 +253,7 @@ private fun RelationType.toSpecialRole(): SpecialRelationType? = when (this) {
 
 private fun SpecialRelationType.toRelationType(): RelationType? = when (this) {
     SpecialRelationType.SPOUSE -> RelationType.SPOUSE
+    SpecialRelationType.BELOVED -> RelationType.BELOVED
     SpecialRelationType.LOVER -> RelationType.LOVER
     SpecialRelationType.SWORN_BOND -> RelationType.SWORN_BOND
     else -> null

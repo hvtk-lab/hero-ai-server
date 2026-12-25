@@ -4,7 +4,7 @@ import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -131,8 +131,13 @@ class LoveRivalDecisionHandlerTest {
         assertEquals(350, downgraded.metrics.total)
         assertEquals(RelationType.FRIEND, downgraded.type)
         assertTrue(
-            contestWon.commands.filterIsInstance<SetRelationCommand>().any {
-                it.pair == HeroPair.of(suitor, crush) && it.relationType == RelationType.FRIEND
+            contestWon.updatedRelationships.any {
+                it.pair == HeroPair.of(suitor, crush) && it.type == RelationType.FRIEND
+            },
+        )
+        assertTrue(
+            contestWon.commands.filterIsInstance<SetRelationCommand>().none {
+                it.pair == HeroPair.of(suitor, crush)
             },
         )
 

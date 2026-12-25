@@ -1,7 +1,7 @@
 package io.github.hvtklab.heroai.server.infra.database
 
 import androidx.room3.ColumnTypeConverter
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 
 internal fun parseLegacyRelationType(raw: String): RelationType = when (raw) {
     "ACQUAINTANCE" -> RelationType.ACQUAINTED

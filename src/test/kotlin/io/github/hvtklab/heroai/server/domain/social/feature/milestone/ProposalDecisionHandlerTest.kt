@@ -2,8 +2,9 @@ package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -48,7 +49,7 @@ class ProposalDecisionHandlerTest {
         assertEquals(1200, accepted.updatedRelationships.single().metrics.total)
         assertTrue(accepted.commands.filterIsInstance<AdjustRelationMetricsCommand>().isEmpty())
         val setCmd = accepted.commands.filterIsInstance<SetRelationCommand>().single()
-        assertEquals(RelationType.SWORN_BOND, setCmd.relationType)
+        assertEquals(BondType.SWORN_BOND, setCmd.relation)
 
         val declined = processor.process(
             context = ctx,

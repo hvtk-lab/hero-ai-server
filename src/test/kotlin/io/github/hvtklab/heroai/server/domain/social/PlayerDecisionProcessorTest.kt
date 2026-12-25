@@ -3,7 +3,7 @@ package io.github.hvtklab.heroai.server.domain.social
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -81,8 +81,13 @@ class PlayerDecisionProcessorTest {
             monthIndex = 2000,
         )
         assertTrue(
-            blessed.commands.filterIsInstance<SetRelationCommand>().any {
-                it.pair == HeroPair.of(player, crush) && it.relationType == RelationType.FRIEND
+            blessed.updatedRelationships.any {
+                it.pair == HeroPair.of(player, crush) && it.type == RelationType.FRIEND
+            },
+        )
+        assertTrue(
+            blessed.commands.filterIsInstance<SetRelationCommand>().none {
+                it.pair == HeroPair.of(player, crush)
             },
         )
 

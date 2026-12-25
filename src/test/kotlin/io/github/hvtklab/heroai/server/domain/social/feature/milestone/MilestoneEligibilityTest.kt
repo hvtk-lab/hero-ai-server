@@ -7,7 +7,15 @@ import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
+import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
+import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
+import io.github.hvtklab.heroai.contract.social.observation.NativeRelationStage
+import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
+import io.github.hvtklab.heroai.server.domain.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
@@ -118,9 +126,11 @@ class MilestoneEligibilityTest {
             age = 26,
             stats = HeroStats(valor = 90),
             traits = listOf("LikeWine"),
-            nativeRelations = mapOf(
-                HeroId("native_1") to RelationType.SWORN_BOND,
-                HeroId("native_2") to RelationType.SWORN_BOND,
+            nativeSocial = NativeSocialSnapshot(
+                specialRelations = mapOf(
+                    HeroId("native_1") to SpecialRelationType.SWORN_BOND,
+                    HeroId("native_2") to SpecialRelationType.SWORN_BOND,
+                ),
             ),
         )
         val candidateSworn = HeroSnapshot(
@@ -174,7 +184,14 @@ class MilestoneEligibilityTest {
             factionId = faction,
             gender = HeroGender.MALE,
             age = 27,
-            playerRelation = RelationType.SWORN_BOND,
+            nativeSocial = NativeSocialSnapshot(
+                playerRelationship = NativePlayerRelationship(
+                    NativeRelationStage(RelationStage.BROTHER),
+                    NativeRelationLevel(RelationLevel.BONDED),
+                    NativePlayerMetrics(1200, 0, 0, 0),
+                    1200,
+                ),
+            ),
             nativePlayerMetrics = RelationMetrics(favor = 1200),
         )
         val uncappedCandidateForPlayer = HeroSnapshot(
@@ -195,7 +212,7 @@ class MilestoneEligibilityTest {
             age = 26,
             stats = HeroStats(valor = 90),
             traits = listOf("LikeWine"),
-            nativeRelations = mapOf(HeroId("hero_other_sworn") to RelationType.SWORN_BOND),
+            nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("hero_other_sworn") to SpecialRelationType.SWORN_BOND)),
             nativePlayerMetrics = RelationMetrics(favor = 1300),
         )
 
