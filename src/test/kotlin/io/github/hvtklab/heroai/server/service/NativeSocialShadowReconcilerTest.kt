@@ -60,6 +60,38 @@ class NativeSocialShadowReconcilerTest {
     }
 
     @Test
+    fun detectsNativeDeadSpouseKeptInRuntimeSpecialRelations() {
+        val tick = DayTickEvent(
+            date = date,
+            heroes = listOf(
+                HeroSnapshot(player, "Lu Su", nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap())),
+                HeroSnapshot(
+                    wuGuotai,
+                    "Wu Guotai",
+                    nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(sunJianDead to SpecialRelationType.SPOUSE)),
+                ),
+                HeroSnapshot(
+                    wuYi,
+                    "Wu Yi",
+                    nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(sunJianDead to SpecialRelationType.SPOUSE)),
+                ),
+            ),
+        )
+        val existing = mapOf(
+            HeroPair.of(sunJianDead, wuGuotai) to Relationship(HeroPair.of(sunJianDead, wuGuotai), RelationType.SPOUSE),
+            HeroPair.of(sunJianDead, wuYi) to Relationship(HeroPair.of(sunJianDead, wuYi), RelationType.SPOUSE),
+        )
+        val lines = mutableListOf<String>()
+        tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = true) { lines.add(it) }
+
+        val summary = lines.last().split(' ')
+        assertTrue("staleSpouseDead=0" in summary, lines.joinToString("\n"))
+        assertTrue("nativeDeadSpouse=2" in summary, lines.joinToString("\n"))
+        assertTrue(lines.any { "kind=native_dead_spouse" in it && "owner=WJ10039" in it && "partner=WJ10038" in it })
+        assertTrue(lines.any { "kind=native_dead_spouse" in it && "owner=WJ11001" in it && "partner=WJ10038" in it })
+    }
+
+    @Test
     fun detectsMissingNativeSpecialPlayerDriftAndRespectsValidSwornWithoutLevel() {
         val tick = DayTickEvent(
             date = date,

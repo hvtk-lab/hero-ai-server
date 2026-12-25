@@ -36,6 +36,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     var staleLoverAbsent = 0
     var staleSwornDead = 0
     var staleSwornAbsent = 0
+    var nativeDeadSpouse = 0
     var missingNativeSpecial = 0
     var playerTypeDiffs = 0
     var playerLevelDiffs = 0
@@ -105,8 +106,10 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
         )
     }
 
-    // 2. Check live native special roles missing or mismatched in working DB (deduplicated per unordered pair).
+    // 2. Check live native special roles missing or mismatched in working DB (deduplicated per unordered pair),
+    // and track native SPOUSE entries whose partner is absent from the live roster (deceased historical spouse).
     val checkedSpecialPairs = hashSetOf<HeroPair>()
+    val checkedDeadSpousePairs = hashSetOf<HeroPair>()
     for (hero in heroes) {
         val special = hero.nativeSocial?.specialRelations ?: continue
         for ((partnerId, role) in special) {
@@ -115,6 +118,16 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             val pair = HeroPair.of(hero.heroId, partnerId)
             val involvesPlayer = pair.heroA == playerId || pair.heroB == playerId
             if (!includesNpcPairs && !involvesPlayer) continue
+            if (role == SpecialRelationType.SPOUSE && partnerId !in byId && checkedDeadSpousePairs.add(pair)) {
+                nativeDeadSpouse++
+                detail(
+                    "kind" to "native_dead_spouse",
+                    "owner" to hero.heroId.value,
+                    "partner" to partnerId.value,
+                    "nativeRole" to role.name,
+                    "dbType" to (existing[pair]?.type?.name ?: "absent"),
+                )
+            }
             if (!checkedSpecialPairs.add(pair)) continue
             val current = existing[pair]
             if (current?.type == expectedType) continue
@@ -215,6 +228,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             "staleLoverAbsent" to staleLoverAbsent,
             "staleSwornDead" to staleSwornDead,
             "staleSwornAbsent" to staleSwornAbsent,
+            "nativeDeadSpouse" to nativeDeadSpouse,
             "missingNativeSpecial" to missingNativeSpecial,
             "playerMissingInDb" to playerMissingInDb,
             "playerTypeDiffs" to playerTypeDiffs,
