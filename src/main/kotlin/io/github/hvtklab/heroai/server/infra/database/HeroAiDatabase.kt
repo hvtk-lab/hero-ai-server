@@ -16,6 +16,7 @@ import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
+import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
@@ -25,6 +26,7 @@ import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 
@@ -39,12 +41,14 @@ import kotlinx.coroutines.Dispatchers
         PendingChoiceEntity::class,
         BridgeSessionEntity::class,
         PlayerCrushEntity::class,
+        SpecialRelationEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
+        AutoMigration(from = 6, to = 7),
     ],
 )
 @ColumnTypeConverters(RelationTypeConverters::class)
@@ -56,6 +60,7 @@ abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun pendingChoiceDao(): PendingChoiceDao
     abstract fun bridgeSessionDao(): BridgeSessionDao
     abstract fun playerCrushDao(): PlayerCrushDao
+    abstract fun specialRelationDao(): SpecialRelationDao
 }
 
 private val migration1To2 = object : Migration(1, 2) {

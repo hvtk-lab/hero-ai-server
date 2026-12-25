@@ -22,6 +22,7 @@ import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompatibility
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
+import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import kotlin.random.Random
 import kotlin.test.Test
@@ -230,5 +231,89 @@ class MilestoneEligibilityTest {
         val prompts = result.commands.filterIsInstance<PromptPlayerChoiceCommand>()
         assertEquals(1, prompts.size)
         assertTrue(prompts.single().description.fallbackText?.contains("Candidate") == true)
+    }
+
+    @Test
+    fun widowedNpcWithDeceasedSpouseCanConfessWhileLivingSpouseStillBlocks() {
+        var seq = 0
+        val processor = MonthlyMajorEventsProcessor(
+            random = Random(1),
+            nextCommandId = { CommandId("cmd-${++seq}") },
+        )
+        val faction = FactionId("wu")
+        val player = HeroSnapshot(
+            heroId = HeroId("WJ10028"),
+            name = "Lu Su",
+            factionId = faction,
+            gender = HeroGender.MALE,
+            age = 26,
+            stats = HeroStats(charm = 90),
+            traits = listOf("LikeWine"),
+        )
+        val deadSunJian = HeroId("WJ10038")
+        val livingSpouse = HeroSnapshot(
+            heroId = HeroId("WJ_ALIVE_HUSBAND"),
+            name = "Alive Husband",
+            factionId = faction,
+            gender = HeroGender.MALE,
+            age = 30,
+        )
+        val widowedWuGuotai = HeroSnapshot(
+            heroId = HeroId("WJ10039"),
+            name = "Wu Guotai",
+            factionId = faction,
+            gender = HeroGender.FEMALE,
+            age = 28,
+            stats = HeroStats(charm = 90),
+            traits = listOf("LikeWine"),
+            nativePlayerMetrics = RelationMetrics(favor = 950),
+            nativeSocial = NativeSocialSnapshot(
+                specialRelations = mapOf(deadSunJian to SpecialRelationType.SPOUSE),
+            ),
+        )
+        val marriedLady = HeroSnapshot(
+            heroId = HeroId("WJ_MARRIED_LADY"),
+            name = "Married Lady",
+            factionId = faction,
+            gender = HeroGender.FEMALE,
+            age = 25,
+            stats = HeroStats(charm = 90),
+            traits = listOf("LikeWine"),
+            nativePlayerMetrics = RelationMetrics(favor = 950),
+            nativeSocial = NativeSocialSnapshot(
+                specialRelations = mapOf(livingSpouse.heroId to SpecialRelationType.SPOUSE),
+            ),
+        )
+
+        val result = processor.process(
+            event = DayTickEvent(
+                GameDate(195, 6, 1),
+                listOf(player, livingSpouse, widowedWuGuotai, marriedLady),
+            ),
+            existingRelationships = mapOf(
+                HeroPair.of(deadSunJian, widowedWuGuotai.heroId) to Relationship(
+                    HeroPair.of(deadSunJian, widowedWuGuotai.heroId),
+                    RelationType.SPOUSE,
+                    RelationMetrics(favor = 1100),
+                ),
+                HeroPair.of(player.heroId, widowedWuGuotai.heroId) to Relationship(
+                    HeroPair.of(player.heroId, widowedWuGuotai.heroId),
+                    RelationType.FRIEND,
+                    RelationMetrics(favor = 950),
+                    DynamicCompatibility(social = 6),
+                ),
+                HeroPair.of(player.heroId, marriedLady.heroId) to Relationship(
+                    HeroPair.of(player.heroId, marriedLady.heroId),
+                    RelationType.FRIEND,
+                    RelationMetrics(favor = 950),
+                    DynamicCompatibility(social = 6),
+                ),
+            ),
+            playerHeroId = player.heroId,
+        )
+
+        val proposal = assertIs<PendingChoiceContext.Proposal>(result.pendingChoices.single())
+        assertEquals(widowedWuGuotai.heroId, proposal.npcId)
+        assertEquals(ProposalKind.CONFESS, proposal.kind)
     }
 }

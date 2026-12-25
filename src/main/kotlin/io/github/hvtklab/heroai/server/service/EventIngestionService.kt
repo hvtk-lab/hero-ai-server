@@ -3,6 +3,7 @@ package io.github.hvtklab.heroai.server.service
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
@@ -39,6 +40,7 @@ import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
+import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
@@ -87,6 +89,7 @@ class EventIngestionService(
     private val bridgeSessionDao: BridgeSessionDao? = null,
     private val socialSettingsStore: SocialSettingsStore? = null,
     private val playerCrushDao: PlayerCrushDao? = null,
+    private val specialRelationDao: SpecialRelationDao? = null,
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
@@ -316,17 +319,24 @@ class EventIngestionService(
                     pair to entity.toRelationship(pair)
                 }
         } else emptyMap()
-        val pendingPairs = if (tick.hasRoster) {
-            pendingCommandDao.findUnacked(key).mapNotNullTo(hashSetOf()) {
-                (decodeStoredCommand(it.payloadJson) as? AdjustRelationMetricsCommand)?.pair
-            }
-        } else emptySet()
+        val unackedCommands = if (tick.hasRoster) {
+            pendingCommandDao.findUnacked(key).mapNotNull { decodeStoredCommand(it.payloadJson) }
+        } else emptyList()
+        val pendingMetricPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
+            (it as? AdjustRelationMetricsCommand)?.pair
+        }
+        val pendingBondPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
+            (it as? SetRelationCommand)?.pair
+        }
         val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
         } else emptyList()
         val markedCrushes = if (tick.needsChoices && playerCrushDao != null) {
             playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
         } else emptySet()
+        val existingSpecialRows = if (tick.hasRoster && specialRelationDao != null) {
+            specialRelationDao.findAllByCampaign(key)
+        } else emptyList()
         val afterLoadNs = nanoTime()
         if (tick.needsAllBonds || tick.hasRoster) {
             rawEvent.reconcileNativeSocialShadow(
@@ -337,7 +347,26 @@ class EventIngestionService(
             )
         }
 
-        val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices, markedCrushes)
+        if (tick.hasRoster && specialRelationDao != null) {
+            val specialDiff = SpecialRelationReconciler.reconcile(
+                campaignKey = key,
+                playerHeroId = playerHeroId,
+                gameDay = gameDay,
+                heroes = rawEvent.heroes,
+                existingRows = existingSpecialRows,
+                pendingBondPairs = pendingBondPairs,
+            )
+            applySpecialRelationDiff(specialDiff)
+        }
+
+        val diff = tick.process(
+            player = playerHeroId,
+            existing = existing,
+            pendingMetricPairs = pendingMetricPairs,
+            activeChoices = activeChoices,
+            markedCrushes = markedCrushes,
+            pendingBondPairs = pendingBondPairs,
+        )
         val afterEvalNs = nanoTime()
         val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
         val nextSocialGameDay = diff.nextSocialGameDay
@@ -422,7 +451,10 @@ class EventIngestionService(
                         )
                     },
                 )
-                is SocialChange.Commands -> queued += enqueueCommands(key, day, change.commands)
+                is SocialChange.Commands -> {
+                    recordSimulationBondsFromCommands(key, day, change.commands)
+                    queued += enqueueCommands(key, day, change.commands)
+                }
             }
         }
         return queued
@@ -476,6 +508,11 @@ class EventIngestionService(
                 pair to row.toRelationship(pair)
             }
 
+        val liveHeroIds = bridgeSessionDao?.active()
+            ?.takeIf { it.campaignKey == campaign.campaignKey }
+            ?.latestRosterJson
+            ?.let { ContractJson.decodeFromString<Map<String, String>>(it).keys.mapTo(hashSetOf(), ::HeroId) }
+
         val decisionProcessor = socialSettingsStore?.current()?.let(playerDecisionProcessor::withSettings) ?: playerDecisionProcessor
         val result = decisionProcessor.process(
             context = context,
@@ -484,6 +521,7 @@ class EventIngestionService(
             relationships = relationships,
             gameDay = gameDay,
             monthIndex = monthIndex,
+            liveHeroIds = liveHeroIds,
         )
         if (!result.resolved) {
             log.warn(
@@ -522,6 +560,7 @@ class EventIngestionService(
         }
         dao.markResolved(campaign.campaignKey, event.commandId.value, gameDay)
         pendingCommandDao.markAcked(campaign.campaignKey, listOf(event.commandId.value), gameDay)
+        recordSimulationBondsFromCommands(campaign.campaignKey, gameDay, result.commands)
         val queued = enqueueCommands(campaign.campaignKey, gameDay, result.commands)
         log.info(
             DiagLog.line(
@@ -576,6 +615,38 @@ class EventIngestionService(
             )
         }
         memoryDao.insertParticipants(participants)
+    }
+
+    private suspend fun applySpecialRelationDiff(diff: SpecialRelationSyncDiff) {
+        val dao = specialRelationDao ?: return
+        if (diff.isEmpty) return
+        for (ending in diff.endings) {
+            dao.markEnded(ending.id, ending.endReason, ending.endedDay)
+        }
+        if (diff.inserts.isNotEmpty()) {
+            dao.insertAll(diff.inserts)
+        }
+    }
+
+    private suspend fun recordSimulationBondsFromCommands(
+        campaignKey: String,
+        gameDay: Int,
+        commands: List<ServerCommand>,
+    ) {
+        val dao = specialRelationDao ?: return
+        val bondCommands = commands.filterIsInstance<SetRelationCommand>()
+        if (bondCommands.isEmpty()) return
+        for (cmd in bondCommands) {
+            val currentRows = dao.findAllByCampaign(campaignKey)
+            val diff = SpecialRelationReconciler.planSimulationBond(
+                campaignKey = campaignKey,
+                pair = cmd.pair,
+                bond = cmd.relation,
+                gameDay = gameDay,
+                existingRows = currentRows,
+            )
+            applySpecialRelationDiff(diff)
+        }
     }
 
     /**

@@ -77,6 +77,7 @@ internal object MilestoneEligibility {
         heroB: HeroSnapshot,
         playerHeroId: HeroId?,
         working: Map<HeroPair, Relationship>,
+        liveHeroIds: Set<HeroId>? = null,
     ): Boolean {
         val pairType = working.values.firstOrNull { rel ->
             (rel.pair.heroA == heroA.heroId && rel.pair.heroB == heroB.heroId) ||
@@ -86,27 +87,39 @@ internal object MilestoneEligibility {
             isNativeLover(heroA, heroB, playerHeroId)
         val npc = getPlayerNpcPartner(heroA, heroB, playerHeroId)
         if (npc != null && playerHeroId != null) {
-            // Player proposals restrict the NPC's other partners only.
+            // Player proposals restrict the NPC's other living partners only.
             return !nativeLoverUnsynced &&
-                !isMarriedNativelyOrLocally(npc, working) &&
+                !isMarriedNativelyOrLocally(npc, working, liveHeroIds) &&
                 !isPlayerSpouse(npc, playerHeroId) &&
-                !hasOtherRomancePartner(npc.heroId, playerHeroId, working)
+                !hasOtherRomancePartner(npc.heroId, playerHeroId, working, liveHeroIds)
         }
         return !nativeLoverUnsynced &&
-            !isMarriedNativelyOrLocally(heroA, working) &&
-            !isMarriedNativelyOrLocally(heroB, working) &&
+            !isMarriedNativelyOrLocally(heroA, working, liveHeroIds) &&
+            !isMarriedNativelyOrLocally(heroB, working, liveHeroIds) &&
             !isPlayerRomancePartner(heroA, playerHeroId) && !isPlayerRomancePartner(heroB, playerHeroId) &&
-            !hasOtherRomancePartner(heroA.heroId, heroB.heroId, working) &&
-            !hasOtherRomancePartner(heroB.heroId, heroA.heroId, working)
+            !hasOtherRomancePartner(heroA.heroId, heroB.heroId, working, liveHeroIds) &&
+            !hasOtherRomancePartner(heroB.heroId, heroA.heroId, working, liveHeroIds)
     }
 
     private fun isMarriedNativelyOrLocally(
         hero: HeroSnapshot,
         working: Map<HeroPair, Relationship>,
+        liveHeroIds: Set<HeroId>?,
     ): Boolean {
-        if (hero.nativeSocial?.specialRelations?.values?.any { it == SpecialRelationType.SPOUSE } == true) return true
-        return working.values.any {
-            it.type == RelationType.SPOUSE && (it.pair.heroA == hero.heroId || it.pair.heroB == hero.heroId)
+        if (hero.nativeSocial?.specialRelations?.entries?.any { (partnerId, role) ->
+                role == SpecialRelationType.SPOUSE && (liveHeroIds == null || partnerId in liveHeroIds)
+            } == true
+        ) {
+            return true
+        }
+        return working.values.any { rel ->
+            if (rel.type != RelationType.SPOUSE) return@any false
+            val otherId = when (hero.heroId) {
+                rel.pair.heroA -> rel.pair.heroB
+                rel.pair.heroB -> rel.pair.heroA
+                else -> return@any false
+            }
+            liveHeroIds == null || otherId in liveHeroIds
         }
     }
 
@@ -125,10 +138,20 @@ internal object MilestoneEligibility {
         heroId: HeroId,
         excludePartnerId: HeroId,
         working: Map<HeroPair, Relationship>,
+        liveHeroIds: Set<HeroId>?,
     ): Boolean = working.values.any { rel ->
-        (rel.type == RelationType.BELOVED || rel.type == RelationType.LOVER || rel.type == RelationType.SPOUSE) &&
-            ((rel.pair.heroA == heroId && rel.pair.heroB != excludePartnerId) ||
-                (rel.pair.heroB == heroId && rel.pair.heroA != excludePartnerId))
+        if (rel.type != RelationType.BELOVED &&
+            rel.type != RelationType.LOVER &&
+            rel.type != RelationType.SPOUSE
+        ) {
+            return@any false
+        }
+        val otherId = when {
+            rel.pair.heroA == heroId && rel.pair.heroB != excludePartnerId -> rel.pair.heroB
+            rel.pair.heroB == heroId && rel.pair.heroA != excludePartnerId -> rel.pair.heroA
+            else -> return@any false
+        }
+        liveHeroIds == null || otherId in liveHeroIds
     }
 
     fun hasSwornSlot(

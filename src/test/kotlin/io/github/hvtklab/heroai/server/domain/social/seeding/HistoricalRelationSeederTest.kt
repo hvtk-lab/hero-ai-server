@@ -161,4 +161,69 @@ class HistoricalRelationSeederTest {
         val updated = nativePlayerBonds(listOf(lover), player, existing)
         kotlin.test.assertTrue(updated.isEmpty())
     }
+
+    @Test
+    fun nativeFirstPlayerReconciliationRespectsPendingBondGuardAndDeceasedSeederSkip() {
+        val player = HeroId("WJ10028")
+        val npc = HeroId("WJ10039")
+        val deadSpouse = HeroId("WJ10038")
+        val pair = HeroPair.of(player, npc)
+
+        // 1. Seeder skips active SPOUSE when partner is deceased (absent from live roster).
+        val widow = HeroSnapshot(
+            heroId = npc,
+            name = "Wu Guotai",
+            nativeSocial = NativeSocialSnapshot(
+                specialRelations = mapOf(deadSpouse to SpecialRelationType.SPOUSE),
+            ),
+        )
+        kotlin.test.assertTrue(seeder.seed(listOf(widow), emptyMap(), gameDay = 100).isEmpty())
+
+        // 2. Complete native observation showing FRIEND (no bond) reconciles persisted SPOUSE down to FRIEND,
+        //    unless pair is guarded by an unacked SetRelationCommand (pendingBondPairs).
+        val divorcedSnapshot = HeroSnapshot(
+            heroId = npc,
+            name = "Wu Guotai",
+            nativeSocial = NativeSocialSnapshot(
+                playerRelationship = NativePlayerRelationship(
+                    NativeRelationStage(RelationStage.FRIEND),
+                    NativeRelationLevel(RelationLevel.FRIEND),
+                    NativePlayerMetrics(500, 0, 0, 0),
+                    500,
+                ),
+                specialRelations = emptyMap(),
+            ),
+        )
+        val existing = mapOf(pair to Relationship(pair, RelationType.SPOUSE, RelationMetrics(favor = 500)))
+
+        val guarded = nativePlayerBonds(
+            listOf(divorcedSnapshot),
+            player,
+            existing,
+            pendingBondPairs = setOf(pair),
+        )
+        kotlin.test.assertTrue(guarded.isEmpty())
+
+        val reconciled = nativePlayerBonds(listOf(divorcedSnapshot), player, existing).single()
+        assertEquals(RelationType.FRIEND, reconciled.type)
+
+        // 3. Stage GIRLFRIEND upgrades/aligns LOVER to BELOVED.
+        val belovedSnapshot = divorcedSnapshot.copy(
+            nativeSocial = NativeSocialSnapshot(
+                playerRelationship = NativePlayerRelationship(
+                    NativeRelationStage(RelationStage.GIRLFRIEND),
+                    NativeRelationLevel(RelationLevel.BONDED),
+                    NativePlayerMetrics(900, 0, 0, 0),
+                    900,
+                ),
+                specialRelations = mapOf(player to SpecialRelationType.LOVER),
+            ),
+        )
+        val aligned = nativePlayerBonds(
+            listOf(belovedSnapshot),
+            player,
+            mapOf(pair to Relationship(pair, RelationType.LOVER, RelationMetrics(favor = 900))),
+        ).single()
+        assertEquals(RelationType.BELOVED, aligned.type)
+    }
 }
