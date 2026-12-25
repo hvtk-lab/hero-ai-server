@@ -45,9 +45,8 @@ class ProposalDecisionHandlerTest {
             monthIndex = 2000,
         )
         assertEquals(RelationType.SWORN_BOND, accepted.updatedRelationships.single().type)
-        assertEquals(1300, accepted.updatedRelationships.single().metrics.total)
-        val adj = accepted.commands.filterIsInstance<AdjustRelationMetricsCommand>().single()
-        assertEquals(100, adj.delta.favor)
+        assertEquals(1200, accepted.updatedRelationships.single().metrics.total)
+        assertTrue(accepted.commands.filterIsInstance<AdjustRelationMetricsCommand>().isEmpty())
         val setCmd = accepted.commands.filterIsInstance<SetRelationCommand>().single()
         assertEquals(RelationType.SWORN_BOND, setCmd.relationType)
 
