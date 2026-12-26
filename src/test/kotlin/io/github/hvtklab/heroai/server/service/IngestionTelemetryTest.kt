@@ -1,6 +1,7 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BattleSide
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
@@ -182,8 +183,7 @@ class IngestionTelemetryTest {
                             date = GameDate(190, 3, 17),
                             cityId = CityId("city_guandu"),
                             cityName = "Guandu",
-                            won = true,
-                            participantIds = listOf(HeroId("hero_caocao"), HeroId("hero_xiahou")),
+                            sides = listOf(BattleSide(won = true, participantIds = listOf(HeroId("hero_caocao"), HeroId("hero_xiahou")))),
                         ),
                     ),
                 ),

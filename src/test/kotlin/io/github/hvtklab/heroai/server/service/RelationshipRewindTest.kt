@@ -1,6 +1,7 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BattleSide
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
@@ -94,8 +95,7 @@ class RelationshipRewindTest {
                             date = day10,
                             cityId = CityId("city_xiapi"),
                             cityName = "Xiapi",
-                            won = true,
-                            participantIds = listOf(liuBei, guanYu),
+                            sides = listOf(BattleSide(won = true, participantIds = listOf(liuBei, guanYu))),
                         ),
                     ),
                 ),
@@ -126,15 +126,13 @@ class RelationshipRewindTest {
                             date = day50,
                             cityId = CityId("city_xuchang"),
                             cityName = "Xuchang",
-                            won = true,
-                            participantIds = listOf(liuBei, guanYu),
+                            sides = listOf(BattleSide(won = true, participantIds = listOf(liuBei, guanYu))),
                         ),
                         BattleEndedEvent(
                             date = day50,
                             cityId = CityId("city_xuchang"),
                             cityName = "Xuchang",
-                            won = false,
-                            participantIds = listOf(liuBei, zhangFei),
+                            sides = listOf(BattleSide(won = false, participantIds = listOf(liuBei, zhangFei))),
                         ),
                     ),
                 ),

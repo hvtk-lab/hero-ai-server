@@ -4,11 +4,13 @@ import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.NotificationImportance
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BattleSide
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.common.i18n.CityParam
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.CommandId
+import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import kotlin.random.Random
 import kotlin.test.Test
@@ -26,8 +28,7 @@ class BattleBondProcessorTest {
                 date = GameDate(190, 5, 12),
                 cityId = CityId("city_xuchang"),
                 cityName = "Xuchang",
-                won = true,
-                participantIds = listOf(solo, solo),
+                sides = listOf(BattleSide(won = true, participantIds = listOf(solo, solo))),
             ),
             playerHeroId = solo,
         )
@@ -55,8 +56,7 @@ class BattleBondProcessorTest {
                 date = GameDate(190, 5, 12),
                 cityId = CityId("city_guandu"),
                 cityName = "Guandu",
-                won = true,
-                participantIds = listOf(playerId, xiahou, xiahou, xunYu),
+                sides = listOf(BattleSide(won = true, participantIds = listOf(playerId, xiahou, xiahou, xunYu))),
             ),
             playerHeroId = playerId,
         )
@@ -98,8 +98,7 @@ class BattleBondProcessorTest {
                 date = GameDate(190, 8, 4),
                 cityId = CityId("city_xiapi"),
                 cityName = "Xiapi",
-                won = false,
-                participantIds = listOf(zhangFei, guanYu),
+                sides = listOf(BattleSide(won = false, participantIds = listOf(zhangFei, guanYu))),
             ),
             playerHeroId = playerId,
         )
@@ -112,5 +111,105 @@ class BattleBondProcessorTest {
         assertEquals(0, delta.respect)
         assertTrue(delta.gratitude in 1..2)
         assertEquals(0, delta.approval)
+    }
+
+    @Test
+    fun structuredTwoSidedBattleBuildsUnifiedMemoryAndPerSideComradeDeltas() {
+        val processor = BattleBondProcessor(random = Random(99))
+        val gongsun = HeroId("WJ10377")
+        val zhaoYun = HeroId("WJ10171")
+        val caoCao = HeroId("WJ10060")
+        val xiahou = HeroId("WJ10008")
+        val names = mapOf(
+            gongsun.value to "Gongsun Zan",
+            zhaoYun.value to "Zhao Yun",
+            caoCao.value to "Cao Cao",
+            xiahou.value to "Xiahou Dun",
+        )
+
+        val result = processor.process(
+            event = BattleEndedEvent(
+                date = GameDate(201, 7, 23),
+                cityId = CityId("CS1076"),
+                cityName = "Yunzhong",
+                battleName = "The Battle of Yunzhong",
+                sides = listOf(
+                    BattleSide(
+                        factionId = FactionId(gongsun.value),
+                        won = true,
+                        participantIds = listOf(gongsun, zhaoYun),
+                        initialTroops = 29104,
+                        remainingTroops = 22053,
+                    ),
+                    BattleSide(
+                        factionId = FactionId(caoCao.value),
+                        won = false,
+                        participantIds = listOf(caoCao, xiahou),
+                        initialTroops = 32312,
+                        remainingTroops = 1,
+                    ),
+                ),
+            ),
+            heroNames = names,
+        )
+
+        assertEquals("journal.battle_summary", result.memoryContent?.templateKey)
+        assertEquals(
+            "The Battle of Yunzhong: Gongsun Zan defeated Cao Cao.",
+            result.memoryContent?.fallbackText,
+        )
+        assertEquals(listOf(gongsun, zhaoYun, caoCao, xiahou), result.participantIds)
+        assertEquals(2, result.pairDeltas.size)
+        assertEquals(BattleBondProcessor.WON_DYNAMIC_COMPAT, result.pairCompatDeltas[HeroPair.of(gongsun, zhaoYun)])
+        assertEquals(BattleBondProcessor.LOST_DYNAMIC_COMPAT, result.pairCompatDeltas[HeroPair.of(caoCao, xiahou)])
+
+        val victors = result.reasonDetails.first { it.code.value == "VICTORS" }
+        assertEquals("Gongsun Zan, Zhao Yun", victors.params["value"])
+        assertEquals("WJ10377,WJ10171", victors.params["ids"])
+        assertEquals("29104->22053", victors.params["troops"])
+
+        val defeated = result.reasonDetails.first { it.code.value == "DEFEATED" }
+        assertEquals("Cao Cao, Xiahou Dun", defeated.params["value"])
+        assertEquals("WJ10060,WJ10008", defeated.params["ids"])
+        assertEquals("32312->1", defeated.params["troops"])
+    }
+
+    @Test
+    fun structuredSoloBanditSkirmishIsSkippedWhileFactionDuelAndComradeBanditBattleAreRecorded() {
+        val processor = BattleBondProcessor(random = Random(11))
+        val heroA = HeroId("WJ10025")
+        val heroB = HeroId("WJ10026")
+
+        val soloBandit = processor.process(
+            event = BattleEndedEvent(
+                date = GameDate(201, 8, 1),
+                cityId = CityId("CS1057"),
+                cityName = "Jian'an",
+                battleName = "The Battle of Jian'an",
+                sides = listOf(
+                    BattleSide(factionId = FactionId("WJ10020"), won = true, participantIds = listOf(heroA), initialTroops = 57105, remainingTroops = 56117),
+                    BattleSide(factionId = null, won = false, participantIds = emptyList(), initialTroops = 20000, remainingTroops = 1),
+                ),
+            ),
+        )
+        assertNull(soloBandit.memoryContent)
+        assertTrue(soloBandit.participantIds.isEmpty())
+
+        val twoVsBandit = processor.process(
+            event = BattleEndedEvent(
+                date = GameDate(201, 8, 2),
+                cityId = CityId("CS1057"),
+                cityName = "Jian'an",
+                battleName = "The Battle of Jian'an",
+                sides = listOf(
+                    BattleSide(factionId = FactionId("WJ10020"), won = true, participantIds = listOf(heroA, heroB), initialTroops = 50000, remainingTroops = 48000),
+                    BattleSide(factionId = null, won = false, participantIds = emptyList(), initialTroops = 20000, remainingTroops = 1),
+                ),
+            ),
+            heroNames = mapOf("WJ10020" to "Sun Ce", heroA.value to "Taishi Ci", heroB.value to "Zhou Yu"),
+        )
+        assertEquals("journal.battle_summary.vs_bandits", twoVsBandit.memoryContent?.templateKey)
+        assertEquals(1, twoVsBandit.pairDeltas.size)
+        assertEquals(listOf(heroA, heroB), twoVsBandit.participantIds)
     }
 }

@@ -4,6 +4,7 @@ import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
 import io.github.hvtklab.heroai.contract.command.ServerCommandBatchResponse
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BattleSide
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
@@ -133,8 +134,7 @@ class ServerRoutesTest {
                         date = GameDate(190, 3, 15),
                         cityId = CityId("city_luoyang"),
                         cityName = "Luoyang",
-                        won = true,
-                        participantIds = listOf(HeroId("hero_caocao"), HeroId("hero_xiahou")),
+                        sides = listOf(BattleSide(won = true, participantIds = listOf(HeroId("hero_caocao"), HeroId("hero_xiahou")))),
                     ),
                 ),
             )

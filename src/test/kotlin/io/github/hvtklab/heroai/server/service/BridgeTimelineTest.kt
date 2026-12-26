@@ -9,6 +9,7 @@ import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BattleSide
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
@@ -158,7 +159,7 @@ class BridgeTimelineTest {
                     campaignKey = key,
                     events = listOf(
                         DayTickEvent(later, listOf(HeroSnapshot(hero, "Player"), HeroSnapshot(partner, "Partner"))),
-                        BattleEndedEvent(later, cityName = "Xiapi", won = true, participantIds = listOf(hero, partner)),
+                        BattleEndedEvent(later, cityName = "Xiapi", sides = listOf(BattleSide(won = true, participantIds = listOf(hero, partner)))),
                     ),
                     sessionEpoch = 100,
                     batchSequence = 1,
@@ -182,10 +183,10 @@ class BridgeTimelineTest {
                 assertEquals(ReasonCode("BATTLE_COMRADE"), battle.primaryReason?.code)
                 assertEquals(
                     listOf(
-                        SocialReasonDto(ReasonCode("OUTCOME"), mapOf("value" to "won")),
-                        SocialReasonDto(ReasonCode("ALLIES"), mapOf("value" to "2")),
-                        SocialReasonDto(ReasonCode("COMPAT"), mapOf("value" to "+3")),
-                        SocialReasonDto(ReasonCode("CITY"), mapOf("value" to "Xiapi")),
+                        SocialReasonDto(
+                            ReasonCode("VICTORS"),
+                            mapOf("value" to "Player, Partner", "ids" to "${hero.value},${partner.value}"),
+                        ),
                     ),
                     battle.reasonDetails,
                 )
