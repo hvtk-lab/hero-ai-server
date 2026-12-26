@@ -132,7 +132,9 @@ class SocialOverviewService(
             }
         }
             .thenByDescending { entity ->
-                if (entity.heroBId == selectedHeroId.value) entity.totalRelationPointsBToA else entity.totalRelationPoints
+                kotlin.math.abs(
+                    if (entity.heroBId == selectedHeroId.value) entity.totalRelationPointsBToA else entity.totalRelationPoints,
+                )
             }
             .thenBy { it.heroAId }
             .thenBy { it.heroBId }

@@ -118,6 +118,36 @@ class SocialOverviewServiceTest {
             assertEquals(listOf(targetId), journal.crushHeroIds)
             assertEquals(listOf("hero_lubu", "hero_wangyun"), journal.relationships.map { it.heroB.heroId.value })
             assertEquals(listOf("Lu Bu", "Wang Yun"), journal.relationships.map { it.heroB.name })
+
+            // Deep negative feud (-950) must rank ahead of 0-point blood relatives in Lookup ordering.
+            db.relationshipDao().upsertAll(
+                listOf(
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "hero_sibling_zero",
+                        gameDay = 10,
+                        favor = 0,
+                        favorBToA = 0,
+                        specialRole = SpecialRelationType.BROTHER,
+                        stageAToB = RelationStage.SAME_BLOOD,
+                        stageBToA = RelationStage.SAME_BLOOD,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = targetId.value,
+                        heroBId = "hero_blood_feud",
+                        gameDay = 10,
+                        favor = -950,
+                        favorBToA = 0,
+                    ),
+                ),
+            )
+            val orderedIds = overviewService.journal(key, 1L, targetId).relationships.map { it.heroB.heroId.value }
+            assertEquals(
+                listOf("hero_blood_feud", "hero_lubu", "hero_wangyun", "hero_sibling_zero"),
+                orderedIds,
+            )
             assertTrue(overviewService.journal(key, 1L, null).relationships.isEmpty())
         } finally {
             db.close()
@@ -259,9 +289,9 @@ class SocialOverviewServiceTest {
                     playerId.value,
                     "npc_spouse",
                     "npc_sibling",
+                    "npc_hostile",
                     "npc_rival_a",
                     "npc_rival_b",
-                    "npc_hostile",
                     "npc_close",
                     "npc_friend",
                 ),
