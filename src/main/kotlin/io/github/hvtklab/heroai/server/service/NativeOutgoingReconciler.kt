@@ -170,6 +170,8 @@ internal object NativeOutgoingReconciler {
 
                 if (prevBaseline == null) {
                     // First observation of this edge (new save, legacy v1.2.1 sweep, or mid-campaign native event).
+                    // TODO(post-#27): Once v1.2.1 legacy saves are retired, remove the isInitialSweep legacy branch
+                    // while keeping liveDrops/liveRises baseline tracking permanently for live native sync.
                     val seeded = NativeSocialRules.seedStanceFromLevel(level, owner, target, current.specialRole)
                     val updated = when {
                         tier < 0 -> {
@@ -341,6 +343,8 @@ internal object NativeOutgoingReconciler {
                 heroesWithLivingSpouse += rel.pair.heroB
             }
         }
+        // TODO(post-#27): Legacy pre-v1.3 sweep converting unmarried NPC-NPC LOVER rows to BELOVED.
+        // Safe to remove once pre-v1.3 saves are no longer supported (ConfessionHandler and LoveRivalDecisionHandler emit BELOVED).
         val belovedStage = SpecialRelationType.BELOVED.defaultStage()
         for ((pair, rel) in working.toList()) {
             if (rel.specialRole != SpecialRelationType.LOVER) continue

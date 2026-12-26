@@ -32,6 +32,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMa
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
@@ -343,7 +344,7 @@ class EventIngestionService(
         val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
         } else emptyList()
-        val markedCrushes = if (tick.needsChoices && playerCrushDao != null) {
+        val markedCrushes = if ((tick.needsChoices || tick.hasRoster) && playerCrushDao != null) {
             playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
         } else emptySet()
         val existingSpecialRows = if (tick.hasRoster && specialRelationDao != null) {
@@ -438,12 +439,55 @@ class EventIngestionService(
             existing
         }
 
+        // Remove any stale player crush marks once a hero has a blood or active special relation with the player.
+        // TODO(post-#27): Once pre-v1.3 saves are retired, the sweep over legacy marks can be simplified to
+        // event-time clearing when a bond is formed (keep SocialOverviewService.setCrush guard permanently).
+        val effectiveCrushes = if (tick.hasRoster && playerCrushDao != null && markedCrushes.isNotEmpty()) {
+            val playerSpecialPartners = buildSet {
+                for (rel in workingExisting.values) {
+                    if (rel.specialRole != null && (rel.pair.heroA == playerHeroId || rel.pair.heroB == playerHeroId)) {
+                        add(if (rel.pair.heroA == playerHeroId) rel.pair.heroB else rel.pair.heroA)
+                    }
+                }
+                if (specialRelationDao != null) {
+                    val endedIds = specialDiff.endings.mapTo(hashSetOf()) { it.id }
+                    val effectiveSpecialRows = existingSpecialRows.filter { !it.isReverted && it.id !in endedIds } + specialDiff.inserts
+                    for (row in effectiveSpecialRows) {
+                        if (row.ownerId == playerHeroId.value &&
+                            (row.status == SpecialRelationStatus.ACTIVE || row.role.isBloodRelative)
+                        ) {
+                            add(HeroId(row.partnerId))
+                        }
+                    }
+                }
+            }
+            val cleared = markedCrushes.filter { it in playerSpecialPartners }
+            if (cleared.isNotEmpty()) {
+                for (crushId in cleared) {
+                    playerCrushDao.delete(key, crushId.value)
+                }
+                audits.add(
+                    DiagLog.line(
+                        "player_crush_reconcile",
+                        "gameDay" to gameDay,
+                        "clearedCount" to cleared.size,
+                        "clearedHeroIds" to cleared.joinToString(",") { it.value },
+                    ),
+                )
+                markedCrushes - cleared.toSet()
+            } else {
+                markedCrushes
+            }
+        } else {
+            markedCrushes
+        }
+
         val diff = tick.process(
             player = playerHeroId,
             existing = workingExisting,
             pendingMetricPairs = pendingMetricPairs,
             activeChoices = activeChoices,
-            markedCrushes = markedCrushes,
+            markedCrushes = effectiveCrushes,
             pendingBondPairs = pendingBondPairs,
             severedPairs = severedPairs,
         )

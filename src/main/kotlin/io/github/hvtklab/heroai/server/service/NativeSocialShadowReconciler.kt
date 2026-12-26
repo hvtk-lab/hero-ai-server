@@ -15,6 +15,8 @@ import io.github.hvtklab.heroai.server.logging.DiagLog
  * Read-only shadow reconciliation comparing [DayTickEvent] native observations
  * against persisted simulation rows without mutating DB state or gameplay.
  *
+ * TODO(post-#27): Remove this DEBUG-only shadow reconciler once v1.3 native reconciliation stabilizes in production.
+ *
  * Follows TD-0002 completeness rules:
  * - Null/unavailable maps are never treated as empty or absent.
  * - Absent outgoing levels on `SWORN_BOND` pairs are counted as valid native exceptions.

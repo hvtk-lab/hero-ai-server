@@ -85,6 +85,8 @@ internal object SpecialRelationReconciler {
             }
         }
 
+        // TODO(post-#27): Legacy pre-v1.3 normalization converting unmarried NPC-NPC LOVER rows to BELOVED.
+        // Safe to remove once pre-v1.3 saves are retired; keep the rest of SpecialRelationReconciler for live native sync.
         fun normalizeUnmarriedNpcLover(
             ownerId: HeroId,
             partnerId: HeroId,
