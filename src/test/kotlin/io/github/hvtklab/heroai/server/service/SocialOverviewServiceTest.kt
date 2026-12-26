@@ -15,6 +15,14 @@ import io.github.hvtklab.heroai.server.domain.memory.MemorySource
 import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
+import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import kotlin.random.Random
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
@@ -552,6 +560,138 @@ class SocialOverviewServiceTest {
                 partner to it.specialRole
             }
             assertEquals(SpecialRelationType.CHILD, wuYiView[sunCe])
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun setCrushRejectsSpecialRelationsAllowsUnmarkAndDayTickSweepsLegacyCrushes() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-crush-guard-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+            )
+            val overviewService = SocialOverviewService(
+                sessionService = sessionService,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                relationshipDao = db.relationshipDao(),
+                memoryDao = db.memoryDao(),
+                transactionRunner = tx,
+                playerCrushDao = db.playerCrushDao(),
+                specialRelationDao = db.specialRelationDao(),
+            )
+            val ingestionService = EventIngestionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                battleBondProcessor = BattleBondProcessor(random = Random(1)),
+                dailySocialProcessor = DailySocialProcessor(random = Random(1)),
+                monthlyDecayProcessor = MonthlyDecayProcessor(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                playerCrushDao = db.playerCrushDao(),
+                specialRelationDao = db.specialRelationDao(),
+            )
+
+            val sync = sessionService.syncSession(
+                BridgeSyncSessionRequest(
+                    campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(playerId, "Player"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey.value
+            val swornId = HeroId("hero_sworn")
+            val motherId = HeroId("hero_mother")
+            val friendId = HeroId("hero_friend")
+
+            val swornPair = HeroPair.of(playerId, swornId)
+            val friendPair = HeroPair.of(playerId, friendId)
+            db.relationshipDao().upsertAll(
+                listOf(
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = swornPair.heroA.value,
+                        heroBId = swornPair.heroB.value,
+                        gameDay = 10,
+                        favor = 1100,
+                        favorBToA = 1100,
+                        specialRole = SpecialRelationType.SWORN_BOND,
+                        stageAToB = RelationStage.BROTHER,
+                        stageBToA = RelationStage.BROTHER,
+                    ),
+                    RelationshipEntity(
+                        campaignKey = key,
+                        heroAId = friendPair.heroA.value,
+                        heroBId = friendPair.heroB.value,
+                        gameDay = 10,
+                        favor = 350,
+                        favorBToA = 350,
+                        stageAToB = RelationStage.FRIEND,
+                        stageBToA = RelationStage.FRIEND,
+                    ),
+                ),
+            )
+            db.specialRelationDao().insertAll(
+                listOf(
+                    SpecialRelationEntity(
+                        campaignKey = key,
+                        ownerId = playerId.value,
+                        partnerId = motherId.value,
+                        role = SpecialRelationType.MOTHER,
+                        status = SpecialRelationStatus.ENDED,
+                        startedDay = 1,
+                        endedDay = 5,
+                        endReason = SpecialRelationEndReason.PARTNER_DIED,
+                    ),
+                ),
+            )
+
+            // Cannot mark sworn sibling or blood relative (even if ENDED/deceased) as crush.
+            assertEquals(null, overviewService.setCrush(key, 1L, swornId, true))
+            assertEquals(null, overviewService.setCrush(key, 1L, motherId, true))
+            // Regular friend can be marked.
+            val markedFriend = overviewService.setCrush(key, 1L, friendId, true)
+            assertEquals(listOf(friendId), markedFriend?.crushHeroIds)
+
+            // Simulate legacy DB rows marked before the guard existed: unmark must still work,
+            // and DayTick reconcile must automatically sweep remaining special-relation crushes.
+            db.playerCrushDao().upsert(PlayerCrushEntity(key, swornId.value, 1_000L))
+            db.playerCrushDao().upsert(PlayerCrushEntity(key, motherId.value, 1_001L))
+            val unmarkedMother = overviewService.setCrush(key, 1L, motherId, false)
+            assertEquals(false, unmarkedMother?.isCrush)
+
+            ingestionService.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = sync.campaignKey,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 2),
+                            heroes = listOf(
+                                HeroSnapshot(playerId, "Player"),
+                                HeroSnapshot(swornId, "Sworn"),
+                                HeroSnapshot(friendId, "Friend"),
+                            ),
+                        ),
+                    ),
+                    sessionEpoch = 1L,
+                    batchSequence = 1L,
+                ),
+            )
+            val remaining = overviewService.crushes(key, 1L).crushHeroIds
+            assertEquals(listOf(friendId), remaining)
         } finally {
             db.close()
             tempDir.deleteRecursively()

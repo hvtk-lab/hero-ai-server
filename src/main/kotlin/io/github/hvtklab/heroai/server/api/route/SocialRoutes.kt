@@ -61,7 +61,7 @@ fun Route.socialRoutes(service: SocialOverviewService) {
         call.bridgeRoute {
             val result = service.setCrush(campaignKey, epoch, request.heroId, request.isCrush)
             if (result == null) {
-                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "cannot_crush_player"))
+                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "cannot_crush_target"))
             } else {
                 call.respond(result)
             }

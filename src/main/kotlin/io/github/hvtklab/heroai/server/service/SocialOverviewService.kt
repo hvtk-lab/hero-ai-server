@@ -123,6 +123,11 @@ class SocialOverviewService(
             if (status.activeCampaign?.playerId == heroId) return@inTransaction null
 
             if (isCrush) {
+                val playerId = status.activeCampaign?.playerId ?: return@inTransaction null
+                val pair = HeroPair.of(playerId, heroId)
+                val hasSpecialRole = resolveDirectedRoles(campaignKey, playerId.value).containsKey(heroId.value) ||
+                    relationshipDao.findActivePair(campaignKey, pair.heroA.value, pair.heroB.value)?.specialRole != null
+                if (hasSpecialRole) return@inTransaction null
                 playerCrushDao?.upsert(PlayerCrushEntity(campaignKey, heroId.value, System.currentTimeMillis()))
             } else {
                 playerCrushDao?.delete(campaignKey, heroId.value)
