@@ -31,6 +31,7 @@ internal class RomanceEligibility(
     private val random: Random,
     private val maxAgeGap: Int,
     private val allowPlayerProposals: Boolean = true,
+    private val showNpcNotifications: Boolean = true,
 ) {
     fun tryResolve(
         round: MonthlyRound,
@@ -216,7 +217,7 @@ internal class RomanceEligibility(
             return false
         }
 
-        val completed = handler.complete(round, relationship, suitor, target, effPts, totalCompat, chance)
+        val completed = handler.complete(round, relationship, suitor, target, effPts, totalCompat, chance, showNpcNotifications)
         working[relationship.pair] = completed
         modifiedPairs += relationship.pair
         log.info(
@@ -284,6 +285,7 @@ internal sealed class RomanceHandler(private val nextRole: SpecialRelationType) 
         effectivePoints: Int,
         totalCompat: Int,
         chance: Int,
+        showNpcNotifications: Boolean = true,
     ): Relationship = with(round) {
         val isMarriage = nextRole == SpecialRelationType.SPOUSE
         val updated = relationship.copy(
@@ -298,27 +300,29 @@ internal sealed class RomanceHandler(private val nextRole: SpecialRelationType) 
             pair = updated.pair,
             relation = nextRole.toBondTypeOrNull() ?: BondType.LOVER,
         )
-        commands += ShowNotificationCommand(
-            commandId = nextCommandId(),
-            title = LocalizedText(
-                templateKey = if (isMarriage) "social.marriage.title" else "social.confession.title",
-                fallbackText = if (isMarriage) "Marriage" else "New Lovers",
-            ),
-            message = LocalizedText(
-                templateKey = if (isMarriage) "social.marriage.body" else "social.confession.body",
-                params = mapOf(
-                    "suitor" to HeroParam(suitor.heroId, suitor.name),
-                    "target" to HeroParam(target.heroId, target.name),
+        if (showNpcNotifications) {
+            commands += ShowNotificationCommand(
+                commandId = nextCommandId(),
+                title = LocalizedText(
+                    templateKey = if (isMarriage) "social.marriage.title" else "social.confession.title",
+                    fallbackText = if (isMarriage) "Marriage" else "New Lovers",
                 ),
-                fallbackText = if (isMarriage) {
-                    "${suitor.name} and ${target.name} got married!"
-                } else {
-                    "${suitor.name} confessed to ${target.name} and they became lovers!"
-                },
-            ),
-            importance = NotificationImportance.HIGH,
-            subjectHeroId = target.heroId,
-        )
+                message = LocalizedText(
+                    templateKey = if (isMarriage) "social.marriage.body" else "social.confession.body",
+                    params = mapOf(
+                        "suitor" to HeroParam(suitor.heroId, suitor.name),
+                        "target" to HeroParam(target.heroId, target.name),
+                    ),
+                    fallbackText = if (isMarriage) {
+                        "${suitor.name} and ${target.name} got married!"
+                    } else {
+                        "${suitor.name} confessed to ${target.name} and they became lovers!"
+                    },
+                ),
+                importance = NotificationImportance.HIGH,
+                subjectHeroId = target.heroId,
+            )
+        }
         val cityId = suitor.cityId ?: target.cityId
         memories += MajorEventMemory(
             category = MemoryCategory.ROMANCE,

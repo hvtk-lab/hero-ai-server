@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class ConflictLevel(val multiplier: Double) {
+    NONE(0.0),
     LOW(0.5),
     NORMAL(1.0),
     HIGH(1.5),
@@ -21,6 +22,7 @@ data class SocialSettings(
     val conflictLevel: ConflictLevel = ConflictLevel.NORMAL,
     val allowPlayerSwornProposals: Boolean = true,
     val allowPlayerRomanceProposals: Boolean = true,
+    val showNpcMilestoneNotifications: Boolean = true,
 ) {
     fun normalized(): SocialSettings = copy(
         interactionsPerHeroPerYear = interactionsPerHeroPerYear.coerceIn(MIN_INTERACTIONS_PER_YEAR, MAX_INTERACTIONS_PER_YEAR),

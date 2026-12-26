@@ -30,6 +30,7 @@ internal class SwornBrotherhoodHandler(
     private val random: Random,
     private val maxSwornSiblings: Int,
     private val allowPlayerProposals: Boolean = true,
+    private val showNpcNotifications: Boolean = true,
 ) {
     fun tryResolve(
         round: MonthlyRound,
@@ -227,23 +228,25 @@ internal class SwornBrotherhoodHandler(
             pair = updated.pair,
             relation = BondType.SWORN_BOND,
         )
-        commands += ShowNotificationCommand(
-            commandId = nextCommandId(),
-            title = LocalizedText(
-                templateKey = "social.sworn.title",
-                fallbackText = "Sworn Brotherhood",
-            ),
-            message = LocalizedText(
-                templateKey = "social.sworn.body",
-                params = mapOf(
-                    "heroA" to HeroParam(heroA.heroId, heroA.name),
-                    "heroB" to HeroParam(heroB.heroId, heroB.name),
+        if (showNpcNotifications) {
+            commands += ShowNotificationCommand(
+                commandId = nextCommandId(),
+                title = LocalizedText(
+                    templateKey = "social.sworn.title",
+                    fallbackText = "Sworn Brotherhood",
                 ),
-                fallbackText = "${heroA.name} and ${heroB.name} became sworn siblings!",
-            ),
-            importance = NotificationImportance.HIGH,
-            subjectHeroId = heroA.heroId,
-        )
+                message = LocalizedText(
+                    templateKey = "social.sworn.body",
+                    params = mapOf(
+                        "heroA" to HeroParam(heroA.heroId, heroA.name),
+                        "heroB" to HeroParam(heroB.heroId, heroB.name),
+                    ),
+                    fallbackText = "${heroA.name} and ${heroB.name} became sworn siblings!",
+                ),
+                importance = NotificationImportance.HIGH,
+                subjectHeroId = heroA.heroId,
+            )
+        }
         val cityId = heroA.cityId ?: heroB.cityId
         memories += MajorEventMemory(
             category = MemoryCategory.MILESTONE,
