@@ -353,7 +353,7 @@ class EventIngestionService(
             nativeOutgoingBaselineDao.findActiveByCampaign(key)
         } else emptyList()
         val afterLoadNs = nanoTime()
-        if (loadAllBonds || tick.hasRoster) {
+        if (DiagLog.bridge.isDebugEnabled && (loadAllBonds || tick.hasRoster)) {
             rawEvent.reconcileNativeSocialShadow(
                 playerId = playerHeroId,
                 existing = existing,

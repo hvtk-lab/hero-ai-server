@@ -367,8 +367,8 @@ internal class LoveRivalDecisionHandler(
         gameDay: Int,
         commands: MutableList<ServerCommand>,
     ): Relationship {
-        val nextRole = if (context.isMarriage) SpecialRelationType.SPOUSE else SpecialRelationType.LOVER
-        val nextBond = if (context.isMarriage) BondType.SPOUSE else BondType.LOVER
+        val nextRole = if (context.isMarriage) SpecialRelationType.SPOUSE else SpecialRelationType.BELOVED
+        val nextBond = if (context.isMarriage) BondType.SPOUSE else BondType.BELOVED
         fun updateStance(stance: DirectionalStance): DirectionalStance {
             val metrics = if (context.isMarriage) {
                 val deficit = (BondRules.MILESTONE_POINTS - stance.total).coerceAtLeast(0)

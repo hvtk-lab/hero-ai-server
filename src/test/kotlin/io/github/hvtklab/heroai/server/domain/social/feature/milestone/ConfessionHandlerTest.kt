@@ -70,9 +70,9 @@ class ConfessionHandlerTest {
         )
 
         val updated = result.updatedRelationships.single()
-        assertEquals(SpecialRelationType.LOVER, updated.specialRole)
+        assertEquals(SpecialRelationType.BELOVED, updated.specialRole)
         val setCmd = result.commands.filterIsInstance<SetRelationCommand>().single()
-        assertEquals(BondType.LOVER, setCmd.relation)
+        assertEquals(BondType.BELOVED, setCmd.relation)
     }
 
     @Test
@@ -238,7 +238,7 @@ class ConfessionHandlerTest {
         assertTrue(runWith(passingRandom, points = 600, targetCompat = 15).commands.isEmpty())
         assertTrue(runWith(passingRandom, points = 599, targetCompat = 22).commands.isEmpty())
         assertEquals(
-            SpecialRelationType.LOVER,
+            SpecialRelationType.BELOVED,
             runWith(passingRandom, points = 900, targetCompat = 16).updatedRelationships.single().specialRole,
         )
 

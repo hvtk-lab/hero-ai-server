@@ -68,7 +68,7 @@ class MarriageHandlerTest {
             playerHeroId = null,
         )
         val lovers = confessionResult.updatedRelationships.single()
-        assertEquals(SpecialRelationType.LOVER, lovers.specialRole)
+        assertEquals(SpecialRelationType.BELOVED, lovers.specialRole)
         assertEquals(950 + 80, lovers.metrics.total)
 
         val marriageResult = processor.process(

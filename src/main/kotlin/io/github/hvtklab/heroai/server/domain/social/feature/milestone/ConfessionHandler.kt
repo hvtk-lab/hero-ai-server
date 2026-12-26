@@ -7,7 +7,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
 import kotlin.math.roundToInt
 
-internal object ConfessionHandler : RomanceHandler(SpecialRelationType.LOVER) {
+internal object ConfessionHandler : RomanceHandler(SpecialRelationType.BELOVED) {
     override fun eligible(points: Int, compatibility: Int) =
         BondRules.CONFESSION_NPC.isMet(points, compatibility)
 
@@ -19,6 +19,6 @@ internal object ConfessionHandler : RomanceHandler(SpecialRelationType.LOVER) {
 
     override fun updatedStance(stance: DirectionalStance) = DirectionalStance(
         metrics = stance.metrics.copy(favor = stance.metrics.favor + BondRules.CONFESSION_FAVOR_BONUS),
-        stage = SpecialRelationType.LOVER.defaultStage(),
+        stage = SpecialRelationType.BELOVED.defaultStage(),
     )
 }
