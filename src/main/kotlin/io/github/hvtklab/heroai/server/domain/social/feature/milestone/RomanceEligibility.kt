@@ -27,7 +27,11 @@ import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.math.abs
 import kotlin.random.Random
 
-internal class RomanceEligibility(private val random: Random, private val maxAgeGap: Int) {
+internal class RomanceEligibility(
+    private val random: Random,
+    private val maxAgeGap: Int,
+    private val allowPlayerProposals: Boolean = true,
+) {
     fun tryResolve(
         round: MonthlyRound,
         relationship: Relationship,
@@ -45,6 +49,11 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
         val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
         val involvesPlayer = playerPartner != null
         val effPts = MilestoneEligibility.effectivePoints(relationship, heroA, heroB, playerHeroId)
+
+        if (involvesPlayer && !allowPlayerProposals) {
+            logBlocked(round, "ROMANCE", "disabled_by_setting", relationship, true, effPts, totalCompat)
+            return false
+        }
 
         if ((heroA.age != null && heroA.age!! < MIN_ROMANCE_AGE) ||
             (heroB.age != null && heroB.age!! < MIN_ROMANCE_AGE)
@@ -173,10 +182,12 @@ internal class RomanceEligibility(private val random: Random, private val maxAge
             return false
         }
 
-        when (LoveRivalEvaluator.intercept(round, suitor, target, relationship, totalCompat, isMarriageStep)) {
-            LoveRivalEvaluator.Outcome.PROMPTED -> return true
-            LoveRivalEvaluator.Outcome.ALREADY_PENDING -> return false
-            LoveRivalEvaluator.Outcome.NO_RIVAL -> Unit
+        if (allowPlayerProposals) {
+            when (LoveRivalEvaluator.intercept(round, suitor, target, relationship, totalCompat, isMarriageStep)) {
+                LoveRivalEvaluator.Outcome.PROMPTED -> return true
+                LoveRivalEvaluator.Outcome.ALREADY_PENDING -> return false
+                LoveRivalEvaluator.Outcome.NO_RIVAL -> Unit
+            }
         }
 
         val roll = random.nextInt(100)

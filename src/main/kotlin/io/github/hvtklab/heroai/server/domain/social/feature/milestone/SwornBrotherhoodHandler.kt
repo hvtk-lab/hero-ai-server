@@ -26,7 +26,11 @@ import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
-internal class SwornBrotherhoodHandler(private val random: Random, private val maxSwornSiblings: Int) {
+internal class SwornBrotherhoodHandler(
+    private val random: Random,
+    private val maxSwornSiblings: Int,
+    private val allowPlayerProposals: Boolean = true,
+) {
     fun tryResolve(
         round: MonthlyRound,
         relationship: Relationship,
@@ -51,6 +55,10 @@ internal class SwornBrotherhoodHandler(private val random: Random, private val m
                     "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
                 ),
             )
+            return false
+        }
+        if (involvesPlayer && !allowPlayerProposals) {
+            logBlocked(round, "disabled_by_setting", relationship, true, effPts, totalCompat)
             return false
         }
         if (involvesPlayer &&
