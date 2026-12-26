@@ -10,7 +10,12 @@ import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
+import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.memory.MemorySource
+import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
@@ -335,6 +340,78 @@ class SocialOverviewServiceTest {
                     if (it.heroA.heroId == playerId) it.heroB.heroId.value else it.heroA.heroId.value
                 },
             )
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun journalSupportsCustomLimitAndCategoryFilter() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-social-overview-filter-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+            )
+            val overviewService = SocialOverviewService(
+                sessionService = sessionService,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                relationshipDao = db.relationshipDao(),
+                memoryDao = db.memoryDao(),
+                transactionRunner = tx,
+                playerCrushDao = db.playerCrushDao(),
+            )
+            val sync = sessionService.syncSession(
+                BridgeSyncSessionRequest(
+                    campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(playerId, "Player"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey.value
+
+            for (i in 1..65) {
+                val category = when {
+                    i % 5 == 0 -> MemoryCategory.CONFLICT
+                    i % 7 == 0 -> MemoryCategory.BATTLE
+                    else -> MemoryCategory.SOCIAL
+                }
+                val id = db.memoryDao().insert(
+                    MemoryEntity(
+                        campaignKey = key,
+                        gameDay = 100 + i,
+                        source = MemorySource.MOD_SIMULATION,
+                        category = category,
+                        content = "event-$i-${category.name}",
+                    ),
+                )
+                db.memoryDao().insertParticipants(
+                    listOf(MemoryParticipantEntity(id, targetId.value, ParticipantRole.PRIMARY)),
+                )
+            }
+
+            // Default limit stays 50; higher limit returns all 65 events for the hero.
+            assertEquals(50, overviewService.journal(key, 1L, targetId).recentEvents.size)
+            assertEquals(65, overviewService.journal(key, 1L, targetId, limit = 200).recentEvents.size)
+
+            // Category filter returns only matching category (13 multiples of 5 in 1..65).
+            val conflicts = overviewService.journal(key, 1L, targetId, limit = 200, category = MemoryCategory.CONFLICT)
+            assertEquals(13, conflicts.recentEvents.size)
+            assertTrue(conflicts.recentEvents.all { it.category == MemoryCategory.CONFLICT.name })
+
+            // Campaign-wide category filter (battle: multiples of 7 excluding multiples of 5 -> 8 items).
+            val battles = overviewService.journal(key, 1L, null, limit = 200, category = MemoryCategory.BATTLE)
+            assertEquals(8, battles.recentEvents.size)
+            assertTrue(battles.recentEvents.all { it.category == MemoryCategory.BATTLE.name })
         } finally {
             db.close()
             tempDir.deleteRecursively()
