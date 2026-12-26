@@ -67,6 +67,7 @@ internal class SocialDayTickCoordinator(
             activeChoices: List<PendingChoiceContext>,
             markedCrushes: Set<HeroId> = emptySet(),
             pendingBondPairs: Set<HeroPair> = emptySet(),
+            severedPairs: Set<HeroPair> = emptySet(),
         ): SocialDayDiff {
             val bonds = existing.toMutableMap()
             val changes = mutableListOf<SocialChange>()
@@ -105,7 +106,7 @@ internal class SocialDayTickCoordinator(
                 }
             }
             if (touched.isNotEmpty()) changes += SocialChange.Bonds(touched.map(bonds::getValue))
-            if (monthly) processMonth(player, bonds, activeChoices, markedCrushes, changes)
+            if (monthly) processMonth(player, bonds, activeChoices, markedCrushes, severedPairs, changes)
             return SocialDayDiff(
                 changes = changes,
                 nextSocialGameDay = scheduled.lastOrNull() ?: clock.lastSocialGameDay,
@@ -119,6 +120,7 @@ internal class SocialDayTickCoordinator(
             bonds: Map<HeroPair, Relationship>,
             activeChoices: List<PendingChoiceContext>,
             markedCrushes: Set<HeroId>,
+            severedPairs: Set<HeroPair>,
             changes: MutableList<SocialChange>,
         ) {
             // Match findActiveByCampaign after weekly writes. Decay preserves this order for the shuffle.
@@ -139,7 +141,13 @@ internal class SocialDayTickCoordinator(
             for (loss in decays) current[loss.updated.pair] = loss.updated
             val major = settings?.let(milestones::withSettings) ?: milestones
             val result = major.process(
-                event, current, player, activeChoices, playerBondsSynced = true, markedCrushes = markedCrushes,
+                event,
+                current,
+                player,
+                activeChoices,
+                playerBondsSynced = true,
+                markedCrushes = markedCrushes,
+                severedPairs = severedPairs,
             )
             if (result.updatedRelationships.isNotEmpty()) changes += SocialChange.Bonds(result.updatedRelationships)
             for (memory in result.memories) changes += SocialChange.Journal(day, memory)

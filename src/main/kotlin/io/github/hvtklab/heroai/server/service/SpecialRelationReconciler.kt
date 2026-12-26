@@ -1,5 +1,6 @@
 package io.github.hvtklab.heroai.server.service
 
+import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.BondType
@@ -7,6 +8,11 @@ import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.memory.journalDetail
+import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
+import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
@@ -21,9 +27,10 @@ internal data class SpecialRelationEnding(
 internal data class SpecialRelationSyncDiff(
     val inserts: List<SpecialRelationEntity> = emptyList(),
     val endings: List<SpecialRelationEnding> = emptyList(),
+    val memories: List<MajorEventMemory> = emptyList(),
 ) {
     val isEmpty: Boolean
-        get() = inserts.isEmpty() && endings.isEmpty()
+        get() = inserts.isEmpty() && endings.isEmpty() && memories.isEmpty()
 }
 
 /**
@@ -46,7 +53,8 @@ internal object SpecialRelationReconciler {
     ): SpecialRelationSyncDiff {
         if (heroes.isEmpty()) return SpecialRelationSyncDiff()
 
-        val liveHeroIds = heroes.mapTo(hashSetOf()) { it.heroId }
+        val heroById = heroes.associateBy { it.heroId }
+        val liveHeroIds = heroById.keys
         fun isPartnerDeceased(partnerId: HeroId): Boolean =
             if (deceasedHeroIds != null) partnerId in deceasedHeroIds else partnerId !in liveHeroIds
         val nonReverted = existingRows.filter { !it.isReverted }
@@ -57,11 +65,66 @@ internal object SpecialRelationReconciler {
 
         val inserts = mutableListOf<SpecialRelationEntity>()
         val endings = mutableListOf<SpecialRelationEnding>()
+        val memories = mutableListOf<MajorEventMemory>()
         val endedIds = hashSetOf<Long>()
+        val recordedMemoryPairs = hashSetOf<Pair<HeroPair, String>>()
 
-        fun endRow(row: SpecialRelationEntity, reason: SpecialRelationEndReason) {
+        fun heroParam(id: HeroId): HeroParam = HeroParam(id, heroById[id]?.name ?: id.value)
+
+        fun recordBondEndedMemory(ownerId: HeroId, partnerId: HeroId, role: SpecialRelationType) {
+            val pair = HeroPair.of(ownerId, partnerId)
+            if (!recordedMemoryPairs.add(pair to "DIVORCED:${role.name}")) return
+            val category = if (role == SpecialRelationType.SWORN_BOND) MemoryCategory.MILESTONE else MemoryCategory.ROMANCE
+            val cityId = heroById[pair.heroA]?.cityId ?: heroById[pair.heroB]?.cityId
+            memories += MajorEventMemory(
+                category = category,
+                content = JournalMessages.bondEnded(heroParam(pair.heroA), heroParam(pair.heroB), role),
+                cityId = cityId,
+                participantIds = pair.toList(),
+                primaryReasonCode = MemoryReasonCode.BOND_ENDED,
+                reasonDetails = listOfNotNull(
+                    journalDetail("ROLE", role.name),
+                    journalDetail("REASON", SpecialRelationEndReason.DIVORCED.name),
+                    cityId?.let { journalDetail("CITY", it.value) },
+                ),
+            )
+        }
+
+        fun recordSupersededMarriageMemory(ownerId: HeroId, partnerId: HeroId) {
+            val pair = HeroPair.of(ownerId, partnerId)
+            if (!recordedMemoryPairs.add(pair to "SUPERSEDED:SPOUSE")) return
+            val cityId = heroById[pair.heroA]?.cityId ?: heroById[pair.heroB]?.cityId
+            memories += MajorEventMemory(
+                category = MemoryCategory.ROMANCE,
+                content = JournalMessages.npcRomance(
+                    first = heroParam(pair.heroA),
+                    second = heroParam(pair.heroB),
+                    isMarriage = true,
+                    fromLovers = true,
+                ),
+                cityId = cityId,
+                participantIds = pair.toList(),
+                primaryReasonCode = MemoryReasonCode.MARRIAGE_FORMED,
+                reasonDetails = listOfNotNull(
+                    journalDetail("REASON", SpecialRelationEndReason.SUPERSEDED.name),
+                    cityId?.let { journalDetail("CITY", it.value) },
+                ),
+            )
+        }
+
+        fun endRow(row: SpecialRelationEntity, reason: SpecialRelationEndReason, replacementRole: SpecialRelationType? = null) {
             if (row.id > 0 && endedIds.add(row.id)) {
                 endings += SpecialRelationEnding(row.id, reason, gameDay)
+                val owner = HeroId(row.ownerId)
+                val partner = HeroId(row.partnerId)
+                when {
+                    reason == SpecialRelationEndReason.DIVORCED ->
+                        recordBondEndedMemory(owner, partner, row.role)
+                    reason == SpecialRelationEndReason.SUPERSEDED &&
+                        replacementRole == SpecialRelationType.SPOUSE &&
+                        (row.role == SpecialRelationType.BELOVED || row.role == SpecialRelationType.LOVER) ->
+                        recordSupersededMarriageMemory(owner, partner)
+                }
             }
         }
 
@@ -171,7 +234,40 @@ internal object SpecialRelationReconciler {
             }
         }
 
-        return SpecialRelationSyncDiff(inserts = inserts, endings = endings)
+        return SpecialRelationSyncDiff(inserts = inserts, endings = endings, memories = memories)
+    }
+
+    /**
+     * Returns canonical pairs that previously ended a mutable bond via [SpecialRelationEndReason.DIVORCED]
+     * (divorce, breakup, or severed oath) and do not currently hold an active mutable bond.
+     */
+    fun severedPairs(
+        existingRows: List<SpecialRelationEntity>,
+        diff: SpecialRelationSyncDiff = SpecialRelationSyncDiff(),
+    ): Set<HeroPair> {
+        val endedReasonById = diff.endings.associate { it.id to it.endReason }
+        val activeMutablePairs = hashSetOf<HeroPair>()
+        val divorcedPairs = hashSetOf<HeroPair>()
+
+        for (row in existingRows) {
+            if (row.isReverted || row.role.isBloodRelative) continue
+            val pair = HeroPair.of(HeroId(row.ownerId), HeroId(row.partnerId))
+            val newEndReason = endedReasonById[row.id]
+            when {
+                newEndReason == SpecialRelationEndReason.DIVORCED -> divorcedPairs += pair
+                newEndReason != null -> Unit
+                row.status == SpecialRelationStatus.ACTIVE -> activeMutablePairs += pair
+                row.status == SpecialRelationStatus.ENDED && row.endReason == SpecialRelationEndReason.DIVORCED ->
+                    divorcedPairs += pair
+            }
+        }
+        for (inserted in diff.inserts) {
+            if (!inserted.isReverted && !inserted.role.isBloodRelative && inserted.status == SpecialRelationStatus.ACTIVE) {
+                activeMutablePairs += HeroPair.of(HeroId(inserted.ownerId), HeroId(inserted.partnerId))
+            }
+        }
+        divorcedPairs.removeAll(activeMutablePairs)
+        return divorcedPairs
     }
 
     /** Builds directed `SIMULATION` bond rows for both directions of [pair], superseding any prior active bond. */
@@ -219,12 +315,12 @@ internal object SpecialRelationReconciler {
         gameDay: Int,
         activeOnEdge: List<SpecialRelationEntity>,
         inserts: MutableList<SpecialRelationEntity>,
-        endRow: (SpecialRelationEntity, SpecialRelationEndReason) -> Unit,
+        endRow: (SpecialRelationEntity, SpecialRelationEndReason, SpecialRelationType?) -> Unit,
     ) {
         val activeBonds = activeOnEdge.filter { !it.role.isBloodRelative }
         for (active in activeBonds) {
             if (active.role != role) {
-                endRow(active, SpecialRelationEndReason.SUPERSEDED)
+                endRow(active, SpecialRelationEndReason.SUPERSEDED, role)
             }
         }
         if (activeBonds.none { it.role == role }) {

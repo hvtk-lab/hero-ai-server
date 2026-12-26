@@ -45,8 +45,18 @@ class MonthlyMajorEventsProcessor(
         activePendingChoices: List<PendingChoiceContext> = emptyList(),
         playerBondsSynced: Boolean = false,
         markedCrushes: Set<HeroId> = emptySet(),
+        severedPairs: Set<HeroPair> = emptySet(),
     ): MonthlyMajorEventsResult {
-        val round = MonthlyRound(event, existingRelationships, playerHeroId, activePendingChoices, nextCommandId, log, markedCrushes)
+        val round = MonthlyRound(
+            event,
+            existingRelationships,
+            playerHeroId,
+            activePendingChoices,
+            nextCommandId,
+            log,
+            markedCrushes,
+            severedPairs,
+        )
         val showNpcNotifications = settings?.showNpcMilestoneNotifications ?: true
         val romance = RomanceEligibility(
             random,

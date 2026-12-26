@@ -95,14 +95,29 @@ internal data class MilestoneThreshold(
     val minPoints: Int,
     val minCompat: Int,
 ) {
+    /** Relaxes [minCompat] by 2 per +100 points above [minPoints] (capped at -6, floor 12). */
+    fun effectiveMinCompat(points: Int): Int {
+        if (points <= minPoints) return minCompat
+        val steps = (points - minPoints) / BondRules.POINTS_PER_COMPAT_STEP
+        val reduction = (steps * BondRules.COMPAT_REDUCTION_PER_STEP).coerceAtMost(BondRules.MAX_COMPAT_REDUCTION)
+        return (minCompat - reduction).coerceAtLeast(BondRules.MIN_COMPAT_FLOOR)
+    }
+
     fun isMet(points: Int, compatibility: Int): Boolean =
-        points >= minPoints && compatibility >= minCompat
+        points >= minPoints && compatibility >= effectiveMinCompat(points)
 }
 
 internal object BondRules {
     const val CONFESSION_MIN_POINTS = 600
     const val CONFESSION_FAVOR_BONUS = 80
     const val MILESTONE_POINTS = 1100
+    const val DIRECT_MARRIAGE_MIN_POINTS = 1150
+    const val LOW_CHANCE_JOURNAL_THRESHOLD = 15
+    const val BATTLE_BOND_JOURNAL_MIN_COMPAT = 6
+    const val POINTS_PER_COMPAT_STEP = 100
+    const val COMPAT_REDUCTION_PER_STEP = 2
+    const val MAX_COMPAT_REDUCTION = 6
+    const val MIN_COMPAT_FLOOR = 12
     const val REJECTION_COOLDOWN_MONTHS = 3
     const val PLAYER_PROPOSAL_COOLDOWN_MONTHS = 6
 
@@ -133,6 +148,7 @@ internal class MonthlyRound(
     val nextCommandId: () -> CommandId,
     val log: Logger = DiagLog.social,
     val markedCrushes: Set<HeroId> = emptySet(),
+    val severedPairs: Set<HeroPair> = emptySet(),
 ) {
     val heroes = event.heroes
     val heroById = heroes.associateBy { it.heroId }

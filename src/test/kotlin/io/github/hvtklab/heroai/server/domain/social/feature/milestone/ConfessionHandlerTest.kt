@@ -235,7 +235,7 @@ class ConfessionHandlerTest {
             override fun nextInt(until: Int): Int = until - 1
         }
 
-        assertTrue(runWith(passingRandom, points = 900, targetCompat = 15).commands.isEmpty())
+        assertTrue(runWith(passingRandom, points = 600, targetCompat = 15).commands.isEmpty())
         assertTrue(runWith(passingRandom, points = 599, targetCompat = 22).commands.isEmpty())
         assertEquals(
             SpecialRelationType.LOVER,

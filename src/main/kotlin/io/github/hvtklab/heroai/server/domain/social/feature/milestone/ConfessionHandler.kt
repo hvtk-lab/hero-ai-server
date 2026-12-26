@@ -15,7 +15,7 @@ internal object ConfessionHandler : RomanceHandler(SpecialRelationType.LOVER) {
         BondRules.CONFESSION_PLAYER.isMet(points, compatibility)
 
     override fun chance(points: Int, compatibility: Int, charmRatio: Double) =
-        (100.0 * (points + compatibility * 8.0 - 900.0) / 500.0 * charmRatio).roundToInt().coerceIn(0, 100)
+        (100.0 * (points + compatibility * 8.0 - 800.0) / 500.0 * charmRatio).roundToInt().coerceIn(5, 100)
 
     override fun updatedStance(stance: DirectionalStance) = DirectionalStance(
         metrics = stance.metrics.copy(favor = stance.metrics.favor + BondRules.CONFESSION_FAVOR_BONUS),

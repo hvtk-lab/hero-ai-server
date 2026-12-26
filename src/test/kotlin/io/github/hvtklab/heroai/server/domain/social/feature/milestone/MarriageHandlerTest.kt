@@ -191,10 +191,17 @@ class MarriageHandlerTest {
             assertIs<PendingChoiceContext.Proposal>(loverAtBoundary.pendingChoices.single()).kind,
         )
 
-        val closeFriendAtBoundary = runAt(null, points = 1100, targetCompat = 28)
+        // A1: non-lovers below 1150 confess first; >= 1150 can propose marriage directly.
+        val closeFriendAt1100 = runAt(null, points = 1100, targetCompat = 28)
+        assertEquals(
+            ProposalKind.CONFESS,
+            assertIs<PendingChoiceContext.Proposal>(closeFriendAt1100.pendingChoices.single()).kind,
+        )
+
+        val closeFriendAt1150 = runAt(null, points = 1150, targetCompat = 28)
         assertEquals(
             ProposalKind.MARRY,
-            assertIs<PendingChoiceContext.Proposal>(closeFriendAtBoundary.pendingChoices.single()).kind,
+            assertIs<PendingChoiceContext.Proposal>(closeFriendAt1150.pendingChoices.single()).kind,
         )
     }
 
@@ -251,7 +258,8 @@ class MarriageHandlerTest {
         }
 
         assertTrue(runWith(passingRandom, points = 999, targetCompat = 28).commands.isEmpty())
-        assertTrue(runWith(passingRandom, points = 1100, targetCompat = 23).commands.isEmpty())
+        assertTrue(runWith(passingRandom, points = 1000, targetCompat = 23).commands.isEmpty())
+        assertTrue(runWith(passingRandom, points = 1100, targetCompat = 21).commands.isEmpty())
         assertEquals(
             SpecialRelationType.SPOUSE,
             runWith(passingRandom, points = 1100, targetCompat = 24).updatedRelationships.single().specialRole,

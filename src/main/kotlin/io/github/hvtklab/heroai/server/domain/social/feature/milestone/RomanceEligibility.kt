@@ -56,6 +56,11 @@ internal class RomanceEligibility(
             return false
         }
 
+        if (relationship.pair in severedPairs) {
+            logBlocked(round, "ROMANCE", "previously_severed", relationship, involvesPlayer, effPts, totalCompat)
+            return false
+        }
+
         if ((heroA.age != null && heroA.age!! < MIN_ROMANCE_AGE) ||
             (heroB.age != null && heroB.age!! < MIN_ROMANCE_AGE)
         ) {
@@ -72,10 +77,12 @@ internal class RomanceEligibility(
             return false
         }
 
+        val alreadyLovers = relationship.specialRole == SpecialRelationType.LOVER ||
+            relationship.specialRole == SpecialRelationType.BELOVED
         val handler = if (
-            relationship.specialRole == SpecialRelationType.LOVER ||
-            relationship.specialRole == SpecialRelationType.BELOVED ||
-            MarriageHandler.isEligible(effPts, totalCompat, involvesPlayer)
+            alreadyLovers ||
+            (effPts >= BondRules.DIRECT_MARRIAGE_MIN_POINTS &&
+                MarriageHandler.isEligible(effPts, totalCompat, involvesPlayer))
         ) {
             MarriageHandler
         } else {
@@ -93,7 +100,7 @@ internal class RomanceEligibility(
             if (effPts >= threshold.minPoints) {
                 logBlocked(
                     round, milestoneName, "low_compat", relationship, involvesPlayer, effPts, totalCompat,
-                    "minCompat" to threshold.minCompat,
+                    "minCompat" to threshold.effectiveMinCompat(effPts),
                 )
             } else {
                 log.debug(
@@ -217,7 +224,10 @@ internal class RomanceEligibility(
             return false
         }
 
-        val completed = handler.complete(round, relationship, suitor, target, effPts, totalCompat, chance, showNpcNotifications)
+        val completed = handler.complete(
+            round, relationship, suitor, target, effPts, totalCompat, chance, showNpcNotifications,
+            fromLovers = alreadyLovers,
+        )
         working[relationship.pair] = completed
         modifiedPairs += relationship.pair
         log.info(
@@ -286,6 +296,7 @@ internal sealed class RomanceHandler(private val nextRole: SpecialRelationType) 
         totalCompat: Int,
         chance: Int,
         showNpcNotifications: Boolean = true,
+        fromLovers: Boolean = false,
     ): Relationship = with(round) {
         val isMarriage = nextRole == SpecialRelationType.SPOUSE
         val updated = relationship.copy(
@@ -330,6 +341,9 @@ internal sealed class RomanceHandler(private val nextRole: SpecialRelationType) 
                 first = HeroParam(suitor.heroId, suitor.name),
                 second = HeroParam(target.heroId, target.name),
                 isMarriage = isMarriage,
+                fromLovers = fromLovers,
+                againstOdds = chance <= BondRules.LOW_CHANCE_JOURNAL_THRESHOLD,
+                battleBond = relationship.compatibility.battle >= BondRules.BATTLE_BOND_JOURNAL_MIN_COMPAT,
             ),
             cityId = cityId,
             participantIds = listOf(suitor.heroId, target.heroId),

@@ -62,6 +62,10 @@ internal class SwornBrotherhoodHandler(
             logBlocked(round, "disabled_by_setting", relationship, true, effPts, totalCompat)
             return false
         }
+        if (relationship.pair in severedPairs) {
+            logBlocked(round, "previously_severed", relationship, involvesPlayer, effPts, totalCompat)
+            return false
+        }
         if (involvesPlayer &&
             (playerPartner.heroId in markedCrushes || playerPartner.isPlayerCrush)
         ) {
@@ -81,7 +85,7 @@ internal class SwornBrotherhoodHandler(
             if (effPts >= threshold.minPoints) {
                 logBlocked(
                     round, "low_compat", relationship, involvesPlayer, effPts, totalCompat,
-                    "minCompat" to threshold.minCompat,
+                    "minCompat" to threshold.effectiveMinCompat(effPts),
                 )
             } else {
                 log.debug(
@@ -247,12 +251,17 @@ internal class SwornBrotherhoodHandler(
                 subjectHeroId = heroA.heroId,
             )
         }
+        val sharedWine = heroA.traits.any { it.trim().equals("likewine", ignoreCase = true) } &&
+            heroB.traits.any { it.trim().equals("likewine", ignoreCase = true) }
         val cityId = heroA.cityId ?: heroB.cityId
         memories += MajorEventMemory(
             category = MemoryCategory.MILESTONE,
             content = JournalMessages.sworn(
                 first = HeroParam(heroA.heroId, heroA.name),
                 second = HeroParam(heroB.heroId, heroB.name),
+                againstOdds = chance <= BondRules.LOW_CHANCE_JOURNAL_THRESHOLD,
+                battleBond = relationship.compatibility.battle >= BondRules.BATTLE_BOND_JOURNAL_MIN_COMPAT,
+                sharedWine = sharedWine,
             ),
             cityId = cityId,
             participantIds = listOf(heroA.heroId, heroB.heroId),
