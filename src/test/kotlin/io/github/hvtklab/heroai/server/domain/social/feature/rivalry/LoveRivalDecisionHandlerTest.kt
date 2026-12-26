@@ -63,7 +63,7 @@ class LoveRivalDecisionHandlerTest {
         )
         assertEquals(2, blessed.commands.filterIsInstance<AdjustRelationMetricsCommand>().size)
         val suitorCrushBlessed = blessed.updatedRelationships.first { it.pair == HeroPair.of(suitor, crush) }
-        assertEquals(SpecialRelationType.LOVER, suitorCrushBlessed.specialRole)
+        assertEquals(SpecialRelationType.BELOVED, suitorCrushBlessed.specialRole)
 
         val contestWon = processor.process(
             context = rivalCtx,
