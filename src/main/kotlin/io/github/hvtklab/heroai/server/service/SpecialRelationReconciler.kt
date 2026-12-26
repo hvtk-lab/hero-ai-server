@@ -63,6 +63,44 @@ internal object SpecialRelationReconciler {
             .filter { it.status == SpecialRelationStatus.ACTIVE }
             .groupBy { it.ownerId }
 
+        val heroesWithLivingSpouse = hashSetOf<HeroId>()
+        for (hero in heroes) {
+            if (isPartnerDeceased(hero.heroId)) continue
+            val special = hero.nativeSocial?.specialRelations ?: continue
+            for ((partnerId, role) in special) {
+                if (role == SpecialRelationType.SPOUSE && !isPartnerDeceased(partnerId)) {
+                    heroesWithLivingSpouse += hero.heroId
+                    heroesWithLivingSpouse += partnerId
+                }
+            }
+        }
+        for (row in nonReverted) {
+            if (row.status == SpecialRelationStatus.ACTIVE && row.role == SpecialRelationType.SPOUSE) {
+                val owner = HeroId(row.ownerId)
+                val partner = HeroId(row.partnerId)
+                if (!isPartnerDeceased(owner) && !isPartnerDeceased(partner)) {
+                    heroesWithLivingSpouse += owner
+                    heroesWithLivingSpouse += partner
+                }
+            }
+        }
+
+        fun normalizeUnmarriedNpcLover(
+            ownerId: HeroId,
+            partnerId: HeroId,
+            role: SpecialRelationType,
+        ): SpecialRelationType =
+            if (role == SpecialRelationType.LOVER &&
+                ownerId != playerHeroId &&
+                partnerId != playerHeroId &&
+                ownerId !in heroesWithLivingSpouse &&
+                partnerId !in heroesWithLivingSpouse
+            ) {
+                SpecialRelationType.BELOVED
+            } else {
+                role
+            }
+
         val inserts = mutableListOf<SpecialRelationEntity>()
         val endings = mutableListOf<SpecialRelationEnding>()
         val memories = mutableListOf<MajorEventMemory>()
@@ -156,7 +194,9 @@ internal object SpecialRelationReconciler {
 
             val observed = linkedMapOf<HeroId, SpecialRelationType>()
             for ((partnerId, role) in observedSpecial) {
-                if (partnerId != ownerId) observed[partnerId] = role
+                if (partnerId != ownerId) {
+                    observed[partnerId] = normalizeUnmarriedNpcLover(ownerId, partnerId, role)
+                }
             }
             if (ownerId != playerHeroId && playerStageRole != null) {
                 // Player progression stage disambiguates BELOVED (GIRLFRIEND) vs LOVER.
@@ -230,6 +270,20 @@ internal object SpecialRelationReconciler {
                     partnerId == playerHeroId
                 ) {
                     endRow(active, SpecialRelationEndReason.DIVORCED)
+                } else if (active.source == SpecialRelationSource.SIMULATION &&
+                    active.role == SpecialRelationType.LOVER &&
+                    normalizeUnmarriedNpcLover(ownerId, partnerId, active.role) == SpecialRelationType.BELOVED
+                ) {
+                    endRow(active, SpecialRelationEndReason.SUPERSEDED, SpecialRelationType.BELOVED)
+                    inserts += SpecialRelationEntity(
+                        campaignKey = campaignKey,
+                        ownerId = ownerId.value,
+                        partnerId = partnerId.value,
+                        role = SpecialRelationType.BELOVED,
+                        status = SpecialRelationStatus.ACTIVE,
+                        source = SpecialRelationSource.SIMULATION,
+                        startedDay = active.startedDay,
+                    )
                 }
             }
         }

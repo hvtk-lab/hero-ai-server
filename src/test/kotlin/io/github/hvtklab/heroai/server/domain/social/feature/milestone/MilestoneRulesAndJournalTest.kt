@@ -15,6 +15,7 @@ import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.social.compatibility.CompatibilityCalculator
@@ -29,6 +30,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.domain.social.settings.ConflictLevel
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
 import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
+import io.github.hvtklab.heroai.server.service.NativeOutgoingReconciler
 import io.github.hvtklab.heroai.server.service.SpecialRelationReconciler
 import kotlin.random.Random
 import kotlin.test.Test
@@ -360,7 +362,7 @@ class MilestoneRulesAndJournalTest {
             ),
             playerHeroId = null,
         )
-        assertEquals(SpecialRelationType.LOVER, unlockedHighAffinity.updatedRelationships.single().specialRole)
+        assertEquals(SpecialRelationType.BELOVED, unlockedHighAffinity.updatedRelationships.single().specialRole)
 
         // Clashing pair (compat < 12 floor) stays blocked even at 1350 pts
         val clashingBlocked = monthly.process(
@@ -432,7 +434,7 @@ class MilestoneRulesAndJournalTest {
             severedPairs = severed,
         )
         assertTrue(res.updatedRelationships.none { it.pair == divorcedPair })
-        assertEquals(SpecialRelationType.LOVER, res.updatedRelationships.single { it.pair == remarryPair }.specialRole)
+        assertEquals(SpecialRelationType.BELOVED, res.updatedRelationships.single { it.pair == remarryPair }.specialRole)
     }
 
     @Test
@@ -490,5 +492,97 @@ class MilestoneRulesAndJournalTest {
         assertEquals(0, conflicts, "ConflictLevel.NONE must produce 0 conflicts even with Proud+WineClash traits")
         assertEquals(0, banners, "showNpcMilestoneNotifications=false must suppress all NPC ShowNotificationCommand banners")
         assertTrue(setRelations >= 1, "NPC milestones must still emit SetRelationCommand when banners are muted")
+    }
+
+    @Test
+    fun reconcileSweepsUnmarriedNpcLoversToBelovedWhilePreservingMarriedAffairs() {
+        val player = HeroId("p")
+        val singleA = HeroSnapshot(
+            HeroId("s_a"), "Single A", gender = HeroGender.MALE,
+            nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("s_b") to SpecialRelationType.LOVER)),
+        )
+        val singleB = HeroSnapshot(
+            HeroId("s_b"), "Single B", gender = HeroGender.FEMALE,
+            nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("s_a") to SpecialRelationType.LOVER)),
+        )
+        val simA = HeroSnapshot(
+            HeroId("sim_a"), "Sim A", gender = HeroGender.MALE,
+            nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap()),
+        )
+        val simB = HeroSnapshot(
+            HeroId("sim_b"), "Sim B", gender = HeroGender.FEMALE,
+            nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap()),
+        )
+        val marriedM = HeroSnapshot(
+            HeroId("m_m"), "Married M", gender = HeroGender.MALE,
+            nativeSocial = NativeSocialSnapshot(
+                specialRelations = mapOf(
+                    HeroId("m_wife") to SpecialRelationType.SPOUSE,
+                    HeroId("affair_f") to SpecialRelationType.LOVER,
+                ),
+            ),
+        )
+        val marriedWife = HeroSnapshot(
+            HeroId("m_wife"), "Wife", gender = HeroGender.FEMALE,
+            nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("m_m") to SpecialRelationType.SPOUSE)),
+        )
+        val affairF = HeroSnapshot(
+            HeroId("affair_f"), "Affair F", gender = HeroGender.FEMALE,
+            nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("m_m") to SpecialRelationType.LOVER)),
+        )
+        val heroes = listOf(singleA, singleB, simA, simB, marriedM, marriedWife, affairF)
+
+        val existingSpecial = listOf(
+            SpecialRelationEntity(
+                id = 1L, campaignKey = "k", ownerId = "sim_a", partnerId = "sim_b",
+                role = SpecialRelationType.LOVER, status = SpecialRelationStatus.ACTIVE,
+                source = SpecialRelationSource.SIMULATION, startedDay = 120,
+            ),
+        )
+        val specialDiff = SpecialRelationReconciler.reconcile(
+            campaignKey = "k",
+            playerHeroId = player,
+            gameDay = 200,
+            heroes = heroes,
+            existingRows = existingSpecial,
+            deceasedHeroIds = emptySet(),
+        )
+        // Native unmarried LOVER normalized to BELOVED; legacy SIMULATION LOVER superseded by BELOVED without fake journal
+        assertTrue(specialDiff.inserts.any { it.ownerId == "s_a" && it.partnerId == "s_b" && it.role == SpecialRelationType.BELOVED })
+        assertTrue(specialDiff.inserts.any { it.ownerId == "sim_a" && it.partnerId == "sim_b" && it.role == SpecialRelationType.BELOVED })
+        assertTrue(specialDiff.endings.any { it.id == 1L && it.endReason == SpecialRelationEndReason.SUPERSEDED })
+        // Married affair remains LOVER
+        assertTrue(specialDiff.inserts.any { it.ownerId == "m_m" && it.partnerId == "affair_f" && it.role == SpecialRelationType.LOVER })
+        assertTrue(specialDiff.memories.isEmpty(), "LOVER->BELOVED normalization must not emit fake journal memories")
+
+        val singlePair = HeroPair.of(singleA.heroId, singleB.heroId)
+        val affairPair = HeroPair.of(marriedM.heroId, affairF.heroId)
+        val outgoingDiff = NativeOutgoingReconciler.reconcile(
+            campaignKey = "k",
+            playerHeroId = player,
+            gameDay = 200,
+            heroes = heroes,
+            deceasedHeroIds = emptySet(),
+            existingRelationships = mapOf(
+                singlePair to Relationship(
+                    pair = singlePair,
+                    specialRole = SpecialRelationType.LOVER,
+                    metrics = RelationMetrics(favor = 720),
+                    stage = RelationStage.LOVER,
+                ),
+                affairPair to Relationship(
+                    pair = affairPair,
+                    specialRole = SpecialRelationType.LOVER,
+                    metrics = RelationMetrics(favor = 720),
+                    stage = RelationStage.LOVER,
+                ),
+            ),
+            existingBaselines = emptyList(),
+        )
+        assertEquals(1, outgoingDiff.normalizedUnmarriedLovers)
+        val updatedSingle = outgoingDiff.updatedRelationships.single { it.pair == singlePair }
+        assertEquals(SpecialRelationType.BELOVED, updatedSingle.specialRole)
+        assertEquals(RelationStage.GIRLFRIEND, updatedSingle.aToB.stage)
+        assertTrue(outgoingDiff.updatedRelationships.none { it.pair == affairPair })
     }
 }

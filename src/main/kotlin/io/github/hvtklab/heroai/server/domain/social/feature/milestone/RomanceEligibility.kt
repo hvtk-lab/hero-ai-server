@@ -309,7 +309,7 @@ internal sealed class RomanceHandler(private val nextRole: SpecialRelationType) 
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = updated.pair,
-            relation = nextRole.toBondTypeOrNull() ?: BondType.LOVER,
+            relation = nextRole.toBondTypeOrNull() ?: BondType.BELOVED,
         )
         if (showNpcNotifications) {
             commands += ShowNotificationCommand(

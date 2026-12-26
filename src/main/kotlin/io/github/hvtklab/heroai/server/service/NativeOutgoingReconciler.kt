@@ -14,6 +14,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.NativeSocialRules
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
 import io.github.hvtklab.heroai.server.infra.database.entity.NativeOutgoingBaselineEntity
 import io.github.hvtklab.heroai.server.logging.DiagLog
@@ -28,13 +29,14 @@ internal data class NativeOutgoingSyncDiff(
     val liveDrops: Int = 0,
     val liveRises: Int = 0,
     val keptNativeBonds: Int = 0,
+    val normalizedUnmarriedLovers: Int = 0,
 ) {
     val isEmpty: Boolean
         get() = updatedRelationships.isEmpty() && updatedBaselines.isEmpty() && memories.isEmpty()
 
     fun summaryLine(gameDay: Int): String? {
         if (legacyNegativeSweeps == 0 && legacyPositiveFloors == 0 && revokedGhostBonds == 0 &&
-            liveDrops == 0 && liveRises == 0
+            liveDrops == 0 && liveRises == 0 && normalizedUnmarriedLovers == 0
         ) {
             return null
         }
@@ -47,6 +49,7 @@ internal data class NativeOutgoingSyncDiff(
             "liveDrops" to liveDrops,
             "liveRises" to liveRises,
             "keptNativeBonds" to keptNativeBonds,
+            "normalizedUnmarriedLovers" to normalizedUnmarriedLovers,
         )
     }
 }
@@ -105,6 +108,7 @@ internal object NativeOutgoingReconciler {
         var liveDrops = 0
         var liveRises = 0
         var keptNativeBonds = 0
+        var normalizedUnmarriedLovers = 0
 
         fun isDeceased(heroId: HeroId): Boolean =
             if (deceasedHeroIds != null) heroId in deceasedHeroIds else heroId !in heroById
@@ -316,6 +320,42 @@ internal object NativeOutgoingReconciler {
             }
         }
 
+        // Normalize legacy/simulated unmarried NPC-NPC LOVER pairs to BELOVED; preserve true married affairs as LOVER.
+        val heroesWithLivingSpouse = hashSetOf<HeroId>()
+        for (hero in heroes) {
+            if (isDeceased(hero.heroId)) continue
+            val special = hero.nativeSocial?.specialRelations ?: continue
+            for ((partnerId, role) in special) {
+                if (role == SpecialRelationType.SPOUSE && !isDeceased(partnerId)) {
+                    heroesWithLivingSpouse += hero.heroId
+                    heroesWithLivingSpouse += partnerId
+                }
+            }
+        }
+        for (rel in working.values) {
+            if (rel.specialRole == SpecialRelationType.SPOUSE &&
+                !isDeceased(rel.pair.heroA) &&
+                !isDeceased(rel.pair.heroB)
+            ) {
+                heroesWithLivingSpouse += rel.pair.heroA
+                heroesWithLivingSpouse += rel.pair.heroB
+            }
+        }
+        val belovedStage = SpecialRelationType.BELOVED.defaultStage()
+        for ((pair, rel) in working.toList()) {
+            if (rel.specialRole != SpecialRelationType.LOVER) continue
+            if (pair.heroA == playerHeroId || pair.heroB == playerHeroId) continue
+            if (isDeceased(pair.heroA) || isDeceased(pair.heroB)) continue
+            if (pair.heroA in heroesWithLivingSpouse || pair.heroB in heroesWithLivingSpouse) continue
+            working[pair] = rel.copy(
+                specialRole = SpecialRelationType.BELOVED,
+                aToB = if (rel.aToB.stage == RelationStage.LOVER) rel.aToB.copy(stage = belovedStage) else rel.aToB,
+                bToA = if (rel.bToA.stage == RelationStage.LOVER) rel.bToA.copy(stage = belovedStage) else rel.bToA,
+            )
+            touchedPairs += pair
+            normalizedUnmarriedLovers++
+        }
+
         return NativeOutgoingSyncDiff(
             updatedRelationships = touchedPairs.mapNotNull { working[it] },
             updatedBaselines = updatedBaselines,
@@ -326,6 +366,7 @@ internal object NativeOutgoingReconciler {
             liveDrops = liveDrops,
             liveRises = liveRises,
             keptNativeBonds = keptNativeBonds,
+            normalizedUnmarriedLovers = normalizedUnmarriedLovers,
         )
     }
 
