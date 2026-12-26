@@ -47,15 +47,18 @@ class MonthlyMajorEventsProcessor(
         markedCrushes: Set<HeroId> = emptySet(),
     ): MonthlyMajorEventsResult {
         val round = MonthlyRound(event, existingRelationships, playerHeroId, activePendingChoices, nextCommandId, log, markedCrushes)
+        val showNpcNotifications = settings?.showNpcMilestoneNotifications ?: true
         val romance = RomanceEligibility(
             random,
             settings?.maxRomanceAgeGap ?: SocialSettings.DEFAULT_ROMANCE_AGE_GAP,
             settings?.allowPlayerRomanceProposals ?: true,
+            showNpcNotifications,
         )
         val sworn = SwornBrotherhoodHandler(
             random,
             settings?.maxSwornSiblings ?: maxSwornSiblings,
             settings?.allowPlayerSwornProposals ?: true,
+            showNpcNotifications,
         )
         val working = round.working
         if (playerHeroId != null && !playerBondsSynced) {

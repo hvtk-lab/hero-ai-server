@@ -43,6 +43,7 @@ internal class SocialInteractionResolver(
         relationship: Relationship,
         totalCompat: Int,
     ): Int {
+        if (conflictLevel == ConflictLevel.NONE) return 0
         val base = baseArgueChance(totalCompat)
         val relationMod = relationArgueModifier(relationship)
         val traitMod = traitArgueModifier(heroA) + traitArgueModifier(heroB)

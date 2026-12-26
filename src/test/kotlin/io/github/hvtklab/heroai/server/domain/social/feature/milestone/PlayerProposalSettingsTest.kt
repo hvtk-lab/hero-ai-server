@@ -2,8 +2,10 @@ package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
 import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.id.CityId
+import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
@@ -13,9 +15,11 @@ import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.server.domain.social.feature.interaction.SocialInteractionResolver
 import io.github.hvtklab.heroai.server.domain.social.model.CompatibilityScores
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.settings.ConflictLevel
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
 import kotlin.random.Random
 import kotlin.test.Test
@@ -107,5 +111,44 @@ class PlayerProposalSettingsTest {
         assertEquals(1, romanceCommands.size)
         assertEquals(HeroPair.of(suitor.heroId, crush.heroId), romanceCommands.single().pair)
         assertTrue(romanceCommands.single().relation == BondType.LOVER || romanceCommands.single().relation == BondType.SPOUSE)
+    }
+
+    @Test
+    fun disablingNpcMilestoneNotificationsSuppressesBannersWhileKeepingBondsAndJournalMemories() {
+        val player = hero("hero_player", "Player", HeroGender.MALE)
+        val npcA = hero("hero_a", "Taishi Ci", HeroGender.MALE)
+        val npcB = hero("hero_b", "Gan Ning", HeroGender.MALE)
+        val npcC = hero("hero_c", "Da Qiao", HeroGender.FEMALE)
+        val npcD = hero("hero_d", "Sun Ce", HeroGender.MALE)
+
+        val event = DayTickEvent(date = date, heroes = listOf(player, npcA, npcB, npcC, npcD))
+        val rels = mapOf(
+            pairRel(npcA.heroId, npcB.heroId, 1400),
+            pairRel(npcC.heroId, npcD.heroId, 1400),
+        )
+
+        val processor = MonthlyMajorEventsProcessor(
+            random = Random(42),
+            settings = SocialSettings(showNpcMilestoneNotifications = false),
+        )
+        val result = processor.process(event, rels, player.heroId, playerBondsSynced = true)
+
+        assertEquals(2, result.commands.filterIsInstance<SetRelationCommand>().size)
+        assertTrue(result.commands.none { it is ShowNotificationCommand })
+        assertEquals(2, result.memories.size)
+    }
+
+    @Test
+    fun conflictLevelNoneProducesZeroArgueChanceEvenForLowCompatHostilePairs() {
+        val heroA = hero("hero_a", "Sun Ce", HeroGender.MALE)
+        val heroB = hero("hero_b", "Huang Zu", HeroGender.MALE)
+        val (_, hostileRel) = pairRel(heroA.heroId, heroB.heroId, -950)
+
+        val resolver = SocialInteractionResolver(
+            random = Random(1),
+            nextCommandId = { CommandId("cmd-1") },
+            conflictLevel = ConflictLevel.NONE,
+        )
+        assertEquals(0, resolver.computeArgueChance(heroA, heroB, hostileRel, totalCompat = -40))
     }
 }
