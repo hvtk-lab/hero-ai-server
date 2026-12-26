@@ -408,7 +408,7 @@ class ServerRoutesTest {
             assertEquals(HttpStatusCode.OK, response.status)
             val journal = ContractJson.decodeFromString<SocialOverviewDto>(response.bodyAsText())
             assertEquals(
-                listOf("hero_caocao", "hero_lubu", "hero_guanyu"),
+                listOf("hero_lubu", "hero_guanyu", "hero_caocao"),
                 journal.relationships.map {
                     if (it.heroA.heroId.value == "hero_diaochan") it.heroB.heroId.value else it.heroA.heroId.value
                 },

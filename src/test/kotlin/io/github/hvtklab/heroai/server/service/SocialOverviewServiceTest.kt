@@ -164,7 +164,7 @@ class SocialOverviewServiceTest {
     }
 
     @Test
-    fun journalOrdersPlayerFirstThenMajorBondsThenRemainingTiesByScoreDescending() = runTest {
+    fun journalOrdersMajorBondsAndGrudgesFirstThenRemainingTiesIncludingPlayerAndAtOddsByScoreDescending() = runTest {
         val tempDir = Files.createTempDirectory("hero-ai-social-overview-order-test").toFile()
         val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
 
@@ -199,7 +199,7 @@ class SocialOverviewServiceTest {
 
             db.relationshipDao().upsertAll(
                 listOf(
-                    // Tier 0: Player <-> Target even with low ACQUAINTANCE score
+                    // Tier 1 (regular): Player <-> Target with low ACQUAINTANCE score is no longer pinned above bonds/friends
                     RelationshipEntity(
                         campaignKey = key,
                         heroAId = targetId.value,
@@ -208,7 +208,7 @@ class SocialOverviewServiceTest {
                         favor = 110,
                         favorBToA = 110,
                     ),
-                    // Tier 1: Major bonds & hostile ties (sorted by score descending, then heroAId/heroBId ascending)
+                    // Tier 0: Major bonds & Grudge+ hostile ties (sorted by |score| descending, then heroAId/heroBId ascending)
                     RelationshipEntity(
                         campaignKey = key,
                         heroAId = targetId.value,
@@ -220,6 +220,7 @@ class SocialOverviewServiceTest {
                         stageAToB = RelationStage.COUPLE,
                         stageBToA = RelationStage.COUPLE,
                     ),
+                    // Tier 1 (regular): AT_ODDS (-100 > GRUDGE -150) stays in regular tier rather than jumping above friends
                     RelationshipEntity(
                         campaignKey = key,
                         heroAId = targetId.value,
@@ -294,14 +295,14 @@ class SocialOverviewServiceTest {
             }
             assertEquals(
                 listOf(
-                    playerId.value,
                     "npc_spouse",
                     "npc_sibling",
                     "npc_hostile",
-                    "npc_rival_a",
-                    "npc_rival_b",
                     "npc_close",
                     "npc_friend",
+                    playerId.value,
+                    "npc_rival_a",
+                    "npc_rival_b",
                 ),
                 partners,
             )
@@ -309,6 +310,37 @@ class SocialOverviewServiceTest {
             assertEquals(null, hostileDto.specialRole)
             assertEquals(-193, hostileDto.metrics.total)
             assertEquals(RelationLevel.GRUDGE, hostileDto.relationLevel)
+
+            // Promoting Player <-> Target to SWORN_BOND moves Player into Tier 0 ordered by |score| alongside NPC bonds
+            db.relationshipDao().upsert(
+                RelationshipEntity(
+                    campaignKey = key,
+                    heroAId = targetId.value,
+                    heroBId = playerId.value,
+                    gameDay = 11,
+                    favor = 1100,
+                    favorBToA = 1100,
+                    specialRole = SpecialRelationType.SWORN_BOND,
+                    stageAToB = RelationStage.BROTHER,
+                    stageBToA = RelationStage.BROTHER,
+                ),
+            )
+            val promotedPartners = overviewService.journal(key, 1L, targetId).relationships.map {
+                if (it.heroA.heroId == targetId) it.heroB.heroId.value else it.heroA.heroId.value
+            }
+            assertEquals(
+                listOf(
+                    playerId.value,
+                    "npc_spouse",
+                    "npc_sibling",
+                    "npc_hostile",
+                    "npc_close",
+                    "npc_friend",
+                    "npc_rival_a",
+                    "npc_rival_b",
+                ),
+                promotedPartners,
+            )
 
             // Self lookup (heroId == playerId) orders by major bonds first, then score descending
             db.relationshipDao().upsertAll(
@@ -338,7 +370,7 @@ class SocialOverviewServiceTest {
             )
             val selfJournal = overviewService.journal(key, 1L, playerId)
             assertEquals(
-                listOf("npc_spouse", "npc_close", targetId.value),
+                listOf(targetId.value, "npc_spouse", "npc_close"),
                 selfJournal.relationships.map {
                     if (it.heroA.heroId == playerId) it.heroB.heroId.value else it.heroA.heroId.value
                 },

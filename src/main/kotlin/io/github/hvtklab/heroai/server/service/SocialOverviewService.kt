@@ -69,12 +69,11 @@ class SocialOverviewService(
     ): SocialOverviewDto =
         transactionRunner.inTransaction {
             val (session, status) = requireActiveSession(campaignKey, epoch)
-            val playerId = status.activeCampaign?.playerId
             val names = session.latestRosterJson?.let { ContractJson.decodeFromString<Map<String, String>>(it) }.orEmpty()
             val relationships = if (heroId != null) {
                 val directedRoles = resolveDirectedRoles(campaignKey, heroId.value)
                 relationshipDao.findActiveByHero(campaignKey, heroId.value)
-                    .sortedWith(lookupOrder(heroId, playerId))
+                    .sortedWith(lookupOrder(heroId))
                     .map { it.toDto(names, viewerHeroId = heroId.value, directedRoles = directedRoles) }
             } else emptyList()
             val effectiveLimit = limit.coerceIn(1, MAX_JOURNAL_LIMIT)
@@ -155,17 +154,11 @@ class SocialOverviewService(
         return session to status
     }
 
-    private fun lookupOrder(selectedHeroId: HeroId, playerId: HeroId?): Comparator<RelationshipEntity> =
+    private fun lookupOrder(selectedHeroId: HeroId): Comparator<RelationshipEntity> =
         compareBy<RelationshipEntity> { entity ->
             val viewerPoints = if (entity.heroBId == selectedHeroId.value) entity.totalRelationPointsBToA else entity.totalRelationPoints
-            val isHostile = viewerPoints <= FriendshipStages.AT_ODDS_THRESHOLD
-            when {
-                playerId != null &&
-                    selectedHeroId != playerId &&
-                    (entity.heroAId == playerId.value || entity.heroBId == playerId.value) -> 0
-                entity.specialRole != null || isHostile -> 1
-                else -> 2
-            }
+            val isSevereHostile = viewerPoints <= FriendshipStages.GRUDGE_THRESHOLD
+            if (entity.specialRole != null || isSevereHostile) 0 else 1
         }
             .thenByDescending { entity ->
                 kotlin.math.abs(
