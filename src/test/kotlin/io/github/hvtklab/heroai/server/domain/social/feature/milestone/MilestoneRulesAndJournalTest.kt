@@ -130,8 +130,8 @@ class MilestoneRulesAndJournalTest {
         val fromLovers = run(role = SpecialRelationType.LOVER, points = 1200, targetCompat = 30)
         assertEquals("journal.marriage.from_lovers", fromLovers.memories.single().content.templateKey)
 
-        // Direct marriage >= 1300 uses default marriage template
-        val directMarriage = run(role = null, points = 1350, targetCompat = 30)
+        // Direct marriage >= 1150 uses default marriage template
+        val directMarriage = run(role = null, points = 1200, targetCompat = 30)
         assertEquals("journal.marriage", directMarriage.memories.single().content.templateKey)
 
         // Wine sworn (same-sex pair so romance doesn't intercept)

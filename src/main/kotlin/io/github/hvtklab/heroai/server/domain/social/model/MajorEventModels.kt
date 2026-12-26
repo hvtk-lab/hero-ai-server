@@ -111,7 +111,7 @@ internal object BondRules {
     const val CONFESSION_MIN_POINTS = 600
     const val CONFESSION_FAVOR_BONUS = 80
     const val MILESTONE_POINTS = 1100
-    const val DIRECT_MARRIAGE_MIN_POINTS = 1300
+    const val DIRECT_MARRIAGE_MIN_POINTS = 1150
     const val LOW_CHANCE_JOURNAL_THRESHOLD = 15
     const val BATTLE_BOND_JOURNAL_MIN_COMPAT = 6
     const val POINTS_PER_COMPAT_STEP = 100
