@@ -4,6 +4,7 @@ import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BattleSide
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
@@ -96,8 +97,7 @@ class EventToCommandFlowTest {
                                 date = GameDate(190, 5, idx + 1),
                                 cityId = CityId("city_guandu"),
                                 cityName = "Guandu",
-                                won = true,
-                                participantIds = listOf(HeroId("hero_caocao"), HeroId("hero_xiahou")),
+                                sides = listOf(BattleSide(won = true, participantIds = listOf(HeroId("hero_caocao"), HeroId("hero_xiahou")))),
                             ),
                         ),
                     ),
@@ -146,8 +146,7 @@ class EventToCommandFlowTest {
                             date = GameDate(190, 8, 10),
                             cityId = CityId("city_chibi"),
                             cityName = "Chibi",
-                            won = false,
-                            participantIds = listOf(HeroId("hero_caocao"), HeroId("hero_xunyu")),
+                            sides = listOf(BattleSide(won = false, participantIds = listOf(HeroId("hero_caocao"), HeroId("hero_xunyu")))),
                         ),
                     ),
                 ),

@@ -17,7 +17,6 @@ import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
-import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import kotlin.random.Random
 import kotlin.uuid.ExperimentalUuidApi
@@ -29,26 +28,15 @@ class BattleBondProcessor(
     private val nextCommandId: () -> CommandId = { CommandId("cmd-${Uuid.generateV7()}") },
 ) {
     /**
-     * Computes battle bond metric deltas and dynamic compatibility for all C(U, 2) same-side comrade pairs.
-     * Supports both structured multi-side battles (`event.sides`) and legacy single-side events.
+     * Computes battle bond metric deltas and dynamic compatibility for all C(U, 2) same-side comrade pairs
+     * and produces a single unified battle memory linked to every participant across both sides.
      */
     fun process(
         event: BattleEndedEvent,
         playerHeroId: HeroId? = null,
         heroNames: Map<String, String> = emptyMap(),
     ): BattleBondResult {
-        if (!event.sides.isNullOrEmpty()) {
-            return processStructured(event, playerHeroId, heroNames)
-        }
-        return processLegacySingleSide(event, playerHeroId)
-    }
-
-    private fun processStructured(
-        event: BattleEndedEvent,
-        playerHeroId: HeroId?,
-        heroNames: Map<String, String>,
-    ): BattleBondResult {
-        val cleanedSides = event.sides.orEmpty().map { side ->
+        val cleanedSides = event.sides.map { side ->
             side.copy(participantIds = side.participantIds.distinct())
         }
         val allParticipants = cleanedSides.flatMap { it.participantIds }.distinct()
@@ -112,52 +100,6 @@ class BattleBondProcessor(
             participantIds = allParticipants,
             primaryReasonCode = MemoryReasonCode.BATTLE_COMRADE,
             reasonDetails = details,
-        )
-    }
-
-    private fun processLegacySingleSide(
-        event: BattleEndedEvent,
-        playerHeroId: HeroId?,
-    ): BattleBondResult {
-        val participants = event.participantIds.distinct()
-        if (participants.size < 2) {
-            return BattleBondResult()
-        }
-
-        val commands = mutableListOf<ServerCommand>()
-        val pairDeltas = mutableMapOf<HeroPair, RelationMetrics>()
-        val pairCompatDeltas = mutableMapOf<HeroPair, Int>()
-
-        computeComradePairs(
-            participants = participants,
-            won = event.won,
-            event = event,
-            playerHeroId = playerHeroId,
-            commands = commands,
-            pairDeltas = pairDeltas,
-            pairCompatDeltas = pairCompatDeltas,
-        )
-
-        val dynamicCompatDelta = if (event.won) WON_DYNAMIC_COMPAT else LOST_DYNAMIC_COMPAT
-        return BattleBondResult(
-            commands = commands,
-            pairDeltas = pairDeltas,
-            pairCompatDeltas = pairCompatDeltas,
-            dynamicCompatDelta = dynamicCompatDelta,
-            memoryContent = JournalMessages.battle(
-                won = event.won,
-                heroCount = participants.size,
-                cityId = event.cityId,
-                cityName = event.cityName,
-            ),
-            participantIds = participants,
-            primaryReasonCode = MemoryReasonCode.BATTLE_COMRADE,
-            reasonDetails = listOfNotNull(
-                journalDetail("OUTCOME", if (event.won) "won" else "lost"),
-                journalDetail("ALLIES", participants.size),
-                journalDetail("COMPAT", "+$dynamicCompatDelta"),
-                event.cityName.takeIf { it.isNotBlank() }?.let { journalDetail("CITY", it) },
-            ),
         )
     }
 

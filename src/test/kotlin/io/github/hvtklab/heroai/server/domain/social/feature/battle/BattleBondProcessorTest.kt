@@ -28,8 +28,7 @@ class BattleBondProcessorTest {
                 date = GameDate(190, 5, 12),
                 cityId = CityId("city_xuchang"),
                 cityName = "Xuchang",
-                won = true,
-                participantIds = listOf(solo, solo),
+                sides = listOf(BattleSide(won = true, participantIds = listOf(solo, solo))),
             ),
             playerHeroId = solo,
         )
@@ -57,8 +56,7 @@ class BattleBondProcessorTest {
                 date = GameDate(190, 5, 12),
                 cityId = CityId("city_guandu"),
                 cityName = "Guandu",
-                won = true,
-                participantIds = listOf(playerId, xiahou, xiahou, xunYu),
+                sides = listOf(BattleSide(won = true, participantIds = listOf(playerId, xiahou, xiahou, xunYu))),
             ),
             playerHeroId = playerId,
         )
@@ -100,8 +98,7 @@ class BattleBondProcessorTest {
                 date = GameDate(190, 8, 4),
                 cityId = CityId("city_xiapi"),
                 cityName = "Xiapi",
-                won = false,
-                participantIds = listOf(zhangFei, guanYu),
+                sides = listOf(BattleSide(won = false, participantIds = listOf(zhangFei, guanYu))),
             ),
             playerHeroId = playerId,
         )

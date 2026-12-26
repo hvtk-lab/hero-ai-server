@@ -2,6 +2,9 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
+import io.github.hvtklab.heroai.contract.event.BattleSide
+import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
+import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
@@ -42,16 +45,34 @@ class MemoryReasonStructuredTest {
         val nextCmd = { CommandId("cmd-${++seq}") }
 
         val battleResult = BattleBondProcessor(Random(1), nextCmd).process(
-            BattleEndedEvent(GameDate(190, 3, 1), CityId("city_xiapi"), "Xiapi", won = false, listOf(player, npcA)),
+            BattleEndedEvent(
+                GameDate(190, 3, 1),
+                CityId("city_xiapi"),
+                "Xiapi",
+                battleName = "The Battle of Xiapi",
+                sides = listOf(
+                    BattleSide(
+                        won = false,
+                        participantIds = listOf(player, npcA),
+                        initialTroops = 12000,
+                        remainingTroops = 4000,
+                    ),
+                ),
+            ),
             playerHeroId = player,
+            heroNames = mapOf(player.value to "Player", npcA.value to "Ally"),
         )
         assertEquals(MemoryReasonCode.BATTLE_COMRADE, battleResult.primaryReasonCode)
         assertEquals(
             listOf(
-                journalDetail("OUTCOME", "lost"),
-                journalDetail("ALLIES", "2"),
-                journalDetail("COMPAT", "+1"),
-                journalDetail("CITY", "Xiapi"),
+                SocialReasonDto(
+                    code = ReasonCode("DEFEATED"),
+                    params = mapOf(
+                        "value" to "Player, Ally",
+                        "ids" to "${player.value},${npcA.value}",
+                        "troops" to "12000->4000",
+                    ),
+                ),
             ),
             battleResult.reasonDetails,
         )
