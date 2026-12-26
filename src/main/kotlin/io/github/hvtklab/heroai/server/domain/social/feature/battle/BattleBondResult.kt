@@ -11,6 +11,7 @@ import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 data class BattleBondResult(
     val commands: List<ServerCommand> = emptyList(),
     val pairDeltas: Map<HeroPair, RelationMetrics> = emptyMap(),
+    val pairCompatDeltas: Map<HeroPair, Int> = emptyMap(),
     val dynamicCompatDelta: Int = 0,
     val memoryContent: LocalizedText? = null,
     val participantIds: List<HeroId> = emptyList(),

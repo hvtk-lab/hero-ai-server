@@ -60,6 +60,9 @@ class JournalMessagesTest {
             add(JournalMessages.rivalDeclined(first, second))
             add(JournalMessages.rivalChosen(first, second))
             add(JournalMessages.rivalRejected(first, second))
+            add(JournalMessages.battleSummary("The Battle of Yunzhong", CityId("city"), "Yunzhong", first, second))
+            add(JournalMessages.battleSummary("The Battle of Jian'an", CityId("city"), "Jian'an", first, null))
+            add(JournalMessages.battleSummary("The Battle of Jian'an", CityId("city"), "Jian'an", null, second))
             for (outcome in listOf(true, false)) {
                 add(JournalMessages.battle(outcome, 2, CityId("city"), "Sài Tang"))
                 add(JournalMessages.npcRomance(first, second, outcome))

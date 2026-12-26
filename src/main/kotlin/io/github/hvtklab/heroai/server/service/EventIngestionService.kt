@@ -258,9 +258,15 @@ class EventIngestionService(
         playerHeroId: HeroId,
         event: BattleEndedEvent,
     ): Int {
+        val heroNames = bridgeSessionDao?.active()
+            ?.takeIf { it.campaignKey == campaignKey }
+            ?.latestRosterJson
+            ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }
+            .orEmpty()
         val result = battleBondProcessor.process(
             event = event,
             playerHeroId = playerHeroId,
+            heroNames = heroNames,
         )
         val gameDay = event.date.gameDay
 
@@ -288,7 +294,8 @@ class EventIngestionService(
                 heroBId = pair.heroB.value,
             )?.toRelationship(pair) ?: Relationship(pair = pair)
 
-            val updated = FriendshipStageUpdater.afterBattle(existing, delta, result.dynamicCompatDelta, gameDay)
+            val compatDelta = result.pairCompatDeltas[pair] ?: result.dynamicCompatDelta
+            val updated = FriendshipStageUpdater.afterBattle(existing, delta, compatDelta, gameDay)
             FriendshipStageUpdater.transitionCommand(existing, updated, nextCommandId)?.let { stageCommands += it }
             relationshipDao.upsert(updated.toEntity(campaignKey = campaignKey, gameDay = gameDay))
         }

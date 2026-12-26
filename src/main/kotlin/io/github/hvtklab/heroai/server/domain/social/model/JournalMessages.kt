@@ -27,6 +27,9 @@ internal object JournalMessages {
         RECONCILIATION("reconciliation"),
         BATTLE_WON("battle_won"),
         BATTLE_LOST("battle_lost"),
+        BATTLE_SUMMARY("battle_summary"),
+        BATTLE_SUMMARY_VS_BANDITS("battle_summary.vs_bandits"),
+        BATTLE_SUMMARY_LOST_TO_BANDITS("battle_summary.lost_to_bandits"),
         SWORN("sworn"),
         SWORN_BATTLE_BOND("sworn.battle_bond"),
         SWORN_WINE("sworn.wine"),
@@ -157,6 +160,50 @@ internal object JournalMessages {
             "count" to TextParam(heroCount.toString()),
             "city" to (cityId?.let { CityParam(it, cityName) } ?: TextParam(cityName)),
         )
+    }
+
+    fun battleSummary(
+        battleName: String?,
+        cityId: CityId?,
+        cityName: String,
+        winnerFaction: HeroParam?,
+        loserFaction: HeroParam?,
+    ): LocalizedText {
+        val displayBattle = battleName?.takeIf { it.isNotBlank() } ?: cityName
+        val battleParam: LocalizedParam = if (!battleName.isNullOrBlank()) {
+            TextParam(battleName)
+        } else if (cityId != null) {
+            CityParam(cityId, cityName)
+        } else {
+            TextParam(cityName)
+        }
+        return when {
+            winnerFaction != null && loserFaction != null -> text(
+                Template.BATTLE_SUMMARY,
+                "$displayBattle: ${winnerFaction.fallbackName} defeated ${loserFaction.fallbackName}.",
+                "battle" to battleParam,
+                "winner" to winnerFaction,
+                "loser" to loserFaction,
+            )
+            winnerFaction != null -> text(
+                Template.BATTLE_SUMMARY_VS_BANDITS,
+                "$displayBattle: ${winnerFaction.fallbackName} defeated bandits.",
+                "battle" to battleParam,
+                "winner" to winnerFaction,
+            )
+            loserFaction != null -> text(
+                Template.BATTLE_SUMMARY_LOST_TO_BANDITS,
+                "$displayBattle: ${loserFaction.fallbackName} was defeated by bandits.",
+                "battle" to battleParam,
+                "loser" to loserFaction,
+            )
+            else -> text(
+                Template.BATTLE_WON,
+                "$displayBattle concluded.",
+                "count" to TextParam("0"),
+                "city" to battleParam,
+            )
+        }
     }
 
     fun sworn(
