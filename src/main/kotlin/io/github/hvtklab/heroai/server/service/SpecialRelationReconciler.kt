@@ -42,10 +42,13 @@ internal object SpecialRelationReconciler {
         heroes: List<HeroSnapshot>,
         existingRows: List<SpecialRelationEntity>,
         pendingBondPairs: Set<HeroPair> = emptySet(),
+        deceasedHeroIds: Set<HeroId>? = null,
     ): SpecialRelationSyncDiff {
         if (heroes.isEmpty()) return SpecialRelationSyncDiff()
 
         val liveHeroIds = heroes.mapTo(hashSetOf()) { it.heroId }
+        fun isPartnerDeceased(partnerId: HeroId): Boolean =
+            if (deceasedHeroIds != null) partnerId in deceasedHeroIds else partnerId !in liveHeroIds
         val nonReverted = existingRows.filter { !it.isReverted }
         val allByEdge = nonReverted.groupBy { it.ownerId to it.partnerId }
         val activeByOwner = nonReverted
@@ -118,8 +121,8 @@ internal object SpecialRelationReconciler {
                     continue
                 }
 
-                if (partnerId !in liveHeroIds) {
-                    // Partner is deceased / absent from live roster: close active bonds and record historical bond once.
+                if (isPartnerDeceased(partnerId)) {
+                    // Partner is confirmed deceased: close active bonds and record historical bond once.
                     for (active in activeOnEdge) {
                         if (!active.role.isBloodRelative) endRow(active, SpecialRelationEndReason.PARTNER_DIED)
                     }
@@ -157,7 +160,7 @@ internal object SpecialRelationReconciler {
                 if (partnerId in observed) continue
                 if (HeroPair.of(ownerId, partnerId) in pendingBondPairs) continue
 
-                if (partnerId !in liveHeroIds) {
+                if (isPartnerDeceased(partnerId)) {
                     endRow(active, SpecialRelationEndReason.PARTNER_DIED)
                 } else if (active.source == SpecialRelationSource.NATIVE ||
                     ownerId == playerHeroId ||

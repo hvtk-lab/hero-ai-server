@@ -1,5 +1,6 @@
 package io.github.hvtklab.heroai.server.domain.social.seeding
 
+import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
@@ -27,8 +28,11 @@ class HistoricalRelationSeeder {
         heroes: List<HeroSnapshot>,
         existingRelationships: Map<HeroPair, Relationship>,
         gameDay: Int,
+        deceasedHeroIds: Set<HeroId>? = null,
     ): List<Relationship> {
         val heroById = heroes.associateBy { it.heroId }
+        fun isDeceased(heroId: HeroId): Boolean =
+            if (deceasedHeroIds != null) heroId in deceasedHeroIds else heroId !in heroById
         val working = existingRelationships.toMutableMap()
         val seededPairs = linkedSetOf<HeroPair>()
 
@@ -37,7 +41,7 @@ class HistoricalRelationSeeder {
             hero.nativeSocial?.specialRelations?.forEach { (otherId, specialRole) ->
                 if (otherId == hero.heroId) return@forEach
                 // Deceased historical spouses are tracked as ENDED/PARTNER_DIED in special_relations, not live SPOUSE rows.
-                if (specialRole == SpecialRelationType.SPOUSE && otherId !in heroById) return@forEach
+                if (specialRole == SpecialRelationType.SPOUSE && isDeceased(otherId)) return@forEach
                 val pair = HeroPair.of(hero.heroId, otherId)
                 val current = working[pair] ?: Relationship(pair = pair)
                 val updated = applyNativeSpecialRelation(current, specialRole, gameDay)

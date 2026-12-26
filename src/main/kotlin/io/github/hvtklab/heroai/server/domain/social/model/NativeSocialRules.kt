@@ -78,9 +78,9 @@ object NativeSocialRules {
 
     private val hotTemperedTraits = setOf("proud", "hottempered", "arrogant", "reckless")
     private val calmTraits = setOf("calm", "humble", "gentle", "wise")
-    private val hobbyTraits = setOf(
-        "likewine", "likearts", "likebooks", "likeweapons", "likehorses",
-        "likemusic", "likechess", "likepainting", "likepoetry", "likehunting", "appreciate",
+    internal val hobbyTraits = setOf(
+        "likewine", "likeforce", "likewise", "likerule", "likebook",
+        "likehorse", "likeweapon", "liketreasure", "curious", "appreciate",
     )
 
     fun normalizedTraits(hero: HeroSnapshot?): Set<String> =
@@ -318,13 +318,15 @@ object NativeSocialRules {
         val oppositeSex = isOppositeSex(owner, target)
         val caps = traitCaps(owner)
 
+        val negativeStage = if (specialRole?.isBloodRelative == true) specialRole.defaultStage() else RelationStage.NONE
+
         return when (level) {
-            RelationLevel.BLOOD_FEUD -> DirectionalStance(RelationMetrics(favor = -950), RelationStage.NONE)
-            RelationLevel.MORTAL_ENEMIES -> DirectionalStance(RelationMetrics(favor = -750), RelationStage.NONE)
-            RelationLevel.BITTER_ENEMIES -> DirectionalStance(RelationMetrics(favor = -550), RelationStage.NONE)
-            RelationLevel.ANTAGONISTIC -> DirectionalStance(RelationMetrics(favor = -350), RelationStage.NONE)
-            RelationLevel.GRUDGE -> DirectionalStance(RelationMetrics(favor = -200), RelationStage.NONE)
-            RelationLevel.AT_ODDS -> DirectionalStance(RelationMetrics(favor = -80), RelationStage.NONE)
+            RelationLevel.BLOOD_FEUD -> DirectionalStance(RelationMetrics(favor = -950), negativeStage)
+            RelationLevel.MORTAL_ENEMIES -> DirectionalStance(RelationMetrics(favor = -750), negativeStage)
+            RelationLevel.BITTER_ENEMIES -> DirectionalStance(RelationMetrics(favor = -550), negativeStage)
+            RelationLevel.ANTAGONISTIC -> DirectionalStance(RelationMetrics(favor = -350), negativeStage)
+            RelationLevel.GRUDGE -> DirectionalStance(RelationMetrics(favor = -200), negativeStage)
+            RelationLevel.AT_ODDS -> DirectionalStance(RelationMetrics(favor = -80), negativeStage)
             RelationLevel.UNACQUAINTED -> DirectionalStance(RelationMetrics(), RelationStage.NONE)
             RelationLevel.ACQUAINTED -> DirectionalStance(RelationMetrics(favor = 150), RelationStage.NONE)
             RelationLevel.FRIEND -> DirectionalStance(

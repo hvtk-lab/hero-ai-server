@@ -12,6 +12,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
@@ -22,6 +23,7 @@ import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryFtsEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.NativeOutgoingBaselineEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
@@ -42,13 +44,15 @@ import kotlinx.coroutines.Dispatchers
         BridgeSessionEntity::class,
         PlayerCrushEntity::class,
         SpecialRelationEntity::class,
+        NativeOutgoingBaselineEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7),
+        AutoMigration(from = 8, to = 9),
     ],
 )
 @ColumnTypeConverters(RelationTypeConverters::class)
@@ -61,6 +65,7 @@ abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun bridgeSessionDao(): BridgeSessionDao
     abstract fun playerCrushDao(): PlayerCrushDao
     abstract fun specialRelationDao(): SpecialRelationDao
+    abstract fun nativeOutgoingBaselineDao(): NativeOutgoingBaselineDao
 }
 
 private val migration1To2 = object : Migration(1, 2) {

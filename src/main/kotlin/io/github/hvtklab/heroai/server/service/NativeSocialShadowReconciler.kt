@@ -30,6 +30,9 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     if (heroes.none { it.nativeSocial != null }) return
 
     val byId = heroes.associateBy { it.heroId }
+    val deceased = deceasedHeroIds
+    fun isDeceased(heroId: HeroId): Boolean =
+        if (deceased != null) heroId in deceased else heroId !in byId
     val trackedSpecialRoles = setOf(
         SpecialRelationType.SPOUSE,
         SpecialRelationType.BELOVED,
@@ -48,6 +51,9 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     var playerLevelDiffs = 0
     var playerMetricsDiffs = 0
     var playerMissingInDb = 0
+    var npcNegativeMissing = 0
+    var npcNegativeDrift = 0
+    var npcPositiveDrift = 0
     var npcLevelDiffs = 0
     var npcSwornNoLevelValid = 0
     var detailsEmitted = 0
@@ -65,17 +71,17 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
         val involvesPlayer = pair.heroA == playerId || pair.heroB == playerId
         if (!includesNpcPairs && !involvesPlayer) continue
 
-        val aAlive = pair.heroA in byId
-        val bAlive = pair.heroB in byId
+        val aDead = isDeceased(pair.heroA)
+        val bDead = isDeceased(pair.heroB)
         val aSpecial = byId[pair.heroA]?.nativeSocial?.specialRelations
         val bSpecial = byId[pair.heroB]?.nativeSocial?.specialRelations
 
-        if (!aAlive && !bAlive) continue
+        if (aDead && bDead) continue
 
-        val isDeadPartner = !aAlive || !bAlive
+        val isDeadPartner = aDead || bDead
         val (ownerId, partnerId, ownerSpecial) = when {
-            !aAlive -> Triple(pair.heroB, pair.heroA, bSpecial)
-            !bAlive -> Triple(pair.heroA, pair.heroB, aSpecial)
+            aDead -> Triple(pair.heroB, pair.heroA, bSpecial)
+            bDead -> Triple(pair.heroA, pair.heroB, aSpecial)
             else -> Triple(pair.heroA, pair.heroB, aSpecial)
         }
 
@@ -123,7 +129,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             val pair = HeroPair.of(hero.heroId, partnerId)
             val involvesPlayer = pair.heroA == playerId || pair.heroB == playerId
             if (!includesNpcPairs && !involvesPlayer) continue
-            if (role == SpecialRelationType.SPOUSE && partnerId !in byId && checkedDeadSpousePairs.add(pair)) {
+            if (role == SpecialRelationType.SPOUSE && isDeceased(partnerId) && checkedDeadSpousePairs.add(pair)) {
                 nativeDeadSpouse++
                 detail(
                     "kind" to "native_dead_spouse",
@@ -134,7 +140,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
                 )
             }
             if (!checkedSpecialPairs.add(pair)) continue
-            if (role == SpecialRelationType.SPOUSE && partnerId !in byId) continue
+            if (role == SpecialRelationType.SPOUSE && isDeceased(partnerId)) continue
             val current = existing[pair]
             if (current?.specialRole == role) continue
             missingNativeSpecial++
@@ -209,13 +215,51 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             if (hero.heroId == playerId) continue
             val outgoing = hero.nativeSocial?.outgoingLevels ?: continue
             for ((partnerId, nativeLevel) in outgoing) {
-                if (partnerId == playerId || partnerId == hero.heroId || partnerId !in byId) continue
-                val current = existing[HeroPair.of(hero.heroId, partnerId)] ?: continue
-                if (current.specialRole == SpecialRelationType.SWORN_BOND) continue
+                if (partnerId == playerId || partnerId == hero.heroId || isDeceased(partnerId)) continue
                 val known = nativeLevel.level ?: continue
+                if (known == io.github.hvtklab.heroai.contract.social.model.RelationLevel.UNACQUAINTED) continue
+                val current = existing[HeroPair.of(hero.heroId, partnerId)]
+                if (current == null) {
+                    if (known.tier < 0) {
+                        npcNegativeMissing++
+                        npcLevelDiffs++
+                        detail(
+                            "kind" to "npc_negative_missing",
+                            "owner" to hero.heroId.value,
+                            "partner" to partnerId.value,
+                            "nativeLevel" to known.tier,
+                            "dbLevel" to "absent",
+                        )
+                    }
+                    continue
+                }
+                if (current.specialRole == SpecialRelationType.SWORN_BOND) continue
                 val directedLevel = current.stanceOf(hero.heroId).level.tier
                 if (directedLevel != known.tier) {
                     npcLevelDiffs++
+                    when {
+                        known.tier < 0 && directedLevel >= 0 -> {
+                            npcNegativeMissing++
+                            detail(
+                                "kind" to "npc_negative_missing",
+                                "owner" to hero.heroId.value,
+                                "partner" to partnerId.value,
+                                "nativeLevel" to known.tier,
+                                "dbLevel" to directedLevel,
+                            )
+                        }
+                        known.tier < 0 -> {
+                            npcNegativeDrift++
+                            detail(
+                                "kind" to "npc_negative_drift",
+                                "owner" to hero.heroId.value,
+                                "partner" to partnerId.value,
+                                "nativeLevel" to known.tier,
+                                "dbLevel" to directedLevel,
+                            )
+                        }
+                        else -> npcPositiveDrift++
+                    }
                 }
             }
         }
@@ -246,6 +290,9 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             "playerTypeDiffs" to playerTypeDiffs,
             "playerLevelDiffs" to playerLevelDiffs,
             "playerMetricsDiffs" to playerMetricsDiffs,
+            "npcNegativeMissing" to npcNegativeMissing,
+            "npcNegativeDrift" to npcNegativeDrift,
+            "npcPositiveDrift" to npcPositiveDrift,
             "npcLevelDiffs" to npcLevelDiffs,
             "npcSwornNoLevelValid" to npcSwornNoLevelValid,
             "detailsEmitted" to detailsEmitted,

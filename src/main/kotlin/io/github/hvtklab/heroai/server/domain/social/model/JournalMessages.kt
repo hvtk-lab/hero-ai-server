@@ -11,7 +11,17 @@ import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 internal object JournalMessages {
     private enum class Template(val key: String) {
         CONFLICT("conflict"),
+        CONFLICT_FEUD("conflict.feud_clash"),
+        CONFLICT_PRIDE("conflict.pride"),
+        CONFLICT_IDEOLOGY("conflict.ideology"),
+        ASYMMETRIC_SNUB("asymmetric_snub"),
         HARMONY("harmony"),
+        HARMONY_DRINK("harmony.drink"),
+        HARMONY_SPAR("harmony.spar"),
+        HARMONY_COUNCIL("harmony.council"),
+        HARMONY_HOBBY("harmony.hobby"),
+        HARMONY_COURTING("harmony.courting"),
+        HARMONY_KINSHIP("harmony.kinship"),
         FRIENDSHIP_PROMOTED("friendship_promoted"),
         HOSTILITY_ESCALATED("hostility_escalated"),
         RECONCILIATION("reconciliation"),
@@ -39,16 +49,77 @@ internal object JournalMessages {
         "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
     )
 
+    fun conflictFeud(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
+        Template.CONFLICT_FEUD,
+        "${first.fallbackName} and ${second.fallbackName} crossed paths and clashed over old grievances ($favorDelta).",
+        "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
+    )
+
+    fun conflictPride(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
+        Template.CONFLICT_PRIDE,
+        "${first.fallbackName} and ${second.fallbackName} clashed in a battle of pride, neither willing to yield ($favorDelta).",
+        "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
+    )
+
+    fun conflictIdeology(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
+        Template.CONFLICT_IDEOLOGY,
+        "${first.fallbackName} and ${second.fallbackName} argued sharply over differing convictions ($favorDelta).",
+        "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
+    )
+
+    fun asymmetricSnub(actor: HeroParam, target: HeroParam, favorDelta: Int) = text(
+        Template.ASYMMETRIC_SNUB,
+        "${actor.fallbackName} sought out ${target.fallbackName} in goodwill, but was met with cold resentment ($favorDelta).",
+        "actor" to actor, "target" to target, "delta" to TextParam(favorDelta.toString()),
+    )
+
     fun harmony(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
         Template.HARMONY, "${first.fallbackName} and ${second.fallbackName} socialized harmoniously (+$favorDelta).",
         "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
     )
 
+    fun harmonyDrink(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
+        Template.HARMONY_DRINK,
+        "${first.fallbackName} and ${second.fallbackName} shared wine and spoke warmly late into the evening (+$favorDelta).",
+        "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
+    )
+
+    fun harmonySpar(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
+        Template.HARMONY_SPAR,
+        "${first.fallbackName} and ${second.fallbackName} sparred and traded martial insights (+$favorDelta).",
+        "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
+    )
+
+    fun harmonyCouncil(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
+        Template.HARMONY_COUNCIL,
+        "${first.fallbackName} and ${second.fallbackName} discussed strategy and statecraft in earnest (+$favorDelta).",
+        "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
+    )
+
+    fun harmonyHobby(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
+        Template.HARMONY_HOBBY,
+        "${first.fallbackName} and ${second.fallbackName} bonded over shared pursuits (+$favorDelta).",
+        "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
+    )
+
+    fun harmonyCourting(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
+        Template.HARMONY_COURTING,
+        "${first.fallbackName} and ${second.fallbackName} spent a quiet, affectionate time together (+$favorDelta).",
+        "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
+    )
+
+    fun harmonyKinship(first: HeroParam, second: HeroParam, favorDelta: Int) = text(
+        Template.HARMONY_KINSHIP,
+        "${first.fallbackName} and ${second.fallbackName} gathered to strengthen their bond (+$favorDelta).",
+        "first" to first, "second" to second, "delta" to TextParam(favorDelta.toString()),
+    )
+
     fun friendshipPromoted(actor: HeroParam, target: HeroParam, level: RelationLevel) = text(
         Template.FRIENDSHIP_PROMOTED,
-        "${actor.fallbackName} came to regard ${target.fallbackName} as a ${formatLevelLabel(level)}.",
+        "${actor.fallbackName} came to regard ${target.fallbackName} as ${formatLevelLabel(level)}.",
         "actor" to actor,
         "target" to target,
+        "level" to TextParam(level.tier.toString()),
     )
 
     fun hostilityEscalated(actor: HeroParam, target: HeroParam, level: RelationLevel, favorDelta: Int) = text(
@@ -57,6 +128,7 @@ internal object JournalMessages {
         "actor" to actor,
         "target" to target,
         "delta" to TextParam(favorDelta.toString()),
+        "level" to TextParam(level.tier.toString()),
     )
 
     fun reconciliation(actor: HeroParam, target: HeroParam, level: RelationLevel) = text(
@@ -64,6 +136,7 @@ internal object JournalMessages {
         "${actor.fallbackName} eased past grievances with ${target.fallbackName} (${formatLevelLabel(level)}).",
         "actor" to actor,
         "target" to target,
+        "level" to TextParam(level.tier.toString()),
     )
 
     fun battle(won: Boolean, heroCount: Int, cityId: CityId?, cityName: String): LocalizedText {

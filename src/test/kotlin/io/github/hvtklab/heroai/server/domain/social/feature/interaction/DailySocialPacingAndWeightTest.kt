@@ -40,8 +40,8 @@ class DailySocialPacingAndWeightTest {
                 "115 h5/h6 32 []",
                 "115 h2/h3 -15 []",
                 "130 h3/h4 37 []",
-                "130 h5/h6 -15 []",
-                "130 h1/h2 34 [cmd-3 AdjustRelationMetricsCommand, cmd-4 ShowNotificationCommand]",
+                "130 h2/h5 -15 []",
+                "130 h1/h6 38 [cmd-3 AdjustRelationMetricsCommand, cmd-4 ShowNotificationCommand]",
             ),
             trace,
         )
