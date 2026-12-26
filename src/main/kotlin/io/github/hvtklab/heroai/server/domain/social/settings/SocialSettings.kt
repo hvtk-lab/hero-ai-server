@@ -19,6 +19,8 @@ data class SocialSettings(
     val maxRomanceAgeGap: Int = DEFAULT_ROMANCE_AGE_GAP,
     val annualDecayRatePercent: Int = DEFAULT_ANNUAL_DECAY_RATE_PERCENT,
     val conflictLevel: ConflictLevel = ConflictLevel.NORMAL,
+    val allowPlayerSwornProposals: Boolean = true,
+    val allowPlayerRomanceProposals: Boolean = true,
 ) {
     fun normalized(): SocialSettings = copy(
         interactionsPerHeroPerYear = interactionsPerHeroPerYear.coerceIn(MIN_INTERACTIONS_PER_YEAR, MAX_INTERACTIONS_PER_YEAR),
