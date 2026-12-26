@@ -13,14 +13,17 @@ import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushesDto
 import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
 import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
+import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
+import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
@@ -35,6 +38,7 @@ class SocialOverviewService(
     private val memoryDao: MemoryDao,
     private val transactionRunner: TransactionRunner,
     private val playerCrushDao: PlayerCrushDao? = null,
+    private val specialRelationDao: SpecialRelationDao? = null,
     private val log: Logger = DiagLog.session,
 ) {
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
@@ -68,9 +72,10 @@ class SocialOverviewService(
             val playerId = status.activeCampaign?.playerId
             val names = session.latestRosterJson?.let { ContractJson.decodeFromString<Map<String, String>>(it) }.orEmpty()
             val relationships = if (heroId != null) {
+                val directedRoles = resolveDirectedRoles(campaignKey, heroId.value)
                 relationshipDao.findActiveByHero(campaignKey, heroId.value)
                     .sortedWith(lookupOrder(heroId, playerId))
-                    .map { it.toDto(names, viewerHeroId = heroId.value) }
+                    .map { it.toDto(names, viewerHeroId = heroId.value, directedRoles = directedRoles) }
             } else emptyList()
             val effectiveLimit = limit.coerceIn(1, MAX_JOURNAL_LIMIT)
             val events = when {
@@ -204,11 +209,33 @@ class SocialOverviewService(
         return if (primaryCode == null) parsed else parsed.filter { it.code != primaryCode }
     }
 
+    private suspend fun resolveDirectedRoles(campaignKey: String, viewerHeroId: String): Map<String, SpecialRelationType> {
+        val dao = specialRelationDao ?: return emptyMap()
+        val rows = dao.findByOwner(campaignKey, viewerHeroId)
+        if (rows.isEmpty()) return emptyMap()
+        val result = HashMap<String, SpecialRelationType>(rows.size)
+        // Blood kinship remains true even if a parent/sibling is deceased (ENDED), while active bonds take precedence.
+        for (row in rows) {
+            if (row.role.isBloodRelative) {
+                result[row.partnerId] = row.role
+            }
+        }
+        for (row in rows) {
+            if (row.status == SpecialRelationStatus.ACTIVE) {
+                result[row.partnerId] = row.role
+            }
+        }
+        return result
+    }
+
     private fun RelationshipEntity.toDto(
         names: Map<String, String>,
         viewerHeroId: String? = null,
+        directedRoles: Map<String, SpecialRelationType> = emptyMap(),
     ): SocialRelationshipDto {
         val useBToA = viewerHeroId != null && viewerHeroId == heroBId
+        val partnerId = if (useBToA) heroAId else heroBId
+        val resolvedRole = if (viewerHeroId != null) directedRoles[partnerId] ?: specialRole else specialRole
         val selectedMetrics = if (useBToA) {
             RelationMetrics(favorBToA, respectBToA, gratitudeBToA, approvalBToA)
         } else {
@@ -219,9 +246,9 @@ class SocialOverviewService(
             heroA = HeroRef(HeroId(heroAId), names[heroAId] ?: heroAId),
             heroB = HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
             metrics = selectedMetrics,
-            specialRole = specialRole,
+            specialRole = resolvedRole,
             relationStage = selectedStage,
-            relationLevel = FriendshipStages.levelForPoints(selectedMetrics.total, selectedStage, specialRole),
+            relationLevel = FriendshipStages.levelForPoints(selectedMetrics.total, selectedStage, resolvedRole),
         )
     }
 }

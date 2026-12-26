@@ -13,11 +13,14 @@ import io.github.hvtklab.heroai.contract.common.id.ScenarioId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemorySource
 import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
+import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
+import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File
 import java.nio.file.Files
@@ -412,6 +415,111 @@ class SocialOverviewServiceTest {
             val battles = overviewService.journal(key, 1L, null, limit = 200, category = MemoryCategory.BATTLE)
             assertEquals(8, battles.recentEvents.size)
             assertTrue(battles.recentEvents.all { it.category == MemoryCategory.BATTLE.name })
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun journalResolvesDirectedBloodRolesFromViewerPerspectiveIncludingDeceasedParent() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-social-overview-directed-roles-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+            )
+            val overviewService = SocialOverviewService(
+                sessionService = sessionService,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                relationshipDao = db.relationshipDao(),
+                memoryDao = db.memoryDao(),
+                transactionRunner = tx,
+                playerCrushDao = db.playerCrushDao(),
+                specialRelationDao = db.specialRelationDao(),
+            )
+            val sync = sessionService.syncSession(
+                BridgeSyncSessionRequest(
+                    campaign = CampaignRef(playerId, ScenarioId("s195"), "Player", 195),
+                    currentDate = GameDate(195, 6, 10),
+                    playerHero = HeroRef(playerId, "Player"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey.value
+            val sunCe = HeroId("hero_sunce")
+            val sunJian = HeroId("hero_sunjian")
+            val wuYi = HeroId("hero_wuyi")
+            val sunShi = HeroId("hero_sunshi")
+
+            // Undirected RelationshipEntity only stores one generic specialRole per pair.
+            db.relationshipDao().upsertAll(
+                listOf(
+                    RelationshipEntity(campaignKey = key, heroAId = sunCe.value, heroBId = sunJian.value, gameDay = 10, specialRole = SpecialRelationType.FATHER),
+                    RelationshipEntity(campaignKey = key, heroAId = sunCe.value, heroBId = wuYi.value, gameDay = 10, specialRole = SpecialRelationType.FATHER),
+                    RelationshipEntity(campaignKey = key, heroAId = sunCe.value, heroBId = sunShi.value, gameDay = 10, specialRole = SpecialRelationType.FATHER),
+                ),
+            )
+            // Directed special_relations distinguish Father (even if deceased/ENDED), Mother, and Child.
+            db.specialRelationDao().insertAll(
+                listOf(
+                    SpecialRelationEntity(
+                        campaignKey = key,
+                        ownerId = sunCe.value,
+                        partnerId = sunJian.value,
+                        role = SpecialRelationType.FATHER,
+                        status = SpecialRelationStatus.ENDED,
+                        startedDay = 1,
+                        endedDay = 5,
+                        endReason = SpecialRelationEndReason.PARTNER_DIED,
+                    ),
+                    SpecialRelationEntity(
+                        campaignKey = key,
+                        ownerId = sunCe.value,
+                        partnerId = wuYi.value,
+                        role = SpecialRelationType.MOTHER,
+                        status = SpecialRelationStatus.ACTIVE,
+                        startedDay = 1,
+                    ),
+                    SpecialRelationEntity(
+                        campaignKey = key,
+                        ownerId = sunCe.value,
+                        partnerId = sunShi.value,
+                        role = SpecialRelationType.CHILD,
+                        status = SpecialRelationStatus.ACTIVE,
+                        startedDay = 1,
+                    ),
+                    SpecialRelationEntity(
+                        campaignKey = key,
+                        ownerId = wuYi.value,
+                        partnerId = sunCe.value,
+                        role = SpecialRelationType.CHILD,
+                        status = SpecialRelationStatus.ACTIVE,
+                        startedDay = 1,
+                    ),
+                ),
+            )
+
+            val sunCeView = overviewService.journal(key, 1L, sunCe).relationships.associate {
+                val partner = if (it.heroA.heroId == sunCe) it.heroB.heroId else it.heroA.heroId
+                partner to it.specialRole
+            }
+            assertEquals(SpecialRelationType.FATHER, sunCeView[sunJian])
+            assertEquals(SpecialRelationType.MOTHER, sunCeView[wuYi])
+            assertEquals(SpecialRelationType.CHILD, sunCeView[sunShi])
+
+            val wuYiView = overviewService.journal(key, 1L, wuYi).relationships.associate {
+                val partner = if (it.heroA.heroId == wuYi) it.heroB.heroId else it.heroA.heroId
+                partner to it.specialRole
+            }
+            assertEquals(SpecialRelationType.CHILD, wuYiView[sunCe])
         } finally {
             db.close()
             tempDir.deleteRecursively()
