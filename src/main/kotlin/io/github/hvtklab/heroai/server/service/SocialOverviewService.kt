@@ -5,7 +5,6 @@ import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.session.ServerStatusDto
@@ -58,7 +57,7 @@ class SocialOverviewService(
             val relationships = if (heroId != null) {
                 relationshipDao.findActiveByHero(campaignKey, heroId.value)
                     .sortedWith(lookupOrder(heroId, playerId))
-                    .map { it.toDto(names) }
+                    .map { it.toDto(names, viewerHeroId = heroId.value) }
             } else emptyList()
             val events = when {
                 participantIds != null -> if (participantIds.isEmpty()) emptyList()
@@ -122,15 +121,19 @@ class SocialOverviewService(
 
     private fun lookupOrder(selectedHeroId: HeroId, playerId: HeroId?): Comparator<RelationshipEntity> =
         compareBy<RelationshipEntity> { entity ->
+            val viewerPoints = if (entity.heroBId == selectedHeroId.value) entity.totalRelationPointsBToA else entity.totalRelationPoints
+            val isHostile = viewerPoints <= FriendshipStages.AT_ODDS_THRESHOLD
             when {
                 playerId != null &&
                     selectedHeroId != playerId &&
                     (entity.heroAId == playerId.value || entity.heroBId == playerId.value) -> 0
-                entity.relationType in MAJOR_BOND_TYPES -> 1
+                entity.specialRole != null || isHostile -> 1
                 else -> 2
             }
         }
-            .thenByDescending { it.totalRelationPoints }
+            .thenByDescending { entity ->
+                if (entity.heroBId == selectedHeroId.value) entity.totalRelationPointsBToA else entity.totalRelationPoints
+            }
             .thenBy { it.heroAId }
             .thenBy { it.heroBId }
     private fun MemoryEntity.toDto(): SocialEventDto {
@@ -168,25 +171,24 @@ class SocialOverviewService(
         return if (primaryCode == null) parsed else parsed.filter { it.code != primaryCode }
     }
 
-    private fun RelationshipEntity.toDto(names: Map<String, String>) = SocialRelationshipDto(
-        HeroRef(HeroId(heroAId), names[heroAId] ?: heroAId),
-        HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
-        relationType,
-        RelationMetrics(favor, respect, gratitude, approval),
-        relationLevel = FriendshipStages.levelForPoints(totalRelationPoints),
-    )
-
-    private companion object {
-        val MAJOR_BOND_TYPES = setOf(
-            RelationType.SPOUSE,
-            RelationType.SWORN_BOND,
-            RelationType.LOVER,
-            RelationType.FATHER,
-            RelationType.MOTHER,
-            RelationType.BROTHER,
-            RelationType.SISTER,
-            RelationType.CHILDREN,
-            RelationType.HOSTILE,
+    private fun RelationshipEntity.toDto(
+        names: Map<String, String>,
+        viewerHeroId: String? = null,
+    ): SocialRelationshipDto {
+        val useBToA = viewerHeroId != null && viewerHeroId == heroBId
+        val selectedMetrics = if (useBToA) {
+            RelationMetrics(favorBToA, respectBToA, gratitudeBToA, approvalBToA)
+        } else {
+            RelationMetrics(favor, respect, gratitude, approval)
+        }
+        val selectedStage = if (useBToA) stageBToA else stageAToB
+        return SocialRelationshipDto(
+            heroA = HeroRef(HeroId(heroAId), names[heroAId] ?: heroAId),
+            heroB = HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
+            metrics = selectedMetrics,
+            specialRole = specialRole,
+            relationStage = selectedStage,
+            relationLevel = FriendshipStages.levelForPoints(selectedMetrics.total, selectedStage, specialRole),
         )
     }
 }

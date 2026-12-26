@@ -7,9 +7,10 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -61,7 +62,6 @@ class ConfessionHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1100),
                     compatibility = DynamicCompatibility(social = dynamicSocial),
                 ),
@@ -70,9 +70,9 @@ class ConfessionHandlerTest {
         )
 
         val updated = result.updatedRelationships.single()
-        assertEquals(RelationType.LOVER, updated.type)
+        assertEquals(SpecialRelationType.LOVER, updated.specialRole)
         val setCmd = result.commands.filterIsInstance<SetRelationCommand>().single()
-        assertEquals(RelationType.LOVER, setCmd.relationType)
+        assertEquals(BondType.LOVER, setCmd.relation)
     }
 
     @Test
@@ -114,7 +114,6 @@ class ConfessionHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = points),
                     compatibility = DynamicCompatibility(social = (targetCompat - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -174,7 +173,6 @@ class ConfessionHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 1050),
                     compatibility = DynamicCompatibility(social = (24 - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -221,7 +219,6 @@ class ConfessionHandlerTest {
             existingRelationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = points),
                     compatibility = DynamicCompatibility(social = (targetCompat - baseCompat).coerceIn(-10, 6)),
                 ),
@@ -241,14 +238,14 @@ class ConfessionHandlerTest {
         assertTrue(runWith(passingRandom, points = 900, targetCompat = 15).commands.isEmpty())
         assertTrue(runWith(passingRandom, points = 599, targetCompat = 22).commands.isEmpty())
         assertEquals(
-            RelationType.LOVER,
-            runWith(passingRandom, points = 900, targetCompat = 16).updatedRelationships.single().type,
+            SpecialRelationType.LOVER,
+            runWith(passingRandom, points = 900, targetCompat = 16).updatedRelationships.single().specialRole,
         )
 
         val missed = runWith(failingRandom, points = 900, targetCompat = 16)
         assertTrue(missed.commands.isEmpty())
         val updated = missed.updatedRelationships.single()
-        assertEquals(RelationType.FRIEND, updated.type)
+        assertEquals(null, updated.specialRole)
         assertEquals(date.inWholeMonths + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
 }

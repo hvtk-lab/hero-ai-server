@@ -12,9 +12,11 @@ import io.github.hvtklab.heroai.server.domain.campaign.CampaignKeyHasher
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
+import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.logging.DiagLog
@@ -44,6 +46,8 @@ class SessionService(
     private val serverVersion: String = BUILD_VERSION,
     private val pendingChoiceDao: PendingChoiceDao? = null,
     private val bridgeSessionDao: BridgeSessionDao? = null,
+    private val specialRelationDao: SpecialRelationDao? = null,
+    private val nativeOutgoingBaselineDao: NativeOutgoingBaselineDao? = null,
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowSyncThresholdMs: Long = SLOW_SYNC_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
@@ -151,6 +155,9 @@ class SessionService(
                 )
                 pendingCommandDao.reopenAppliedAfter(key.value, incomingDay)
                 pendingChoiceDao?.reopenResolvedAfter(key.value, incomingDay)
+                specialRelationDao?.markRevertedAfter(key.value, incomingDay)
+                specialRelationDao?.reopenEndedAfter(key.value, incomingDay)
+                nativeOutgoingBaselineDao?.markRevertedAfter(key.value, incomingDay)
                 rewindMs = nanosToMs(nanoTime() - rewindStartNs)
             }
 

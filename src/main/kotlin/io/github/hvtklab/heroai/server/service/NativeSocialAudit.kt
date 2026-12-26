@@ -2,17 +2,16 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.server.logging.DiagLog
 
-/** The beta consumes the optional sources here. Gameplay only sees legacy inputs. */
+/** Logs structured telemetry for nativeSocial observations without stripping them. */
 internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -> Unit): DayTickEvent {
     if (referencedHeroNames == null && heroes.none { it.nativeSocial != null }) return this
 
     val byId = heroes.associateBy { it.heroId }
     var playerRows = 0
     var unexpectedPlayerRows = 0
-    var typeDifferences = 0
     var totalDifferences = 0
     var levelMaps = 0
     var emptyLevels = 0
@@ -24,17 +23,16 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
     val swornStages = sortedMapOf<String, Int>()
     var specialMaps = 0
     var emptySpecial = 0
-    val legacy = heroes.map { hero ->
-        val social = hero.nativeSocial ?: return@map hero
+    for (hero in heroes) {
+        val social = hero.nativeSocial ?: continue
         social.playerRelationship?.let { pair ->
             if (hero.heroId == playerId) {
                 unexpectedPlayerRows++
             } else {
                 playerRows++
-                if (pair.type == RelationType.SWORN_BOND) {
-                    pair.stage.stage?.let { swornStages.merge(it.name, 1, Int::plus) }
+                pair.stage.stage?.takeIf { it.path == RelationPath.SWORN_BROTHERHOOD }?.let {
+                    swornStages.merge(it.name, 1, Int::plus)
                 }
-                if (pair.type != hero.playerRelation) typeDifferences++
                 pair.level.unknownCode?.let { playerCodes.merge(it, 1, Int::plus) }
                 pair.stage.unknownCode?.let { stageCodes.merge(it, 1, Int::plus) }
                 val m = pair.metrics
@@ -55,7 +53,6 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
             specialMaps++
             if (it.isEmpty()) emptySpecial++
         }
-        hero.copy(nativeSocial = null)
     }
     report(
         DiagLog.line(
@@ -66,7 +63,6 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
             "playerObservations" to playerRows,
             "playerSwornStages" to swornStages.histogram(),
             "unexpectedSelfObservations" to unexpectedPlayerRows,
-            "legacyTypeDifferences" to typeDifferences,
             "totalVsSumDifferences" to totalDifferences,
             "levelMaps" to levelMaps,
             "emptyLevelMaps" to emptyLevels,
@@ -82,7 +78,7 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
             "referencedNames" to referencedHeroNames?.size,
         ),
     )
-    return copy(heroes = legacy, referencedHeroNames = null)
+    return this
 }
 
 private fun <K> Map<K, Int>.histogram(): String =

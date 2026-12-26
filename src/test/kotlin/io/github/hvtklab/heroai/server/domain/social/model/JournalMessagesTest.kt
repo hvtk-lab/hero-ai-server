@@ -5,6 +5,7 @@ import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,7 +30,20 @@ class JournalMessagesTest {
         assumeTrue(catalogs.isDirectory, "Requires the game-bridge sibling checkout with Social UI catalogs")
         val messages = buildList {
             add(JournalMessages.conflict(first, second, -4))
+            add(JournalMessages.conflictFeud(first, second, -15))
+            add(JournalMessages.conflictPride(first, second, -20))
+            add(JournalMessages.conflictIdeology(first, second, -15))
+            add(JournalMessages.asymmetricSnub(first, second, -15))
             add(JournalMessages.harmony(first, second, 24))
+            add(JournalMessages.harmonyDrink(first, second, 24))
+            add(JournalMessages.harmonySpar(first, second, 24))
+            add(JournalMessages.harmonyCouncil(first, second, 24))
+            add(JournalMessages.harmonyHobby(first, second, 24))
+            add(JournalMessages.harmonyCourting(first, second, 24))
+            add(JournalMessages.harmonyKinship(first, second, 24))
+            add(JournalMessages.friendshipPromoted(first, second, RelationLevel.GOOD_FRIEND))
+            add(JournalMessages.hostilityEscalated(first, second, RelationLevel.GRUDGE, -20))
+            add(JournalMessages.reconciliation(first, second, RelationLevel.UNACQUAINTED))
             add(JournalMessages.sworn(first, second))
             add(JournalMessages.bless(first, second))
             add(JournalMessages.rivalDeclined(first, second))

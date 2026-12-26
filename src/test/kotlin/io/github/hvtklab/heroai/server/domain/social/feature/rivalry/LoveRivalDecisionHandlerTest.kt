@@ -4,8 +4,9 @@ import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
@@ -54,7 +55,6 @@ class LoveRivalDecisionHandlerTest {
             relationships = mapOf(
                 HeroPair.of(suitor, crush) to Relationship(
                     pair = HeroPair.of(suitor, crush),
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 850),
                 ),
             ),
@@ -63,7 +63,7 @@ class LoveRivalDecisionHandlerTest {
         )
         assertEquals(2, blessed.commands.filterIsInstance<AdjustRelationMetricsCommand>().size)
         val suitorCrushBlessed = blessed.updatedRelationships.first { it.pair == HeroPair.of(suitor, crush) }
-        assertEquals(RelationType.LOVER, suitorCrushBlessed.type)
+        assertEquals(SpecialRelationType.LOVER, suitorCrushBlessed.specialRole)
 
         val contestWon = processor.process(
             context = rivalCtx,
@@ -72,7 +72,7 @@ class LoveRivalDecisionHandlerTest {
             relationships = mapOf(
                 HeroPair.of(suitor, crush) to Relationship(
                     pair = HeroPair.of(suitor, crush),
-                    type = RelationType.LOVER,
+                    specialRole = SpecialRelationType.LOVER,
                     metrics = RelationMetrics(favor = 850),
                 ),
             ),
@@ -80,7 +80,8 @@ class LoveRivalDecisionHandlerTest {
             monthIndex = 2000,
         )
         val suitorCrushLost = contestWon.updatedRelationships.first { it.pair == HeroPair.of(suitor, crush) }
-        assertEquals(RelationType.FRIEND, suitorCrushLost.type)
+        assertEquals(null, suitorCrushLost.specialRole)
+        assertEquals(RelationStage.GOOD_FRIEND, suitorCrushLost.aToB.stage)
         assertEquals(700, suitorCrushLost.metrics.favor)
         assertEquals(2012, suitorCrushLost.cooldownUntilMonthIndex)
     }
@@ -120,7 +121,7 @@ class LoveRivalDecisionHandlerTest {
             relationships = mapOf(
                 HeroPair.of(suitor, crush) to Relationship(
                     pair = HeroPair.of(suitor, crush),
-                    type = RelationType.LOVER,
+                    specialRole = SpecialRelationType.LOVER,
                     metrics = RelationMetrics(favor = 500),
                 ),
             ),
@@ -129,10 +130,16 @@ class LoveRivalDecisionHandlerTest {
         )
         val downgraded = contestWon.updatedRelationships.first { it.pair == HeroPair.of(suitor, crush) }
         assertEquals(350, downgraded.metrics.total)
-        assertEquals(RelationType.FRIEND, downgraded.type)
+        assertEquals(null, downgraded.specialRole)
+        assertEquals(RelationStage.FRIEND, downgraded.aToB.stage)
         assertTrue(
-            contestWon.commands.filterIsInstance<SetRelationCommand>().any {
-                it.pair == HeroPair.of(suitor, crush) && it.relationType == RelationType.FRIEND
+            contestWon.updatedRelationships.any {
+                it.pair == HeroPair.of(suitor, crush) && it.aToB.stage == RelationStage.FRIEND
+            },
+        )
+        assertTrue(
+            contestWon.commands.filterIsInstance<SetRelationCommand>().none {
+                it.pair == HeroPair.of(suitor, crush)
             },
         )
 
@@ -151,7 +158,7 @@ class LoveRivalDecisionHandlerTest {
             relationships = mapOf(
                 HeroPair.of(HeroId("hero_npc2"), HeroId("s1")) to Relationship(
                     pair = HeroPair.of(HeroId("hero_npc2"), HeroId("s1")),
-                    type = RelationType.SWORN_BOND,
+                    specialRole = SpecialRelationType.SWORN_BOND,
                 ),
             ),
             gameDay = 1000,
@@ -173,7 +180,7 @@ class LoveRivalDecisionHandlerTest {
         val pair = HeroPair.of(suitor, crush)
 
         for (isMarriage in listOf(false, true)) {
-            val initialType = if (isMarriage) RelationType.LOVER else RelationType.FRIEND
+            val initialRole = if (isMarriage) SpecialRelationType.LOVER else null
             val rivalCtx = PendingChoiceContext.LoveRival(
                 commandId = CommandId("cmd_reject_$isMarriage"),
                 suitorId = suitor,
@@ -198,7 +205,7 @@ class LoveRivalDecisionHandlerTest {
                 relationships = mapOf(
                     pair to Relationship(
                         pair = pair,
-                        type = initialType,
+                        specialRole = initialRole,
                         metrics = RelationMetrics(favor = 1050),
                     ),
                 ),
@@ -209,7 +216,7 @@ class LoveRivalDecisionHandlerTest {
             assertTrue(rejected.resolved)
             assertTrue(rejected.commands.filterIsInstance<SetRelationCommand>().isEmpty())
             val updated = rejected.updatedRelationships.single()
-            assertEquals(initialType, updated.type)
+            assertEquals(initialRole, updated.specialRole)
             assertEquals(2000 + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
             assertEquals(1000, updated.lastInteractionDay)
 

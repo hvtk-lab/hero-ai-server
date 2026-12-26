@@ -3,6 +3,7 @@ package io.github.hvtklab.heroai.server.service
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
@@ -28,6 +29,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayP
 import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
@@ -35,10 +37,12 @@ import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStor
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
+import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
@@ -87,6 +91,8 @@ class EventIngestionService(
     private val bridgeSessionDao: BridgeSessionDao? = null,
     private val socialSettingsStore: SocialSettingsStore? = null,
     private val playerCrushDao: PlayerCrushDao? = null,
+    private val specialRelationDao: SpecialRelationDao? = null,
+    private val nativeOutgoingBaselineDao: NativeOutgoingBaselineDao? = null,
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
@@ -193,7 +199,7 @@ class EventIngestionService(
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
                         val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
-                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick)
+                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -301,33 +307,123 @@ class EventIngestionService(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: DayTickEvent,
+        rawEvent: DayTickEvent,
+        audits: MutableList<String>,
     ): DayTickOutcome {
         val tickStartNs = nanoTime()
         val gameDay = event.date.gameDay
         val clock = SocialClock(campaign.lastSocialGameDay, campaign.lastDecayMonthIndex, campaign.historicalSeeded)
         val tick = socialDays.plan(event, clock, socialSettingsStore?.current())
         val key = campaign.campaignKey
-        val existing = if (tick.needsAllBonds || tick.hasRoster) {
-            relationshipDao.findActiveByCampaign(key, participant = if (tick.needsAllBonds) null else playerHeroId.value)
+        val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && nativeOutgoingBaselineDao != null)
+        val existing = if (loadAllBonds || tick.hasRoster) {
+            relationshipDao.findActiveByCampaign(key, participant = if (loadAllBonds) null else playerHeroId.value)
                 .associate { entity ->
                     val pair = HeroPair(HeroId(entity.heroAId), HeroId(entity.heroBId))
                     pair to entity.toRelationship(pair)
                 }
         } else emptyMap()
-        val pendingPairs = if (tick.hasRoster) {
-            pendingCommandDao.findUnacked(key).mapNotNullTo(hashSetOf()) {
-                (decodeStoredCommand(it.payloadJson) as? AdjustRelationMetricsCommand)?.pair
+        val unackedEntities = if (tick.hasRoster) {
+            pendingCommandDao.findUnacked(key)
+        } else emptyList()
+        val unackedCommands = unackedEntities.mapNotNull { decodeStoredCommand(it.payloadJson) }
+        val pendingMetricPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
+            (it as? AdjustRelationMetricsCommand)?.pair
+        }
+        val pendingBondPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
+            (it as? SetRelationCommand)?.pair
+        }
+        val freshPendingBondPairs = unackedEntities.mapNotNullTo(hashSetOf()) { entity ->
+            if (gameDay - entity.gameDay <= 1) {
+                (decodeStoredCommand(entity.payloadJson) as? SetRelationCommand)?.pair
+            } else {
+                null
             }
-        } else emptySet()
+        }
         val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
         } else emptyList()
         val markedCrushes = if (tick.needsChoices && playerCrushDao != null) {
             playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
         } else emptySet()
+        val existingSpecialRows = if (tick.hasRoster && specialRelationDao != null) {
+            specialRelationDao.findAllByCampaign(key)
+        } else emptyList()
+        val existingBaselines = if (tick.hasRoster && nativeOutgoingBaselineDao != null) {
+            nativeOutgoingBaselineDao.findActiveByCampaign(key)
+        } else emptyList()
         val afterLoadNs = nanoTime()
+        if (loadAllBonds || tick.hasRoster) {
+            rawEvent.reconcileNativeSocialShadow(
+                playerId = playerHeroId,
+                existing = existing,
+                includesNpcPairs = loadAllBonds,
+                report = { audits.add(it) },
+            )
+        }
 
-        val diff = tick.process(playerHeroId, existing, pendingPairs, activeChoices, markedCrushes)
+        if (tick.hasRoster && specialRelationDao != null) {
+            val specialDiff = SpecialRelationReconciler.reconcile(
+                campaignKey = key,
+                playerHeroId = playerHeroId,
+                gameDay = gameDay,
+                heroes = rawEvent.heroes,
+                existingRows = existingSpecialRows,
+                pendingBondPairs = pendingBondPairs,
+                deceasedHeroIds = rawEvent.deceasedHeroIds,
+            )
+            applySpecialRelationDiff(specialDiff)
+        }
+
+        val workingExisting = if (tick.hasRoster && nativeOutgoingBaselineDao != null) {
+            val outgoingDiff = NativeOutgoingReconciler.reconcile(
+                campaignKey = key,
+                playerHeroId = playerHeroId,
+                gameDay = gameDay,
+                heroes = rawEvent.heroes,
+                deceasedHeroIds = rawEvent.deceasedHeroIds,
+                existingRelationships = existing,
+                existingBaselines = existingBaselines,
+                freshPendingBondPairs = freshPendingBondPairs,
+            )
+            if (outgoingDiff.updatedRelationships.isNotEmpty()) {
+                relationshipDao.upsertAll(outgoingDiff.updatedRelationships.map { it.toEntity(key, gameDay) })
+            }
+            if (outgoingDiff.updatedBaselines.isNotEmpty()) {
+                nativeOutgoingBaselineDao.upsertAll(outgoingDiff.updatedBaselines)
+            }
+            for (memory in outgoingDiff.memories) {
+                insertMemory(
+                    campaignKey = key,
+                    gameDay = gameDay,
+                    source = MemorySource.GAME_NATIVE,
+                    category = memory.category,
+                    cityId = memory.cityId?.value,
+                    content = memory.content,
+                    participantIds = memory.participantIds,
+                    primaryCandidate = playerHeroId,
+                    primaryReasonCode = memory.primaryReasonCode,
+                    reasonDetails = memory.reasonDetails,
+                )
+            }
+            outgoingDiff.summaryLine(gameDay)?.let { audits.add(it) }
+            if (outgoingDiff.updatedRelationships.isEmpty()) {
+                existing
+            } else {
+                existing + outgoingDiff.updatedRelationships.associateBy { it.pair }
+            }
+        } else {
+            existing
+        }
+
+        val diff = tick.process(
+            player = playerHeroId,
+            existing = workingExisting,
+            pendingMetricPairs = pendingMetricPairs,
+            activeChoices = activeChoices,
+            markedCrushes = markedCrushes,
+            pendingBondPairs = pendingBondPairs,
+        )
         val afterEvalNs = nanoTime()
         val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
         val nextSocialGameDay = diff.nextSocialGameDay
@@ -412,7 +508,10 @@ class EventIngestionService(
                         )
                     },
                 )
-                is SocialChange.Commands -> queued += enqueueCommands(key, day, change.commands)
+                is SocialChange.Commands -> {
+                    recordSimulationBondsFromCommands(key, day, change.commands)
+                    queued += enqueueCommands(key, day, change.commands)
+                }
             }
         }
         return queued
@@ -466,6 +565,11 @@ class EventIngestionService(
                 pair to row.toRelationship(pair)
             }
 
+        val liveHeroIds = bridgeSessionDao?.active()
+            ?.takeIf { it.campaignKey == campaign.campaignKey }
+            ?.latestRosterJson
+            ?.let { ContractJson.decodeFromString<Map<String, String>>(it).keys.mapTo(hashSetOf(), ::HeroId) }
+
         val decisionProcessor = socialSettingsStore?.current()?.let(playerDecisionProcessor::withSettings) ?: playerDecisionProcessor
         val result = decisionProcessor.process(
             context = context,
@@ -474,6 +578,7 @@ class EventIngestionService(
             relationships = relationships,
             gameDay = gameDay,
             monthIndex = monthIndex,
+            liveHeroIds = liveHeroIds,
         )
         if (!result.resolved) {
             log.warn(
@@ -512,6 +617,7 @@ class EventIngestionService(
         }
         dao.markResolved(campaign.campaignKey, event.commandId.value, gameDay)
         pendingCommandDao.markAcked(campaign.campaignKey, listOf(event.commandId.value), gameDay)
+        recordSimulationBondsFromCommands(campaign.campaignKey, gameDay, result.commands)
         val queued = enqueueCommands(campaign.campaignKey, gameDay, result.commands)
         log.info(
             DiagLog.line(
@@ -568,6 +674,38 @@ class EventIngestionService(
         memoryDao.insertParticipants(participants)
     }
 
+    private suspend fun applySpecialRelationDiff(diff: SpecialRelationSyncDiff) {
+        val dao = specialRelationDao ?: return
+        if (diff.isEmpty) return
+        for (ending in diff.endings) {
+            dao.markEnded(ending.id, ending.endReason, ending.endedDay)
+        }
+        if (diff.inserts.isNotEmpty()) {
+            dao.insertAll(diff.inserts)
+        }
+    }
+
+    private suspend fun recordSimulationBondsFromCommands(
+        campaignKey: String,
+        gameDay: Int,
+        commands: List<ServerCommand>,
+    ) {
+        val dao = specialRelationDao ?: return
+        val bondCommands = commands.filterIsInstance<SetRelationCommand>()
+        if (bondCommands.isEmpty()) return
+        for (cmd in bondCommands) {
+            val currentRows = dao.findAllByCampaign(campaignKey)
+            val diff = SpecialRelationReconciler.planSimulationBond(
+                campaignKey = campaignKey,
+                pair = cmd.pair,
+                bond = cmd.relation,
+                gameDay = gameDay,
+                existingRows = currentRows,
+            )
+            applySpecialRelationDiff(diff)
+        }
+    }
+
     /**
      * Complexity: Time `O(C * log K)` (JSON encode + Room batch insert), Space `O(C)` where `C = commands.size`, `K = queued rows`.
      */
@@ -592,12 +730,24 @@ class EventIngestionService(
 
     private fun RelationshipEntity.toRelationship(pair: HeroPair): Relationship = Relationship(
         pair = pair,
-        type = relationType,
-        metrics = RelationMetrics(
-            favor = favor,
-            respect = respect,
-            gratitude = gratitude,
-            approval = approval,
+        specialRole = specialRole,
+        aToB = DirectionalStance(
+            metrics = RelationMetrics(
+                favor = favor,
+                respect = respect,
+                gratitude = gratitude,
+                approval = approval,
+            ),
+            stage = stageAToB,
+        ),
+        bToA = DirectionalStance(
+            metrics = RelationMetrics(
+                favor = favorBToA,
+                respect = respectBToA,
+                gratitude = gratitudeBToA,
+                approval = approvalBToA,
+            ),
+            stage = stageBToA,
         ),
         compatibility = DynamicCompatibility(
             battle = battleCompat,
@@ -615,13 +765,19 @@ class EventIngestionService(
         heroAId = pair.heroA.value,
         heroBId = pair.heroB.value,
         gameDay = gameDay,
-        favor = metrics.favor,
-        respect = metrics.respect,
-        gratitude = metrics.gratitude,
-        approval = metrics.approval,
+        favor = aToB.metrics.favor,
+        respect = aToB.metrics.respect,
+        gratitude = aToB.metrics.gratitude,
+        approval = aToB.metrics.approval,
+        favorBToA = bToA.metrics.favor,
+        respectBToA = bToA.metrics.respect,
+        gratitudeBToA = bToA.metrics.gratitude,
+        approvalBToA = bToA.metrics.approval,
         battleCompat = compatibility.battle,
         socialCompat = compatibility.social,
-        relationType = type,
+        specialRole = specialRole,
+        stageAToB = aToB.stage,
+        stageBToA = bToA.stage,
         lastInteractionDay = lastInteractionDay,
         cooldownUntilMonthIndex = cooldownUntilMonthIndex,
         isReverted = false,

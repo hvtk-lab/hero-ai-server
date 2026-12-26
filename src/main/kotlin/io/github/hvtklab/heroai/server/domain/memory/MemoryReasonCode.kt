@@ -3,6 +3,9 @@ package io.github.hvtklab.heroai.server.domain.memory
 enum class MemoryReasonCode {
     SOCIAL_INTERACTION,
     SOCIAL_CONFLICT,
+    FRIENDSHIP_PROMOTED,
+    HOSTILITY_ESCALATED,
+    HOSTILITY_EASED,
     BATTLE_COMRADE,
     SWORN_FORMED,
     SWORN_ACCEPTED,

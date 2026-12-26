@@ -36,6 +36,7 @@ class PlayerDecisionProcessor(
         relationships: Map<HeroPair, Relationship>,
         gameDay: Int,
         monthIndex: Int,
+        liveHeroIds: Set<HeroId>? = null,
     ): PlayerDecisionResult = when (context) {
         is PendingChoiceContext.Proposal -> {
             if (choiceIndex !in 0..1) {
@@ -48,6 +49,7 @@ class PlayerDecisionProcessor(
                     relationships = relationships,
                     gameDay = gameDay,
                     monthIndex = monthIndex,
+                    liveHeroIds = liveHeroIds,
                 )
             }
         }

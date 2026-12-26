@@ -13,7 +13,8 @@ import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.hero.HeroRef
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -115,7 +116,7 @@ class DiagnosticLoggingBehaviorTest {
             gender = HeroGender.MALE,
             age = 28,
             traits = listOf("LikeWine"),
-            nativeRelations = mapOf(HeroId("hero_other") to RelationType.SWORN_BOND),
+            nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("hero_other") to SpecialRelationType.SWORN_BOND)),
         )
         val maxSwornB = HeroSnapshot(
             heroId = HeroId("hero_sworn_b"),
@@ -164,41 +165,49 @@ class DiagnosticLoggingBehaviorTest {
         for (i in noiseHeroes.indices) {
             for (j in i + 1 until noiseHeroes.size) {
                 val p = HeroPair.of(noiseHeroes[i].heroId, noiseHeroes[j].heroId)
-                relationships[p] = Relationship(p, RelationType.FRIEND, RelationMetrics(favor = 200))
+                relationships[p] = Relationship(pair = p, metrics = RelationMetrics(favor = 200))
             }
         }
         relationships[HeroPair.of(player.heroId, proposalNpc.heroId)] = Relationship(
-            HeroPair.of(player.heroId, proposalNpc.heroId), RelationType.FRIEND,
-            RelationMetrics(favor = 1300), DynamicCompatibility(battle = 9, social = 3),
+            pair = HeroPair.of(player.heroId, proposalNpc.heroId),
+            metrics = RelationMetrics(favor = 1300),
+            compatibility = DynamicCompatibility(battle = 9, social = 3),
         )
         relationships[HeroPair.of(cooldownA.heroId, cooldownB.heroId)] = Relationship(
-            HeroPair.of(cooldownA.heroId, cooldownB.heroId), RelationType.FRIEND,
-            RelationMetrics(favor = 1100), DynamicCompatibility(battle = 8, social = 4),
+            pair = HeroPair.of(cooldownA.heroId, cooldownB.heroId),
+            metrics = RelationMetrics(favor = 1100),
+            compatibility = DynamicCompatibility(battle = 8, social = 4),
             cooldownUntilMonthIndex = monthIndex + 2,
         )
         relationships[HeroPair.of(lowCompatA.heroId, lowCompatB.heroId)] = Relationship(
-            HeroPair.of(lowCompatA.heroId, lowCompatB.heroId), RelationType.FRIEND,
-            RelationMetrics(favor = 1100), DynamicCompatibility(battle = 0, social = 0),
+            pair = HeroPair.of(lowCompatA.heroId, lowCompatB.heroId),
+            metrics = RelationMetrics(favor = 1100),
+            compatibility = DynamicCompatibility(battle = 0, social = 0),
         )
         relationships[HeroPair.of(underageA.heroId, underageB.heroId)] = Relationship(
-            HeroPair.of(underageA.heroId, underageB.heroId), RelationType.FRIEND,
-            RelationMetrics(favor = 1100), DynamicCompatibility(battle = 8, social = 4),
+            pair = HeroPair.of(underageA.heroId, underageB.heroId),
+            metrics = RelationMetrics(favor = 1100),
+            compatibility = DynamicCompatibility(battle = 8, social = 4),
         )
         relationships[HeroPair.of(maxSwornA.heroId, maxSwornB.heroId)] = Relationship(
-            HeroPair.of(maxSwornA.heroId, maxSwornB.heroId), RelationType.FRIEND,
-            RelationMetrics(favor = 1200), DynamicCompatibility(battle = 9, social = 3),
+            pair = HeroPair.of(maxSwornA.heroId, maxSwornB.heroId),
+            metrics = RelationMetrics(favor = 1200),
+            compatibility = DynamicCompatibility(battle = 9, social = 3),
         )
         relationships[HeroPair.of(missA.heroId, missB.heroId)] = Relationship(
-            HeroPair.of(missA.heroId, missB.heroId), RelationType.FRIEND,
-            RelationMetrics(favor = 1200), DynamicCompatibility(battle = 9, social = 4),
+            pair = HeroPair.of(missA.heroId, missB.heroId),
+            metrics = RelationMetrics(favor = 1200),
+            compatibility = DynamicCompatibility(battle = 9, social = 4),
         )
         relationships[HeroPair.of(rivalSuitor.heroId, sharedCrush.heroId)] = Relationship(
-            HeroPair.of(rivalSuitor.heroId, sharedCrush.heroId), RelationType.FRIEND,
-            RelationMetrics(favor = 1150), DynamicCompatibility(battle = 9, social = 4),
+            pair = HeroPair.of(rivalSuitor.heroId, sharedCrush.heroId),
+            metrics = RelationMetrics(favor = 1150),
+            compatibility = DynamicCompatibility(battle = 9, social = 4),
         )
         relationships[HeroPair.of(rivalSuitor2.heroId, sharedCrush2.heroId)] = Relationship(
-            HeroPair.of(rivalSuitor2.heroId, sharedCrush2.heroId), RelationType.FRIEND,
-            RelationMetrics(favor = 900), DynamicCompatibility(social = 4),
+            pair = HeroPair.of(rivalSuitor2.heroId, sharedCrush2.heroId),
+            metrics = RelationMetrics(favor = 900),
+            compatibility = DynamicCompatibility(social = 4),
         )
 
         val pendingRival = PendingChoiceContext.LoveRival(
@@ -276,7 +285,7 @@ class DiagnosticLoggingBehaviorTest {
             proposal,
             choiceIndex = 0,
             playerHeroId = player,
-            relationships = mapOf(HeroPair.of(player, npc) to Relationship(HeroPair.of(player, npc), RelationType.LOVER)),
+            relationships = mapOf(HeroPair.of(player, npc) to Relationship(HeroPair.of(player, npc), specialRole = SpecialRelationType.LOVER)),
             gameDay = 100,
             monthIndex = 3,
         )

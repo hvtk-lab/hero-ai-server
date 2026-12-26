@@ -11,9 +11,11 @@ import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.hero.HeroRef
-import io.github.hvtklab.heroai.contract.social.model.RelationType
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
@@ -90,7 +92,7 @@ class MajorEventsAndDecisionFlowTest {
                 age = 29,
                 stats = HeroStats(leadership = 85, charm = 95),
                 traits = listOf("LikeWine", "LikeForce"),
-                nativeRelations = mapOf(HeroId("hero_guanyu") to RelationType.SWORN_BOND),
+                nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("hero_guanyu") to SpecialRelationType.SWORN_BOND)),
             )
             val guanyu = HeroSnapshot(heroId = HeroId("hero_guanyu"), name = "Guan Yu", factionId = shu)
             val zhaoyun = HeroSnapshot(
@@ -117,7 +119,7 @@ class MajorEventsAndDecisionFlowTest {
                 HeroPair.of(playerId, guanyu.heroId).heroA.value,
                 HeroPair.of(playerId, guanyu.heroId).heroB.value,
             )
-            assertEquals(RelationType.SWORN_BOND, swornSeeded?.relationType)
+            assertEquals(SpecialRelationType.SWORN_BOND, swornSeeded?.specialRole)
 
             val polled = commandQueueService.poll(sync.campaignKey)
             val prompt = polled.commands.filterIsInstance<PromptPlayerChoiceCommand>().single()
@@ -147,11 +149,11 @@ class MajorEventsAndDecisionFlowTest {
                 zhaoPair.heroA.value,
                 zhaoPair.heroB.value,
             )
-            assertEquals(RelationType.SWORN_BOND, zhaoRel?.relationType)
+            assertEquals(SpecialRelationType.SWORN_BOND, zhaoRel?.specialRole)
 
             val afterCommands = commandQueueService.poll(sync.campaignKey).commands
             val setRel = afterCommands.filterIsInstance<SetRelationCommand>().single()
-            assertEquals(RelationType.SWORN_BOND, setRel.relationType)
+            assertEquals(BondType.SWORN_BOND, setRel.relation)
 
             // Rewind before the seeding day: historicalSeeded resets so next tick re-seeds native relations
             sessionService.syncSession(
@@ -172,7 +174,7 @@ class MajorEventsAndDecisionFlowTest {
                 HeroPair.of(playerId, guanyu.heroId).heroA.value,
                 HeroPair.of(playerId, guanyu.heroId).heroB.value,
             )
-            assertEquals(RelationType.SWORN_BOND, reseeded?.relationType)
+            assertEquals(SpecialRelationType.SWORN_BOND, reseeded?.specialRole)
         } finally {
             db.close()
             tempDir.deleteRecursively()

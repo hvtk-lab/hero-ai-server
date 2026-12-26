@@ -7,7 +7,6 @@ import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
@@ -73,7 +72,6 @@ class LoveRivalEvaluatorTest {
             existingRelationships = mapOf(
                 rivalPair to Relationship(
                     pair = rivalPair,
-                    type = RelationType.FRIEND,
                     metrics = RelationMetrics(favor = 900),
                     compatibility = DynamicCompatibility(social = 4),
                 ),
@@ -134,13 +132,11 @@ class LoveRivalEvaluatorTest {
             stats = HeroStats(intelligence = 88, charm = 98),
             traits = listOf("LikeWine"),
             nativePlayerMetrics = RelationMetrics(),
-            playerRelation = RelationType.STRANGER,
         )
         val rivalPair = HeroPair.of(suitor.heroId, crush.heroId)
         val relationships = mapOf(
             rivalPair to Relationship(
                 pair = rivalPair,
-                type = RelationType.FRIEND,
                 metrics = RelationMetrics(favor = 900),
                 compatibility = DynamicCompatibility(social = 4),
             ),

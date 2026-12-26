@@ -2,19 +2,23 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.ServerCommand
-import io.github.hvtklab.heroai.server.infra.database.parseLegacyRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.parseLegacySpecialRelationOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 
-/** v1.1.0 persisted command payloads independently of Room's relation column converter. */
+/** Normalizes legacy `relationType` payloads into the 2.2 `relation` (`BondType`) field. */
 internal fun decodeStoredCommand(payload: String): ServerCommand {
     val command = ContractJson.parseToJsonElement(payload).jsonObject
-    val relation = command["relationType"] as? JsonPrimitive
-    val normalized = if (command["type"] == JsonPrimitive("set_relation") && relation?.isString == true) {
-        val type = parseLegacyRelationType(relation.content)
-        JsonObject(command + ("relationType" to JsonPrimitive(type.name)))
+    val legacyRelation = command["relationType"] as? JsonPrimitive
+    val normalized = if (command["type"] == JsonPrimitive("set_relation") && legacyRelation?.isString == true) {
+        val special = parseLegacySpecialRelationOrNull(legacyRelation.content)
+        if (special != null) {
+            JsonObject((command - "relationType") + ("relation" to JsonPrimitive(special.name)))
+        } else {
+            command
+        }
     } else {
         command
     }

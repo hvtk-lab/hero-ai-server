@@ -7,8 +7,8 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -92,7 +92,7 @@ class DailySocialConflictTest {
         val calmB = HeroSnapshot(heroId = HeroId("hero_b"), name = "B", traits = listOf("Humble"))
         val swornRel = Relationship(
             pair = pair,
-            type = RelationType.SWORN_BOND,
+            specialRole = SpecialRelationType.SWORN_BOND,
             metrics = RelationMetrics(favor = 1500),
         )
 
@@ -112,18 +112,23 @@ class DailySocialConflictTest {
             processor.computeArgueChance(proudA, hotB, neutralRel, totalCompat = 15),
         )
 
-        // Rival (+15%) + proud (+4%) + hotTempered (+4%) + low compat (-10 -> base 26%) = 49%
-        val rivalRel = Relationship(pair = pair, type = RelationType.HOSTILE)
+        // Deep rival (-3 Antagonistic -> +25%) + proud (+4%) + hotTempered (+4%) + low compat (-10 -> base 26%) = 59%
+        val rivalRel = Relationship(pair = pair, metrics = RelationMetrics(favor = -350))
         assertEquals(
-            49,
+            59,
             processor.computeArgueChance(proudA, hotB, rivalRel, totalCompat = -10),
         )
 
-        // Rival (+15%) + very low compat (-20 -> base 46%) -> clamped at 50% cap
+        // Deep rival (-3 Antagonistic) + very low compat (-20 -> base 46%) -> clamped at 65% cap
         assertEquals(
-            50,
+            65,
             processor.computeArgueChance(proudA, hotB, rivalRel, totalCompat = -20),
         )
+
+        // Blood feud (-6) + very low compat (-20) -> clamped at 80% cap, while non-hostile caps at 50%
+        val bloodFeudRel = Relationship(pair = pair, metrics = RelationMetrics(favor = -950))
+        assertEquals(80, processor.computeArgueChance(proudA, hotB, bloodFeudRel, totalCompat = -20))
+        assertEquals(50, processor.computeArgueChance(proudA, hotB, neutralRel, totalCompat = -25))
     }
 
     @Test
@@ -152,7 +157,7 @@ class DailySocialConflictTest {
         val existing = mapOf(
             pair to Relationship(
                 pair = pair,
-                type = RelationType.SWORN_BOND,
+                specialRole = SpecialRelationType.SWORN_BOND,
                 metrics = RelationMetrics(favor = 1500),
                 compatibility = DynamicCompatibility(battle = 15, social = 6),
             ),
