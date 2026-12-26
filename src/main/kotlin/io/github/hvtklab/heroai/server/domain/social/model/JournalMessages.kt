@@ -28,8 +28,18 @@ internal object JournalMessages {
         BATTLE_WON("battle_won"),
         BATTLE_LOST("battle_lost"),
         SWORN("sworn"),
+        SWORN_BATTLE_BOND("sworn.battle_bond"),
+        SWORN_WINE("sworn.wine"),
+        SWORN_AGAINST_ODDS("sworn.against_odds"),
         MARRIAGE("marriage"),
+        MARRIAGE_FROM_LOVERS("marriage.from_lovers"),
+        MARRIAGE_AGAINST_ODDS("marriage.against_odds"),
         CONFESSION("confession"),
+        CONFESSION_BATTLE_BOND("confession.battle_bond"),
+        CONFESSION_AGAINST_ODDS("confession.against_odds"),
+        BOND_ENDED_DIVORCE("bond_ended.divorce"),
+        BOND_ENDED_SEVERED_OATH("bond_ended.severed_oath"),
+        BOND_ENDED_BREAKUP("bond_ended.breakup"),
         ACCEPTED_SWORN("proposal_accepted.sworn"),
         ACCEPTED_MARRY("proposal_accepted.marry"),
         ACCEPTED_CONFESS("proposal_accepted.confess"),
@@ -149,17 +159,71 @@ internal object JournalMessages {
         )
     }
 
-    fun sworn(first: HeroParam, second: HeroParam) = text(
-        Template.SWORN, "${first.fallbackName} and ${second.fallbackName} swore an oath of brotherhood.",
-        "first" to first, "second" to second,
-    )
+    fun sworn(
+        first: HeroParam,
+        second: HeroParam,
+        againstOdds: Boolean = false,
+        battleBond: Boolean = false,
+        sharedWine: Boolean = false,
+    ): LocalizedText {
+        val (template, fallback) = when {
+            againstOdds -> Template.SWORN_AGAINST_ODDS to
+                "Against all expectations, ${first.fallbackName} and ${second.fallbackName} set aside their differences and swore an oath of brotherhood."
+            battleBond -> Template.SWORN_BATTLE_BOND to
+                "Forged through battles fought side by side, ${first.fallbackName} and ${second.fallbackName} swore an oath of brotherhood."
+            sharedWine -> Template.SWORN_WINE to
+                "Over cups of fine wine, ${first.fallbackName} and ${second.fallbackName} swore an oath of brotherhood."
+            else -> Template.SWORN to
+                "${first.fallbackName} and ${second.fallbackName} swore an oath of brotherhood."
+        }
+        return text(template, fallback, "first" to first, "second" to second)
+    }
 
-    fun npcRomance(first: HeroParam, second: HeroParam, isMarriage: Boolean) = text(
-        if (isMarriage) Template.MARRIAGE else Template.CONFESSION,
-        if (isMarriage) "${first.fallbackName} and ${second.fallbackName} were married."
-        else "${first.fallbackName} confessed to ${second.fallbackName} and they became lovers.",
-        "first" to first, "second" to second,
-    )
+    fun npcRomance(
+        first: HeroParam,
+        second: HeroParam,
+        isMarriage: Boolean,
+        fromLovers: Boolean = false,
+        againstOdds: Boolean = false,
+        battleBond: Boolean = false,
+    ): LocalizedText {
+        val (template, fallback) = if (isMarriage) {
+            when {
+                againstOdds -> Template.MARRIAGE_AGAINST_ODDS to
+                    "Against all odds, ${first.fallbackName} won ${second.fallbackName}'s hand in marriage."
+                fromLovers -> Template.MARRIAGE_FROM_LOVERS to
+                    "${first.fallbackName} and ${second.fallbackName}, long devoted as lovers, finally wed."
+                else -> Template.MARRIAGE to
+                    "${first.fallbackName} and ${second.fallbackName} pledged their lives in marriage after deep mutual trust."
+            }
+        } else {
+            when {
+                againstOdds -> Template.CONFESSION_AGAINST_ODDS to
+                    "Against all expectations, ${first.fallbackName} confessed to ${second.fallbackName} and won their heart."
+                battleBond -> Template.CONFESSION_BATTLE_BOND to
+                    "Moved by battles fought side by side, ${first.fallbackName} confessed to ${second.fallbackName} and they became lovers."
+                else -> Template.CONFESSION to
+                    "${first.fallbackName} confessed to ${second.fallbackName} and they became lovers."
+            }
+        }
+        return text(template, fallback, "first" to first, "second" to second)
+    }
+
+    fun bondEnded(
+        first: HeroParam,
+        second: HeroParam,
+        role: io.github.hvtklab.heroai.contract.social.model.SpecialRelationType,
+    ): LocalizedText {
+        val (template, fallback) = when (role) {
+            io.github.hvtklab.heroai.contract.social.model.SpecialRelationType.SPOUSE -> Template.BOND_ENDED_DIVORCE to
+                "${first.fallbackName} and ${second.fallbackName} dissolved their marriage and parted ways."
+            io.github.hvtklab.heroai.contract.social.model.SpecialRelationType.SWORN_BOND -> Template.BOND_ENDED_SEVERED_OATH to
+                "${first.fallbackName} and ${second.fallbackName} broke their sworn oath and severed ties."
+            else -> Template.BOND_ENDED_BREAKUP to
+                "${first.fallbackName} and ${second.fallbackName} ended their romance and went their separate ways."
+        }
+        return text(template, fallback, "first" to first, "second" to second)
+    }
 
     fun proposal(hero: HeroParam, kind: ProposalKind, accepted: Boolean): LocalizedText {
         val template = when (kind) {

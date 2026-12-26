@@ -362,8 +362,8 @@ class EventIngestionService(
             )
         }
 
-        if (tick.hasRoster && specialRelationDao != null) {
-            val specialDiff = SpecialRelationReconciler.reconcile(
+        val specialDiff = if (tick.hasRoster && specialRelationDao != null) {
+            SpecialRelationReconciler.reconcile(
                 campaignKey = key,
                 playerHeroId = playerHeroId,
                 gameDay = gameDay,
@@ -371,8 +371,30 @@ class EventIngestionService(
                 existingRows = existingSpecialRows,
                 pendingBondPairs = pendingBondPairs,
                 deceasedHeroIds = rawEvent.deceasedHeroIds,
-            )
-            applySpecialRelationDiff(specialDiff)
+            ).also { diff ->
+                applySpecialRelationDiff(diff)
+                for (memory in diff.memories) {
+                    insertMemory(
+                        campaignKey = key,
+                        gameDay = gameDay,
+                        source = MemorySource.GAME_NATIVE,
+                        category = memory.category,
+                        cityId = memory.cityId?.value,
+                        content = memory.content,
+                        participantIds = memory.participantIds,
+                        primaryCandidate = playerHeroId,
+                        primaryReasonCode = memory.primaryReasonCode,
+                        reasonDetails = memory.reasonDetails,
+                    )
+                }
+            }
+        } else {
+            SpecialRelationSyncDiff()
+        }
+        val severedPairs = if (tick.hasRoster && specialRelationDao != null) {
+            SpecialRelationReconciler.severedPairs(existingSpecialRows, specialDiff)
+        } else {
+            emptySet()
         }
 
         val workingExisting = if (tick.hasRoster && nativeOutgoingBaselineDao != null) {
@@ -423,6 +445,7 @@ class EventIngestionService(
             activeChoices = activeChoices,
             markedCrushes = markedCrushes,
             pendingBondPairs = pendingBondPairs,
+            severedPairs = severedPairs,
         )
         val afterEvalNs = nanoTime()
         val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)

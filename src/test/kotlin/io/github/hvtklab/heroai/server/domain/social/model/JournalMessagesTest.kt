@@ -6,6 +6,7 @@ import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,6 +46,16 @@ class JournalMessagesTest {
             add(JournalMessages.hostilityEscalated(first, second, RelationLevel.GRUDGE, -20))
             add(JournalMessages.reconciliation(first, second, RelationLevel.UNACQUAINTED))
             add(JournalMessages.sworn(first, second))
+            add(JournalMessages.sworn(first, second, battleBond = true))
+            add(JournalMessages.sworn(first, second, sharedWine = true))
+            add(JournalMessages.sworn(first, second, againstOdds = true))
+            add(JournalMessages.npcRomance(first, second, isMarriage = true, fromLovers = true))
+            add(JournalMessages.npcRomance(first, second, isMarriage = true, againstOdds = true))
+            add(JournalMessages.npcRomance(first, second, isMarriage = false, battleBond = true))
+            add(JournalMessages.npcRomance(first, second, isMarriage = false, againstOdds = true))
+            add(JournalMessages.bondEnded(first, second, SpecialRelationType.SPOUSE))
+            add(JournalMessages.bondEnded(first, second, SpecialRelationType.SWORN_BOND))
+            add(JournalMessages.bondEnded(first, second, SpecialRelationType.LOVER))
             add(JournalMessages.bless(first, second))
             add(JournalMessages.rivalDeclined(first, second))
             add(JournalMessages.rivalChosen(first, second))
