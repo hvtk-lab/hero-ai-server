@@ -10,6 +10,7 @@ import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
@@ -47,7 +48,8 @@ internal class SocialInteractionResolver(
         val traitMod = traitArgueModifier(heroA) + traitArgueModifier(heroB)
         val multiplier = conflictLevel.multiplier
         val scaled = ((base + relationMod + traitMod) * multiplier).roundToInt()
-        return scaled.coerceIn(MIN_ARGUE_CHANCE_PERCENT, MAX_ARGUE_CHANCE_PERCENT)
+        val maxCap = maxArgueChancePercent(relationship)
+        return scaled.coerceIn(MIN_ARGUE_CHANCE_PERCENT, maxCap)
     }
 
     fun resolve(
@@ -228,9 +230,11 @@ internal class SocialInteractionResolver(
                 favorDelta = trans.appliedDelta.favor,
             )
         } else {
-            JournalMessages.conflict(
-                first = HeroParam(heroA.heroId, heroA.name),
-                second = HeroParam(heroB.heroId, heroB.name),
+            contextualConflictMessage(
+                heroA = heroA,
+                heroB = heroB,
+                relationship = relationship,
+                totalCompat = totalCompat,
                 favorDelta = transA.appliedDelta.favor,
             )
         }
@@ -430,9 +434,10 @@ internal class SocialInteractionResolver(
                     ?: transB.updatedLevel.takeIf { it != transB.previousLevel }
                 Triple(
                     MemoryReasonCode.SOCIAL_INTERACTION,
-                    JournalMessages.harmony(
-                        first = HeroParam(heroA.heroId, heroA.name),
-                        second = HeroParam(heroB.heroId, heroB.name),
+                    contextualHarmonyMessage(
+                        heroA = heroA,
+                        heroB = heroB,
+                        relationship = relationship,
                         favorDelta = transA.appliedDelta.total,
                     ),
                     levelChanged,
@@ -463,6 +468,79 @@ internal class SocialInteractionResolver(
         )
     }
 
+    private fun contextualHarmonyMessage(
+        heroA: HeroSnapshot,
+        heroB: HeroSnapshot,
+        relationship: Relationship,
+        favorDelta: Int,
+    ): LocalizedText {
+        val first = HeroParam(heroA.heroId, heroA.name)
+        val second = HeroParam(heroB.heroId, heroB.name)
+        val role = relationship.specialRole
+        if (role == SpecialRelationType.BELOVED || role == SpecialRelationType.LOVER) {
+            return JournalMessages.harmonyCourting(first, second, favorDelta)
+        }
+        if (role == SpecialRelationType.SPOUSE ||
+            role == SpecialRelationType.SWORN_BOND ||
+            role?.isBloodRelative == true
+        ) {
+            return JournalMessages.harmonyKinship(first, second, favorDelta)
+        }
+        val traitsA = NativeSocialRules.normalizedTraits(heroA)
+        val traitsB = NativeSocialRules.normalizedTraits(heroB)
+        if ("likewine" in traitsA && "likewine" in traitsB) {
+            return JournalMessages.harmonyDrink(first, second, favorDelta)
+        }
+        val sharedMartial = ("likeforce" in traitsA && "likeforce" in traitsB) ||
+            ("likeweapon" in traitsA && "likeweapon" in traitsB) ||
+            (!heroA.isCivil && !heroB.isCivil && heroA.stats.valor >= 70 && heroB.stats.valor >= 70)
+        if (sharedMartial) {
+            return JournalMessages.harmonySpar(first, second, favorDelta)
+        }
+        val sameFaction = heroA.factionId != null && heroA.factionId == heroB.factionId
+        val bothStrategists = (heroA.isCivil || heroA.stats.intelligence >= 70 || heroA.stats.politics >= 70) &&
+            (heroB.isCivil || heroB.stats.intelligence >= 70 || heroB.stats.politics >= 70)
+        if (sameFaction && bothStrategists) {
+            return JournalMessages.harmonyCouncil(first, second, favorDelta)
+        }
+        val sharedHobby = traitsA.any { it in sharedHobbyJournalTraits && it in traitsB }
+        if (sharedHobby) {
+            return JournalMessages.harmonyHobby(first, second, favorDelta)
+        }
+        return JournalMessages.harmony(first, second, favorDelta)
+    }
+
+    private fun contextualConflictMessage(
+        heroA: HeroSnapshot,
+        heroB: HeroSnapshot,
+        relationship: Relationship,
+        totalCompat: Int,
+        favorDelta: Int,
+    ): LocalizedText {
+        val first = HeroParam(heroA.heroId, heroA.name)
+        val second = HeroParam(heroB.heroId, heroB.name)
+        val aStance = relationship.stanceOf(heroA.heroId)
+        val bStance = relationship.stanceOf(heroB.heroId)
+        if (!aStance.isHostile && bStance.isHostile) {
+            return JournalMessages.asymmetricSnub(first, second, favorDelta)
+        }
+        if (relationship.isHostile) {
+            return JournalMessages.conflictFeud(first, second, favorDelta)
+        }
+        val traitsA = NativeSocialRules.normalizedTraits(heroA)
+        val traitsB = NativeSocialRules.normalizedTraits(heroB)
+        if (traitsA.any { it in hotTemperedTraits } && traitsB.any { it in hotTemperedTraits }) {
+            return JournalMessages.conflictPride(first, second, favorDelta)
+        }
+        val crossFaction = heroA.factionId != null && heroB.factionId != null && heroA.factionId != heroB.factionId
+        val wineClash = ("likewine" in traitsA && "hatewine" in traitsB) ||
+            ("hatewine" in traitsA && "likewine" in traitsB)
+        if (crossFaction || wineClash || totalCompat < 0) {
+            return JournalMessages.conflictIdeology(first, second, favorDelta)
+        }
+        return JournalMessages.conflict(first, second, favorDelta)
+    }
+
     private fun baseArgueChance(totalCompat: Int): Int = when {
         totalCompat >= 25 -> 5
         totalCompat >= 10 -> 8
@@ -470,8 +548,21 @@ internal class SocialInteractionResolver(
         else -> 16 + (-totalCompat - 5) * 2
     }
 
+    private fun maxArgueChancePercent(relationship: Relationship): Int {
+        val minTier = minOf(relationship.aToB.level.tier, relationship.bToA.level.tier)
+        return when {
+            minTier <= RelationLevel.MORTAL_ENEMIES.tier -> MAX_BLOOD_FEUD_ARGUE_CHANCE_PERCENT
+            minTier <= RelationLevel.ANTAGONISTIC.tier -> MAX_DEEP_HOSTILE_ARGUE_CHANCE_PERCENT
+            minTier < 0 -> MAX_MILD_HOSTILE_ARGUE_CHANCE_PERCENT
+            else -> MAX_ARGUE_CHANCE_PERCENT
+        }
+    }
+
     private fun relationArgueModifier(relationship: Relationship): Int {
-        if (relationship.isHostile) return 15
+        val minTier = minOf(relationship.aToB.level.tier, relationship.bToA.level.tier)
+        if (minTier <= RelationLevel.MORTAL_ENEMIES.tier) return 35
+        if (minTier <= RelationLevel.ANTAGONISTIC.tier) return 25
+        if (minTier < 0) return 15
         val points = maxOf(relationship.mutualPoints, 0)
         return when (relationship.specialRole) {
             SpecialRelationType.SWORN_BOND,
@@ -511,6 +602,9 @@ internal class SocialInteractionResolver(
     companion object {
         const val MIN_ARGUE_CHANCE_PERCENT = 5
         const val MAX_ARGUE_CHANCE_PERCENT = 50
+        const val MAX_MILD_HOSTILE_ARGUE_CHANCE_PERCENT = 55
+        const val MAX_DEEP_HOSTILE_ARGUE_CHANCE_PERCENT = 65
+        const val MAX_BLOOD_FEUD_ARGUE_CHANCE_PERCENT = 80
         const val HOT_TEMPERED_ARGUE_MODIFIER = 4
         const val CALM_ARGUE_MODIFIER = -2
         const val ARGUE_FAVOR_DELTA = -15
@@ -535,6 +629,14 @@ internal class SocialInteractionResolver(
             "humble",
             "gentle",
             "wise",
+        )
+
+        private val sharedHobbyJournalTraits: Set<String> = setOf(
+            "likebook",
+            "likehorse",
+            "liketreasure",
+            "likewise",
+            "likerule",
         )
     }
 }

@@ -73,7 +73,7 @@ internal class SocialDayTickCoordinator(
             if (hasRoster) {
                 val synced = linkedMapOf<HeroPair, Relationship>()
                 if (!clock.historicalSeeded) {
-                    seeder.seed(event.heroes, existing, day).associateByTo(synced) { it.pair }
+                    seeder.seed(event.heroes, existing, day, event.deceasedHeroIds).associateByTo(synced) { it.pair }
                     bonds.putAll(synced)
                 }
                 // The game may have sampled the roster before applying an unacknowledged metric or bond command.

@@ -292,7 +292,7 @@ class NativeSocialRulesAndSimulationTest {
             gender = HeroGender.MALE,
             age = 24,
             stats = HeroStats(leadership = 82, valor = 86, charm = 88),
-            traits = listOf("LikeFriends", "Appreciate", "Grate", "Persistent", "LikeMusic"),
+            traits = listOf("LikeFriends", "Appreciate", "Grate", "Persistent", "LikeBook"),
         )
         val romF = HeroSnapshot(
             heroId = HeroId("npc_rom_f"),
@@ -303,7 +303,7 @@ class NativeSocialRulesAndSimulationTest {
             gender = HeroGender.FEMALE,
             age = 22,
             stats = HeroStats(leadership = 78, intelligence = 86, charm = 90),
-            traits = listOf("LikeFriends", "Appreciate", "Grate", "Persistent", "LikeMusic"),
+            traits = listOf("LikeFriends", "Appreciate", "Grate", "Persistent", "LikeBook"),
         )
 
         // Archetype 4: Seeded asymmetric pair (A hates B at BLOOD_FEUD -6, B likes A at BEST_FRIEND +4)
@@ -406,5 +406,225 @@ class NativeSocialRulesAndSimulationTest {
         val asymRel = bonds.getValue(HeroPair.of(haterA.heroId, admirerB.heroId))
         assertNull(asymRel.specialRole, "One-sided admiration must never form sworn/romance while A hates B")
         assertTrue(asymRel.stanceOf(haterA.heroId).total < 0, "Sun Ce's Blood Feud toward Huang Zu should remain hostile")
+    }
+
+    @Test
+    fun crowdedProvinceSimulationExercisesWeightingJournalDiversityAndBidirectionalLiveNativeEvents() {
+        val prov = ProvinceId("prov_yang")
+        val cityA = CityId("city_jianye")
+        val cityB = CityId("city_wujun")
+        val wu = FactionId("wu")
+        val liuBiao = FactionId("liubiao")
+        val player = HeroSnapshot(
+            heroId = HeroId("hero_player"),
+            name = "Player",
+            factionId = wu,
+            provinceId = ProvinceId("prov_other"),
+            gender = HeroGender.MALE,
+            age = 28,
+        )
+
+        // 10 NPCs sharing ONE province with diverse roles, traits, factions, and a Blood Feud.
+        val sunCe = HeroSnapshot(
+            HeroId("wu_sunce"), "Sun Ce", wu, cityA, prov,
+            gender = HeroGender.MALE, age = 24,
+            stats = HeroStats(leadership = 92, valor = 95, charm = 90),
+            traits = listOf("LikeWine", "LikeForce", "Proud", "HotTempered"),
+            nativeSocial = NativeSocialSnapshot(
+                outgoingLevels = mapOf(HeroId("lb_huangzu") to NativeRelationLevel(RelationLevel.BLOOD_FEUD)),
+                specialRelations = mapOf(HeroId("wu_zhouyu") to SpecialRelationType.SWORN_BOND),
+            ),
+        )
+        val zhouYu = HeroSnapshot(
+            HeroId("wu_zhouyu"), "Zhou Yu", wu, cityA, prov,
+            gender = HeroGender.MALE, age = 24,
+            stats = HeroStats(leadership = 96, intelligence = 95, charm = 94),
+            traits = listOf("LikeWine", "LikeBook", "Appreciate"),
+            nativeSocial = NativeSocialSnapshot(
+                specialRelations = mapOf(HeroId("wu_sunce") to SpecialRelationType.SWORN_BOND),
+            ),
+        )
+        val huangZu = HeroSnapshot(
+            HeroId("lb_huangzu"), "Huang Zu", liuBiao, cityB, prov,
+            gender = HeroGender.MALE, age = 45,
+            stats = HeroStats(leadership = 74, valor = 72),
+            traits = listOf("Proud", "CautiousFriends"),
+            nativeSocial = NativeSocialSnapshot(
+                outgoingLevels = mapOf(HeroId("wu_sunce") to NativeRelationLevel(RelationLevel.BLOOD_FEUD)),
+            ),
+        )
+        val luSu = HeroSnapshot(
+            HeroId("wu_lusu"), "Lu Su", wu, cityA, prov,
+            gender = HeroGender.MALE, age = 27, isCivil = true,
+            stats = HeroStats(leadership = 80, intelligence = 92, politics = 94),
+            traits = listOf("LikeFriends", "LikeBook", "Sincere", "Calm"),
+        )
+        val zhangZhao = HeroSnapshot(
+            HeroId("wu_zhangzhao"), "Zhang Zhao", wu, cityA, prov,
+            gender = HeroGender.MALE, age = 40, isCivil = true,
+            stats = HeroStats(intelligence = 86, politics = 96),
+            traits = listOf("LikeBook", "Persistent", "Calm"),
+        )
+        val taishiCi = HeroSnapshot(
+            HeroId("wu_taishici"), "Taishi Ci", wu, cityA, prov,
+            gender = HeroGender.MALE, age = 29,
+            stats = HeroStats(leadership = 85, valor = 93),
+            traits = listOf("LikeForce", "LikeWeapon", "LikeFriends"),
+        )
+        val ganNing = HeroSnapshot(
+            HeroId("wu_ganning"), "Gan Ning", wu, cityB, prov,
+            gender = HeroGender.MALE, age = 26,
+            stats = HeroStats(leadership = 86, valor = 94),
+            traits = listOf("LikeWine", "LikeForce", "HotTempered"),
+        )
+        val lingTong = HeroSnapshot(
+            HeroId("wu_lingtong"), "Ling Tong", wu, cityB, prov,
+            gender = HeroGender.MALE, age = 22,
+            stats = HeroStats(leadership = 82, valor = 89),
+            traits = listOf("LikeWeapon", "Proud"),
+            nativeSocial = NativeSocialSnapshot(
+                // Historical grudge: Ling Tong starts Antagonistic (-3) toward Gan Ning.
+                outgoingLevels = mapOf(HeroId("wu_ganning") to NativeRelationLevel(RelationLevel.ANTAGONISTIC)),
+            ),
+        )
+        val daQiao = HeroSnapshot(
+            HeroId("wu_daqiao"), "Da Qiao", wu, cityA, prov,
+            gender = HeroGender.FEMALE, age = 21,
+            stats = HeroStats(charm = 95, politics = 74),
+            traits = listOf("LikeBook", "Gentle"),
+            nativeSocial = NativeSocialSnapshot(
+                specialRelations = mapOf(HeroId("wu_sunce") to SpecialRelationType.SPOUSE),
+            ),
+        )
+        val xiaoQiao = HeroSnapshot(
+            HeroId("wu_xiaoqiao"), "Xiao Qiao", wu, cityA, prov,
+            gender = HeroGender.FEMALE, age = 20,
+            stats = HeroStats(charm = 95, intelligence = 76),
+            traits = listOf("LikeBook", "Gentle"),
+            nativeSocial = NativeSocialSnapshot(
+                specialRelations = mapOf(HeroId("wu_zhouyu") to SpecialRelationType.SPOUSE),
+            ),
+        )
+
+        var roster = listOf(player, sunCe, zhouYu, huangZu, luSu, zhangZhao, taishiCi, ganNing, lingTong, daQiao, xiaoQiao)
+        var seq = 0
+        val coordinator = SocialDayTickCoordinator(
+            seeder = HistoricalRelationSeeder(),
+            daily = DailySocialProcessor(random = Random(108), nextCommandId = { CommandId("cmd-${++seq}") }),
+            decay = MonthlyDecayProcessor(nextCommandId = { CommandId("cmd-${++seq}") }),
+            milestones = MonthlyMajorEventsProcessor(random = Random(108), nextCommandId = { CommandId("cmd-${++seq}") }),
+        )
+
+        val settings = SocialSettings()
+        val bonds = linkedMapOf<HeroPair, Relationship>()
+        var baselines = emptyList<io.github.hvtklab.heroai.server.infra.database.entity.NativeOutgoingBaselineEntity>()
+        var clock = SocialClock(lastSocialGameDay = 0, lastDecayMonthIndex = GameDate(195, 1, 1).inWholeMonths, historicalSeeded = false)
+
+        val pairVisitCounts = mutableMapOf<HeroPair, Int>()
+        val templateKeys = mutableSetOf<String>()
+        var liveRiseTriggered = false
+        var liveDropTriggered = false
+
+        val startDay = GameDate(195, 1, 1).gameDay
+        for (offset in 0..(372 * 3) step 5) {
+            val d = startDay + offset
+            val zeroBased = d - 1
+            val date = GameDate(zeroBased / 372, (zeroBased % 372) / 31 + 1, zeroBased % 31 + 1)
+
+            // Mid-campaign native events at year 2:
+            // 1) Story event reconciles Ling Tong -> Gan Ning from ANTAGONISTIC (-3) to FRIEND (+2).
+            // 2) Execution creates a fresh BLOOD_FEUD (-6) from Taishi Ci -> Huang Zu.
+            if (offset == 370) {
+                roster = roster.map { h ->
+                    when (h.heroId) {
+                        lingTong.heroId -> h.copy(
+                            nativeSocial = NativeSocialSnapshot(
+                                outgoingLevels = mapOf(ganNing.heroId to NativeRelationLevel(RelationLevel.FRIEND)),
+                            ),
+                        )
+                        taishiCi.heroId -> h.copy(
+                            nativeSocial = NativeSocialSnapshot(
+                                outgoingLevels = mapOf(huangZu.heroId to NativeRelationLevel(RelationLevel.BLOOD_FEUD)),
+                            ),
+                        )
+                        else -> h
+                    }
+                }
+            }
+
+            // Bidirectional live native outgoing reconcile runs before daily social tick.
+            val outgoingDiff = io.github.hvtklab.heroai.server.service.NativeOutgoingReconciler.reconcile(
+                campaignKey = "sim",
+                playerHeroId = player.heroId,
+                gameDay = d,
+                heroes = roster,
+                deceasedHeroIds = emptySet(),
+                existingRelationships = bonds,
+                existingBaselines = baselines,
+            )
+            outgoingDiff.updatedRelationships.forEach { bonds[it.pair] = it }
+            if (outgoingDiff.updatedBaselines.isNotEmpty()) {
+                val merged = baselines.associateByTo(linkedMapOf()) { it.ownerId to it.partnerId }
+                outgoingDiff.updatedBaselines.forEach { merged[it.ownerId to it.partnerId] = it }
+                baselines = merged.values.toList()
+            }
+            if (outgoingDiff.liveRises > 0) liveRiseTriggered = true
+            if (outgoingDiff.liveDrops > 0) liveDropTriggered = true
+            outgoingDiff.memories.forEach { templateKeys += it.content.templateKey }
+
+            val tick = coordinator.plan(DayTickEvent(date, roster, deceasedHeroIds = emptySet()), clock, settings)
+            val diff = tick.process(
+                player = player.heroId,
+                existing = bonds,
+                pendingMetricPairs = emptySet(),
+                activeChoices = emptyList(),
+            )
+            for (change in diff.changes) {
+                when (change) {
+                    is SocialChange.Bonds -> change.updatedRelationships.forEach { bonds[it.pair] = it }
+                    is SocialChange.Journal -> {
+                        templateKeys += change.memory.content.templateKey
+                        if (change.memory.participantIds.size == 2 &&
+                            (change.memory.primaryReasonCode == MemoryReasonCode.SOCIAL_INTERACTION ||
+                                change.memory.primaryReasonCode == MemoryReasonCode.SOCIAL_CONFLICT ||
+                                change.memory.primaryReasonCode == MemoryReasonCode.FRIENDSHIP_PROMOTED ||
+                                change.memory.primaryReasonCode == MemoryReasonCode.HOSTILITY_ESCALATED ||
+                                change.memory.primaryReasonCode == MemoryReasonCode.HOSTILITY_EASED)
+                        ) {
+                            val p = HeroPair.of(change.memory.participantIds[0], change.memory.participantIds[1])
+                            pairVisitCounts[p] = (pairVisitCounts[p] ?: 0) + 1
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            clock = SocialClock(diff.nextSocialGameDay, diff.nextDecayMonthIndex, diff.historicalSeeded)
+        }
+
+        // 1. Blood Feud (Sun Ce <-> Huang Zu) remains deeply hostile and meets very rarely in a crowded province.
+        val feudPair = HeroPair.of(sunCe.heroId, huangZu.heroId)
+        val feudRel = bonds.getValue(feudPair)
+        assertTrue(feudRel.stanceOf(sunCe.heroId).total <= -700, "Sun Ce blood feud should stay severe (got ${feudRel.stanceOf(sunCe.heroId).total})")
+        assertTrue((pairVisitCounts[feudPair] ?: 0) <= 3, "Blood feud pair should rarely meet (met ${pairVisitCounts[feudPair]} times)")
+
+        // 2. Crowded province spreads interactions broadly (no single married/sworn pair monopolizes all slots).
+        val totalVisits = pairVisitCounts.values.sum()
+        val maxSinglePairShare = (pairVisitCounts.values.maxOrNull() ?: 0).toDouble() / maxOf(1, totalVisits)
+        assertTrue(pairVisitCounts.size >= 15, "Expected broad social network across 10 NPCs (got ${pairVisitCounts.size} pairs)")
+        assertTrue(maxSinglePairShare < 0.25, "No single pair should monopolize >25% of province visits (max share=$maxSinglePairShare)")
+
+        // 3. Contextual journal templates show genuine variety (not just generic harmony/conflict).
+        val contextualKeys = templateKeys.filter {
+            it.startsWith("journal.harmony.") || it.startsWith("journal.conflict.") || it == "journal.asymmetric_snub"
+        }
+        assertTrue(contextualKeys.size >= 4, "Expected at least 4 distinct contextual journal templates (got $contextualKeys)")
+
+        // 4. Mid-campaign bidirectional native events synced cleanly (both rise and drop).
+        assertTrue(liveRiseTriggered, "Expected Ling Tong -> Gan Ning native rise to sync")
+        assertTrue(liveDropTriggered, "Expected Taishi Ci -> Huang Zu native Blood Feud drop to sync")
+        val taishiFeud = bonds.getValue(HeroPair.of(taishiCi.heroId, huangZu.heroId))
+        assertTrue(taishiFeud.stanceOf(taishiCi.heroId).isHostile, "Taishi Ci should become hostile toward Huang Zu after native drop")
+        val lingGan = bonds.getValue(HeroPair.of(lingTong.heroId, ganNing.heroId))
+        assertTrue(lingGan.stanceOf(lingTong.heroId).total >= 300, "Ling Tong should be reconciled with Gan Ning after native rise")
     }
 }

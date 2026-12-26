@@ -112,18 +112,23 @@ class DailySocialConflictTest {
             processor.computeArgueChance(proudA, hotB, neutralRel, totalCompat = 15),
         )
 
-        // Rival (+15%) + proud (+4%) + hotTempered (+4%) + low compat (-10 -> base 26%) = 49%
+        // Deep rival (-3 Antagonistic -> +25%) + proud (+4%) + hotTempered (+4%) + low compat (-10 -> base 26%) = 59%
         val rivalRel = Relationship(pair = pair, metrics = RelationMetrics(favor = -350))
         assertEquals(
-            49,
+            59,
             processor.computeArgueChance(proudA, hotB, rivalRel, totalCompat = -10),
         )
 
-        // Rival (+15%) + very low compat (-20 -> base 46%) -> clamped at 50% cap
+        // Deep rival (-3 Antagonistic) + very low compat (-20 -> base 46%) -> clamped at 65% cap
         assertEquals(
-            50,
+            65,
             processor.computeArgueChance(proudA, hotB, rivalRel, totalCompat = -20),
         )
+
+        // Blood feud (-6) + very low compat (-20) -> clamped at 80% cap, while non-hostile caps at 50%
+        val bloodFeudRel = Relationship(pair = pair, metrics = RelationMetrics(favor = -950))
+        assertEquals(80, processor.computeArgueChance(proudA, hotB, bloodFeudRel, totalCompat = -20))
+        assertEquals(50, processor.computeArgueChance(proudA, hotB, neutralRel, totalCompat = -25))
     }
 
     @Test

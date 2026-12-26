@@ -37,6 +37,7 @@ import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStor
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
@@ -91,6 +92,7 @@ class EventIngestionService(
     private val socialSettingsStore: SocialSettingsStore? = null,
     private val playerCrushDao: PlayerCrushDao? = null,
     private val specialRelationDao: SpecialRelationDao? = null,
+    private val nativeOutgoingBaselineDao: NativeOutgoingBaselineDao? = null,
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
@@ -313,21 +315,30 @@ class EventIngestionService(
         val clock = SocialClock(campaign.lastSocialGameDay, campaign.lastDecayMonthIndex, campaign.historicalSeeded)
         val tick = socialDays.plan(event, clock, socialSettingsStore?.current())
         val key = campaign.campaignKey
-        val existing = if (tick.needsAllBonds || tick.hasRoster) {
-            relationshipDao.findActiveByCampaign(key, participant = if (tick.needsAllBonds) null else playerHeroId.value)
+        val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && nativeOutgoingBaselineDao != null)
+        val existing = if (loadAllBonds || tick.hasRoster) {
+            relationshipDao.findActiveByCampaign(key, participant = if (loadAllBonds) null else playerHeroId.value)
                 .associate { entity ->
                     val pair = HeroPair(HeroId(entity.heroAId), HeroId(entity.heroBId))
                     pair to entity.toRelationship(pair)
                 }
         } else emptyMap()
-        val unackedCommands = if (tick.hasRoster) {
-            pendingCommandDao.findUnacked(key).mapNotNull { decodeStoredCommand(it.payloadJson) }
+        val unackedEntities = if (tick.hasRoster) {
+            pendingCommandDao.findUnacked(key)
         } else emptyList()
+        val unackedCommands = unackedEntities.mapNotNull { decodeStoredCommand(it.payloadJson) }
         val pendingMetricPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
             (it as? AdjustRelationMetricsCommand)?.pair
         }
         val pendingBondPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
             (it as? SetRelationCommand)?.pair
+        }
+        val freshPendingBondPairs = unackedEntities.mapNotNullTo(hashSetOf()) { entity ->
+            if (gameDay - entity.gameDay <= 1) {
+                (decodeStoredCommand(entity.payloadJson) as? SetRelationCommand)?.pair
+            } else {
+                null
+            }
         }
         val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
@@ -338,12 +349,15 @@ class EventIngestionService(
         val existingSpecialRows = if (tick.hasRoster && specialRelationDao != null) {
             specialRelationDao.findAllByCampaign(key)
         } else emptyList()
+        val existingBaselines = if (tick.hasRoster && nativeOutgoingBaselineDao != null) {
+            nativeOutgoingBaselineDao.findActiveByCampaign(key)
+        } else emptyList()
         val afterLoadNs = nanoTime()
-        if (tick.needsAllBonds || tick.hasRoster) {
+        if (loadAllBonds || tick.hasRoster) {
             rawEvent.reconcileNativeSocialShadow(
                 playerId = playerHeroId,
                 existing = existing,
-                includesNpcPairs = tick.needsAllBonds,
+                includesNpcPairs = loadAllBonds,
                 report = { audits.add(it) },
             )
         }
@@ -356,13 +370,55 @@ class EventIngestionService(
                 heroes = rawEvent.heroes,
                 existingRows = existingSpecialRows,
                 pendingBondPairs = pendingBondPairs,
+                deceasedHeroIds = rawEvent.deceasedHeroIds,
             )
             applySpecialRelationDiff(specialDiff)
         }
 
+        val workingExisting = if (tick.hasRoster && nativeOutgoingBaselineDao != null) {
+            val outgoingDiff = NativeOutgoingReconciler.reconcile(
+                campaignKey = key,
+                playerHeroId = playerHeroId,
+                gameDay = gameDay,
+                heroes = rawEvent.heroes,
+                deceasedHeroIds = rawEvent.deceasedHeroIds,
+                existingRelationships = existing,
+                existingBaselines = existingBaselines,
+                freshPendingBondPairs = freshPendingBondPairs,
+            )
+            if (outgoingDiff.updatedRelationships.isNotEmpty()) {
+                relationshipDao.upsertAll(outgoingDiff.updatedRelationships.map { it.toEntity(key, gameDay) })
+            }
+            if (outgoingDiff.updatedBaselines.isNotEmpty()) {
+                nativeOutgoingBaselineDao.upsertAll(outgoingDiff.updatedBaselines)
+            }
+            for (memory in outgoingDiff.memories) {
+                insertMemory(
+                    campaignKey = key,
+                    gameDay = gameDay,
+                    source = MemorySource.GAME_NATIVE,
+                    category = memory.category,
+                    cityId = memory.cityId?.value,
+                    content = memory.content,
+                    participantIds = memory.participantIds,
+                    primaryCandidate = playerHeroId,
+                    primaryReasonCode = memory.primaryReasonCode,
+                    reasonDetails = memory.reasonDetails,
+                )
+            }
+            outgoingDiff.summaryLine(gameDay)?.let { audits.add(it) }
+            if (outgoingDiff.updatedRelationships.isEmpty()) {
+                existing
+            } else {
+                existing + outgoingDiff.updatedRelationships.associateBy { it.pair }
+            }
+        } else {
+            existing
+        }
+
         val diff = tick.process(
             player = playerHeroId,
-            existing = existing,
+            existing = workingExisting,
             pendingMetricPairs = pendingMetricPairs,
             activeChoices = activeChoices,
             markedCrushes = markedCrushes,
