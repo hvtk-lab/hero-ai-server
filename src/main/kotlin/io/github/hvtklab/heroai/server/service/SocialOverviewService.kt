@@ -13,13 +13,17 @@ import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushesDto
 import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
 import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
+import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
+import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
+import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
@@ -34,6 +38,7 @@ class SocialOverviewService(
     private val memoryDao: MemoryDao,
     private val transactionRunner: TransactionRunner,
     private val playerCrushDao: PlayerCrushDao? = null,
+    private val specialRelationDao: SpecialRelationDao? = null,
     private val log: Logger = DiagLog.session,
 ) {
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
@@ -49,21 +54,52 @@ class SocialOverviewService(
         )
     }
 
-    suspend fun journal(campaignKey: String, epoch: Long, heroId: HeroId?, participantIds: List<String>? = null): SocialOverviewDto =
+    companion object {
+        const val DEFAULT_JOURNAL_LIMIT = 50
+        const val MAX_JOURNAL_LIMIT = 500
+    }
+
+    suspend fun journal(
+        campaignKey: String,
+        epoch: Long,
+        heroId: HeroId?,
+        participantIds: List<String>? = null,
+        limit: Int = DEFAULT_JOURNAL_LIMIT,
+        category: MemoryCategory? = null,
+    ): SocialOverviewDto =
         transactionRunner.inTransaction {
             val (session, status) = requireActiveSession(campaignKey, epoch)
             val playerId = status.activeCampaign?.playerId
             val names = session.latestRosterJson?.let { ContractJson.decodeFromString<Map<String, String>>(it) }.orEmpty()
             val relationships = if (heroId != null) {
+                val directedRoles = resolveDirectedRoles(campaignKey, heroId.value)
                 relationshipDao.findActiveByHero(campaignKey, heroId.value)
                     .sortedWith(lookupOrder(heroId, playerId))
-                    .map { it.toDto(names, viewerHeroId = heroId.value) }
+                    .map { it.toDto(names, viewerHeroId = heroId.value, directedRoles = directedRoles) }
             } else emptyList()
+            val effectiveLimit = limit.coerceIn(1, MAX_JOURNAL_LIMIT)
             val events = when {
                 participantIds != null -> if (participantIds.isEmpty()) emptyList()
-                    else memoryDao.findRecentSocialByParticipants(campaignKey, participantIds.distinct(), limit = 50)
-                heroId != null -> memoryDao.findRecentSocialByParticipants(campaignKey, listOf(heroId.value), limit = 50)
-                else -> memoryDao.findRecentSocial(campaignKey, limit = 50)
+                    else if (category != null) {
+                        memoryDao.findRecentSocialByParticipantsAndCategory(
+                            campaignKey,
+                            participantIds.distinct(),
+                            category,
+                            effectiveLimit,
+                        )
+                    } else {
+                        memoryDao.findRecentSocialByParticipants(campaignKey, participantIds.distinct(), effectiveLimit)
+                    }
+                heroId != null -> if (category != null) {
+                    memoryDao.findRecentSocialByParticipantsAndCategory(campaignKey, listOf(heroId.value), category, effectiveLimit)
+                } else {
+                    memoryDao.findRecentSocialByParticipants(campaignKey, listOf(heroId.value), effectiveLimit)
+                }
+                else -> if (category != null) {
+                    memoryDao.findRecentSocialByCategory(campaignKey, category, effectiveLimit)
+                } else {
+                    memoryDao.findRecentSocial(campaignKey, effectiveLimit)
+                }
             }
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             val isCrush = heroId != null && heroId.value in crushHeroIds
@@ -132,7 +168,9 @@ class SocialOverviewService(
             }
         }
             .thenByDescending { entity ->
-                if (entity.heroBId == selectedHeroId.value) entity.totalRelationPointsBToA else entity.totalRelationPoints
+                kotlin.math.abs(
+                    if (entity.heroBId == selectedHeroId.value) entity.totalRelationPointsBToA else entity.totalRelationPoints,
+                )
             }
             .thenBy { it.heroAId }
             .thenBy { it.heroBId }
@@ -171,11 +209,33 @@ class SocialOverviewService(
         return if (primaryCode == null) parsed else parsed.filter { it.code != primaryCode }
     }
 
+    private suspend fun resolveDirectedRoles(campaignKey: String, viewerHeroId: String): Map<String, SpecialRelationType> {
+        val dao = specialRelationDao ?: return emptyMap()
+        val rows = dao.findByOwner(campaignKey, viewerHeroId)
+        if (rows.isEmpty()) return emptyMap()
+        val result = HashMap<String, SpecialRelationType>(rows.size)
+        // Blood kinship remains true even if a parent/sibling is deceased (ENDED), while active bonds take precedence.
+        for (row in rows) {
+            if (row.role.isBloodRelative) {
+                result[row.partnerId] = row.role
+            }
+        }
+        for (row in rows) {
+            if (row.status == SpecialRelationStatus.ACTIVE) {
+                result[row.partnerId] = row.role
+            }
+        }
+        return result
+    }
+
     private fun RelationshipEntity.toDto(
         names: Map<String, String>,
         viewerHeroId: String? = null,
+        directedRoles: Map<String, SpecialRelationType> = emptyMap(),
     ): SocialRelationshipDto {
         val useBToA = viewerHeroId != null && viewerHeroId == heroBId
+        val partnerId = if (useBToA) heroAId else heroBId
+        val resolvedRole = if (viewerHeroId != null) directedRoles[partnerId] ?: specialRole else specialRole
         val selectedMetrics = if (useBToA) {
             RelationMetrics(favorBToA, respectBToA, gratitudeBToA, approvalBToA)
         } else {
@@ -186,9 +246,9 @@ class SocialOverviewService(
             heroA = HeroRef(HeroId(heroAId), names[heroAId] ?: heroAId),
             heroB = HeroRef(HeroId(heroBId), names[heroBId] ?: heroBId),
             metrics = selectedMetrics,
-            specialRole = specialRole,
+            specialRole = resolvedRole,
             relationStage = selectedStage,
-            relationLevel = FriendshipStages.levelForPoints(selectedMetrics.total, selectedStage, specialRole),
+            relationLevel = FriendshipStages.levelForPoints(selectedMetrics.total, selectedStage, resolvedRole),
         )
     }
 }

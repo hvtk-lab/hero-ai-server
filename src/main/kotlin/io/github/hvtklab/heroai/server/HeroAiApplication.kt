@@ -62,7 +62,7 @@ fun main(args: Array<String>) {
     )
     val socialOverviewService = SocialOverviewService(
         sessionService, database.bridgeSessionDao(), database.relationshipDao(), database.memoryDao(), transactionRunner,
-        database.playerCrushDao(),
+        database.playerCrushDao(), database.specialRelationDao(),
     )
     val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
         heroAiModule(

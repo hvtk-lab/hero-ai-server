@@ -2,6 +2,7 @@ package io.github.hvtklab.heroai.server.api.route
 
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.social.crush.BridgeSetCrushRequest
+import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.logging.DiagLog
@@ -22,11 +23,13 @@ fun Route.socialRoutes(service: SocialOverviewService) {
     get("/api/v1/social/journal") {
         val (campaignKey, epoch) = call.requireSessionQuery() ?: return@get
         val heroId = call.request.queryParameters["heroId"]?.takeIf { it.isNotBlank() }?.let(::HeroId)
-        call.bridgeRoute { call.respond(service.journal(campaignKey, epoch, heroId)) }
+        val (limit, category) = call.parseJournalFilter() ?: return@get
+        call.bridgeRoute { call.respond(service.journal(campaignKey, epoch, heroId, limit = limit, category = category)) }
     }
 
     post("/api/v1/social/journal") {
         val (campaignKey, epoch) = call.requireSessionQuery() ?: return@post
+        val (limit, category) = call.parseJournalFilter() ?: return@post
         val participantIds = call.receive<List<String>>()
         if (participantIds.size > 10_000 || participantIds.any { it.isBlank() }) {
             DiagLog.session.warn(
@@ -40,7 +43,7 @@ fun Route.socialRoutes(service: SocialOverviewService) {
             call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_participant_ids"))
             return@post
         }
-        call.bridgeRoute { call.respond(service.journal(campaignKey, epoch, null, participantIds)) }
+        call.bridgeRoute { call.respond(service.journal(campaignKey, epoch, null, participantIds, limit = limit, category = category)) }
     }
 
     get("/api/v1/social/crushes") {
@@ -82,6 +85,29 @@ private suspend fun ApplicationCall.requireSessionQuery(): Pair<String, Long>? {
         return null
     }
     return campaignKey to epoch
+}
+
+private suspend fun ApplicationCall.parseJournalFilter(): Pair<Int, MemoryCategory?>? {
+    val query = request.queryParameters
+    val rawLimit = query["limit"]
+    val limit = if (rawLimit.isNullOrBlank()) {
+        SocialOverviewService.DEFAULT_JOURNAL_LIMIT
+    } else {
+        rawLimit.toIntOrNull()?.takeIf { it > 0 } ?: run {
+            respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_limit"))
+            return null
+        }
+    }
+    val rawCategory = query["category"]
+    val category = if (rawCategory.isNullOrBlank()) {
+        null
+    } else {
+        MemoryCategory.entries.firstOrNull { it.name.equals(rawCategory.trim(), ignoreCase = true) } ?: run {
+            respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_category"))
+            return null
+        }
+    }
+    return limit to category
 }
 
 fun Route.socialSettingsRoutes(settingsStore: SocialSettingsStore) {
