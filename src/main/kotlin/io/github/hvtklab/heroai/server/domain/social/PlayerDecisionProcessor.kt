@@ -5,6 +5,7 @@ import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalDecisionHandler
 import io.github.hvtklab.heroai.server.domain.social.feature.rivalry.LoveRivalDecisionHandler
+import io.github.hvtklab.heroai.server.domain.social.model.KinshipGraph
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.PlayerDecisionResult
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
@@ -37,6 +38,7 @@ class PlayerDecisionProcessor(
         gameDay: Int,
         monthIndex: Int,
         liveHeroIds: Set<HeroId>? = null,
+        kinshipGraph: KinshipGraph = KinshipGraph.EMPTY,
     ): PlayerDecisionResult = when (context) {
         is PendingChoiceContext.Proposal -> {
             if (choiceIndex !in 0..1) {
@@ -50,6 +52,7 @@ class PlayerDecisionProcessor(
                     gameDay = gameDay,
                     monthIndex = monthIndex,
                     liveHeroIds = liveHeroIds,
+                    kinshipGraph = kinshipGraph,
                 )
             }
         }

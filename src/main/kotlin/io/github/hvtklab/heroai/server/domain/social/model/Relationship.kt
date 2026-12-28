@@ -7,6 +7,7 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 
@@ -90,7 +91,9 @@ data class Relationship(
         get() = aToB.isHostile && bToA.isHostile
 
     val isBloodRelative: Boolean
-        get() = specialRole?.isBloodRelative == true
+        get() = specialRole?.isBloodRelative == true ||
+            aToB.stage.path == RelationPath.BLOOD_RELATION ||
+            bToA.stage.path == RelationPath.BLOOD_RELATION
 
     val isRomantic: Boolean
         get() = specialRole?.isRomantic == true

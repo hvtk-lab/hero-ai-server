@@ -11,7 +11,9 @@ import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.compatibility.CompatibilityCalculator
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MilestoneEligibility
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
+import io.github.hvtklab.heroai.server.domain.social.model.KinshipGraph
 import io.github.hvtklab.heroai.server.domain.social.model.MonthlyRound
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
@@ -32,10 +34,10 @@ internal object LoveRivalEvaluator {
     ): Outcome = with(round) {
         val playerHero = round.playerHero ?: return Outcome.NO_RIVAL
         val rivalAndCrush = when {
-            isPlayerSharedCrush(target, playerHero, working, markedCrushes) ->
+            isPlayerSharedCrush(target, playerHero, working, markedCrushes, kinshipGraph) ->
                 suitor to target
 
-            isPlayerSharedCrush(suitor, playerHero, working, markedCrushes) ->
+            isPlayerSharedCrush(suitor, playerHero, working, markedCrushes, kinshipGraph) ->
                 target to suitor
 
             else -> null
@@ -241,7 +243,19 @@ internal object LoveRivalEvaluator {
         playerHero: HeroSnapshot,
         relationships: Map<HeroPair, Relationship>,
         markedCrushes: Set<HeroId>,
+        kinshipGraph: KinshipGraph,
     ): Boolean {
+        val pair = HeroPair.of(playerHero.heroId, target.heroId)
+        val playerRel = relationships[pair]
+        if (MilestoneEligibility.areBloodRelatives(playerHero, target, playerRel?.specialRole, playerRel, playerHero.heroId, kinshipGraph)) {
+            return false
+        }
+        if (playerRel?.specialRole == SpecialRelationType.SWORN_BOND ||
+            playerRel?.specialRole == SpecialRelationType.SPOUSE ||
+            MilestoneEligibility.areAlreadyNativeSwornOrSpouse(playerHero, target, playerHero.heroId)
+        ) {
+            return false
+        }
         if (target.heroId in markedCrushes || target.isPlayerCrush) return true
         if (playerHero.gender == HeroGender.UNKNOWN ||
             target.gender == HeroGender.UNKNOWN ||
@@ -259,8 +273,7 @@ internal object LoveRivalEvaluator {
         ) {
             return true
         }
-        val pair = HeroPair.of(playerHero.heroId, target.heroId)
-        return (relationships[pair]?.metrics?.total ?: 0) >= BondRules.CONFESSION_MIN_POINTS
+        return (playerRel?.metrics?.total ?: 0) >= BondRules.CONFESSION_MIN_POINTS
     }
 
 }

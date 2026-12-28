@@ -2,6 +2,7 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.RevokeRelationCommand
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
@@ -29,7 +30,9 @@ import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayP
 import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.DirectedKinshipEdge
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
+import io.github.hvtklab.heroai.server.domain.social.model.KinshipGraph
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
@@ -187,6 +190,7 @@ class EventIngestionService(
 
             val playerHeroId = HeroId(campaign.playerId)
             var latestRosterJson = session?.latestRosterJson
+            var latestClansJson = session?.latestClansJson
 
             for (event in request.events) {
                 when (event) {
@@ -198,9 +202,15 @@ class EventIngestionService(
                     is DayTickEvent -> {
                         if (session != null && event.heroes.isNotEmpty()) {
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
+                            val clanMap = event.heroes.mapNotNull { h ->
+                                h.clanIds?.takeIf { it.isNotEmpty() }?.let { h.heroId.value to it }
+                            }.toMap()
+                            if (clanMap.isNotEmpty()) {
+                                latestClansJson = ContractJson.encodeToString(clanMap)
+                            }
                         }
                         val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
-                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits)
+                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, latestClansJson, audits)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -208,7 +218,7 @@ class EventIngestionService(
 
                     is PlayerDecisionEvent -> {
                         event.date?.let { campaign = advanceTimeline(campaign, it) }
-                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event)
+                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event, latestClansJson)
                     }
                 }
             }
@@ -219,6 +229,7 @@ class EventIngestionService(
                     processedEvents = request.events.size,
                     queuedCommands = queuedInBatch,
                     latestRosterJson = latestRosterJson,
+                    latestClansJson = latestClansJson,
                 ))
             }
             EventIngestionResult.Accepted(
@@ -317,6 +328,7 @@ class EventIngestionService(
         playerHeroId: HeroId,
         event: DayTickEvent,
         rawEvent: DayTickEvent,
+        latestClansJson: String?,
         audits: MutableList<String>,
     ): DayTickOutcome {
         val tickStartNs = nanoTime()
@@ -340,7 +352,11 @@ class EventIngestionService(
             (it as? AdjustRelationMetricsCommand)?.pair
         }
         val pendingBondPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
-            (it as? SetRelationCommand)?.pair
+            when (it) {
+                is SetRelationCommand -> it.pair
+                is RevokeRelationCommand -> it.pair
+                else -> null
+            }
         }
         val freshPendingBondPairs = unackedEntities.mapNotNullTo(hashSetOf()) { entity ->
             if (gameDay - entity.gameDay <= 1) {
@@ -371,6 +387,19 @@ class EventIngestionService(
             )
         }
 
+        val persistedClans = decodeClansMap(latestClansJson)
+        val initialKinshipEdges = existingSpecialRows.toKinshipEdges()
+        val preReconcileKinshipGraph = if (tick.hasRoster) {
+            KinshipGraph.build(
+                heroes = rawEvent.heroes,
+                persistedEdges = initialKinshipEdges,
+                relationships = existing.values,
+                persistedClans = persistedClans,
+            )
+        } else {
+            KinshipGraph.EMPTY
+        }
+
         val specialDiff = if (tick.hasRoster && specialRelationDao != null) {
             SpecialRelationReconciler.reconcile(
                 campaignKey = key,
@@ -380,6 +409,7 @@ class EventIngestionService(
                 existingRows = existingSpecialRows,
                 pendingBondPairs = pendingBondPairs,
                 deceasedHeroIds = rawEvent.deceasedHeroIds,
+                kinshipGraph = preReconcileKinshipGraph,
             ).also { diff ->
                 applySpecialRelationDiff(diff)
                 for (memory in diff.memories) {
@@ -447,20 +477,74 @@ class EventIngestionService(
             existing
         }
 
-        // Remove any stale player crush marks once a hero has a blood or active special relation with the player.
-        // TODO(post-#27): Once pre-v1.3 saves are retired, the sweep over legacy marks can be simplified to
-        // event-time clearing when a bond is formed (keep SocialOverviewService.setCrush guard permanently).
+        val effectiveSpecialRows = if (tick.hasRoster && specialRelationDao != null) {
+            val endedIds = specialDiff.endings.mapTo(hashSetOf()) { it.id }
+            existingSpecialRows.filter { !it.isReverted && it.id !in endedIds } + specialDiff.inserts
+        } else {
+            existingSpecialRows.filter { !it.isReverted }
+        }
+        val persistedKinshipEdges = (existingSpecialRows + specialDiff.inserts).toKinshipEdges()
+        val kinshipGraph = if (tick.hasRoster) {
+            KinshipGraph.build(
+                heroes = rawEvent.heroes,
+                persistedEdges = persistedKinshipEdges,
+                relationships = workingExisting.values,
+                persistedClans = persistedClans,
+            )
+        } else {
+            KinshipGraph.EMPTY
+        }
+
+        val kinshipReconcileDiff = if (tick.hasRoster) {
+            KinshipBondReconciler.reconcile(
+                gameDay = gameDay,
+                heroes = rawEvent.heroes,
+                relationships = workingExisting,
+                activeSpecialRows = effectiveSpecialRows,
+                kinshipGraph = kinshipGraph,
+                pendingBondPairs = pendingBondPairs,
+                nextCommandId = nextCommandId,
+            )
+        } else {
+            KinshipReconcileDiff()
+        }
+        var queuedFromKinshipReconcile = 0
+        val reconciledExisting = if (!kinshipReconcileDiff.isEmpty) {
+            if (kinshipReconcileDiff.endings.isNotEmpty() && specialRelationDao != null) {
+                for (ending in kinshipReconcileDiff.endings) {
+                    specialRelationDao.markEnded(ending.id, ending.endReason, ending.endedDay)
+                }
+            }
+            if (kinshipReconcileDiff.updatedRelationships.isNotEmpty()) {
+                relationshipDao.upsertAll(kinshipReconcileDiff.updatedRelationships.map { it.toEntity(key, gameDay) })
+            }
+            if (kinshipReconcileDiff.commands.isNotEmpty()) {
+                queuedFromKinshipReconcile = enqueueCommands(key, gameDay, kinshipReconcileDiff.commands)
+            }
+            audits.addAll(kinshipReconcileDiff.auditLines)
+            if (kinshipReconcileDiff.updatedRelationships.isEmpty()) {
+                workingExisting
+            } else {
+                workingExisting + kinshipReconcileDiff.updatedRelationships.associateBy { it.pair }
+            }
+        } else {
+            workingExisting
+        }
+
+        // Remove any stale player crush marks once a hero has a blood, kin/clan, or active special relation with the player.
         val effectiveCrushes = if (tick.hasRoster && playerCrushDao != null && markedCrushes.isNotEmpty()) {
             val playerSpecialPartners = buildSet {
-                for (rel in workingExisting.values) {
-                    if (rel.specialRole != null && (rel.pair.heroA == playerHeroId || rel.pair.heroB == playerHeroId)) {
+                for (rel in reconciledExisting.values) {
+                    if ((rel.specialRole != null || rel.isBloodRelative) &&
+                        (rel.pair.heroA == playerHeroId || rel.pair.heroB == playerHeroId)
+                    ) {
                         add(if (rel.pair.heroA == playerHeroId) rel.pair.heroB else rel.pair.heroA)
                     }
                 }
                 if (specialRelationDao != null) {
-                    val endedIds = specialDiff.endings.mapTo(hashSetOf()) { it.id }
-                    val effectiveSpecialRows = existingSpecialRows.filter { !it.isReverted && it.id !in endedIds } + specialDiff.inserts
+                    val kinshipEndedIds = kinshipReconcileDiff.endings.mapTo(hashSetOf()) { it.id }
                     for (row in effectiveSpecialRows) {
+                        if (row.id in kinshipEndedIds) continue
                         if (row.ownerId == playerHeroId.value &&
                             (row.status == SpecialRelationStatus.ACTIVE || row.role.isBloodRelative)
                         ) {
@@ -469,7 +553,9 @@ class EventIngestionService(
                     }
                 }
             }
-            val cleared = markedCrushes.filter { it in playerSpecialPartners }
+            val cleared = markedCrushes.filter { crushId ->
+                crushId in playerSpecialPartners || kinshipGraph.areKinOrSameClan(playerHeroId, crushId)
+            }
             if (cleared.isNotEmpty()) {
                 for (crushId in cleared) {
                     playerCrushDao.delete(key, crushId.value)
@@ -492,15 +578,17 @@ class EventIngestionService(
 
         val diff = tick.process(
             player = playerHeroId,
-            existing = workingExisting,
+            existing = reconciledExisting,
             pendingMetricPairs = pendingMetricPairs,
             activeChoices = activeChoices,
             markedCrushes = effectiveCrushes,
             pendingBondPairs = pendingBondPairs,
             severedPairs = severedPairs,
+            persistedKinshipEdges = persistedKinshipEdges,
+            persistedClans = persistedClans,
         )
         val afterEvalNs = nanoTime()
-        val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
+        val queued = queuedFromKinshipReconcile + persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
         val nextSocialGameDay = diff.nextSocialGameDay
         val nextDecayMonthIndex = diff.nextDecayMonthIndex
         val nextHistoricalSeeded = diff.historicalSeeded
@@ -596,6 +684,7 @@ class EventIngestionService(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: PlayerDecisionEvent,
+        latestClansJson: String? = null,
     ): Int {
         val dao = pendingChoiceDao ?: run {
             log.warn(
@@ -640,10 +729,17 @@ class EventIngestionService(
                 pair to row.toRelationship(pair)
             }
 
-        val liveHeroIds = bridgeSessionDao?.active()
-            ?.takeIf { it.campaignKey == campaign.campaignKey }
+        val activeSession = bridgeSessionDao?.active()?.takeIf { it.campaignKey == campaign.campaignKey }
+        val liveHeroIds = activeSession
             ?.latestRosterJson
             ?.let { ContractJson.decodeFromString<Map<String, String>>(it).keys.mapTo(hashSetOf(), ::HeroId) }
+        val kinshipEdges = specialRelationDao?.findAllByCampaign(campaign.campaignKey).orEmpty().toKinshipEdges()
+        val persistedClans = decodeClansMap(latestClansJson ?: activeSession?.latestClansJson)
+        val kinshipGraph = KinshipGraph.build(
+            persistedEdges = kinshipEdges,
+            relationships = relationships.values,
+            persistedClans = persistedClans,
+        )
 
         val decisionProcessor = socialSettingsStore?.current()?.let(playerDecisionProcessor::withSettings) ?: playerDecisionProcessor
         val result = decisionProcessor.process(
@@ -654,6 +750,7 @@ class EventIngestionService(
             gameDay = gameDay,
             monthIndex = monthIndex,
             liveHeroIds = liveHeroIds,
+            kinshipGraph = kinshipGraph,
         )
         if (!result.resolved) {
             log.warn(
@@ -857,4 +954,22 @@ class EventIngestionService(
         cooldownUntilMonthIndex = cooldownUntilMonthIndex,
         isReverted = false,
     )
+
+    private fun List<io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity>.toKinshipEdges(): List<DirectedKinshipEdge> =
+        mapNotNull { row ->
+            if (row.isReverted) return@mapNotNull null
+            if (!row.role.isBloodRelative && row.role != io.github.hvtklab.heroai.contract.social.model.SpecialRelationType.SPOUSE) {
+                return@mapNotNull null
+            }
+            DirectedKinshipEdge(HeroId(row.ownerId), HeroId(row.partnerId), row.role)
+        }
+
+    private fun decodeClansMap(rawJson: String?): Map<HeroId, Set<String>> {
+        if (rawJson.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            ContractJson.decodeFromString<Map<String, List<String>>>(rawJson)
+                .mapKeys { (id, _) -> HeroId(id) }
+                .mapValues { (_, clans) -> clans.toSet() }
+        }.getOrDefault(emptyMap())
+    }
 }

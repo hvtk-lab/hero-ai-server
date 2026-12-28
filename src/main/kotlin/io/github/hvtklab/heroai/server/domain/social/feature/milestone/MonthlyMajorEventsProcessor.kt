@@ -8,6 +8,8 @@ import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.compatibility.CompatibilityCalculator
 import io.github.hvtklab.heroai.server.domain.social.compatibility.PairCompatibility
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
+import io.github.hvtklab.heroai.server.domain.social.model.DirectedKinshipEdge
+import io.github.hvtklab.heroai.server.domain.social.model.KinshipGraph
 import io.github.hvtklab.heroai.server.domain.social.model.MonthlyMajorEventsResult
 import io.github.hvtklab.heroai.server.domain.social.model.MonthlyRound
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
@@ -46,7 +48,15 @@ class MonthlyMajorEventsProcessor(
         playerBondsSynced: Boolean = false,
         markedCrushes: Set<HeroId> = emptySet(),
         severedPairs: Set<HeroPair> = emptySet(),
+        persistedKinshipEdges: Collection<DirectedKinshipEdge> = emptyList(),
+        persistedClans: Map<HeroId, Set<String>> = emptyMap(),
     ): MonthlyMajorEventsResult {
+        val kinshipGraph = KinshipGraph.build(
+            heroes = event.heroes,
+            persistedEdges = persistedKinshipEdges,
+            relationships = existingRelationships.values,
+            persistedClans = persistedClans,
+        )
         val round = MonthlyRound(
             event,
             existingRelationships,
@@ -56,6 +66,7 @@ class MonthlyMajorEventsProcessor(
             log,
             markedCrushes,
             severedPairs,
+            kinshipGraph,
         )
         val showNpcNotifications = settings?.showNpcMilestoneNotifications ?: true
         val romance = RomanceEligibility(
@@ -88,7 +99,7 @@ class MonthlyMajorEventsProcessor(
             }
             val heroA = round.heroById[rel.pair.heroA] ?: continue
             val heroB = round.heroById[rel.pair.heroB] ?: continue
-            if (MilestoneEligibility.areBloodRelatives(heroA, heroB, rel.specialRole)) continue
+            if (MilestoneEligibility.areBloodRelatives(heroA, heroB, rel.specialRole, rel, playerHeroId, round.kinshipGraph)) continue
             if (MilestoneEligibility.areAlreadyNativeSwornOrSpouse(heroA, heroB, playerHeroId)) continue
             cooldownSkipped++
             val effPts = MilestoneEligibility.effectivePoints(rel, heroA, heroB, playerHeroId)
@@ -135,7 +146,7 @@ class MonthlyMajorEventsProcessor(
                 continue
             }
 
-            if (MilestoneEligibility.areBloodRelatives(heroA, heroB, current.specialRole)) {
+            if (MilestoneEligibility.areBloodRelatives(heroA, heroB, current.specialRole, current, playerHeroId, round.kinshipGraph)) {
                 log.debug(
                     DiagLog.line(
                         "milestone_skipped",

@@ -46,6 +46,9 @@ internal class RomanceEligibility(
         ) {
             return false
         }
+        if (MilestoneEligibility.areBloodRelatives(heroA, heroB, relationship.specialRole, relationship, playerHeroId, kinshipGraph)) {
+            return false
+        }
 
         val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
         val involvesPlayer = playerPartner != null

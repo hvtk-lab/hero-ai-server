@@ -149,6 +149,10 @@ internal class MonthlyRound(
     val log: Logger = DiagLog.social,
     val markedCrushes: Set<HeroId> = emptySet(),
     val severedPairs: Set<HeroPair> = emptySet(),
+    val kinshipGraph: KinshipGraph = KinshipGraph.build(
+        heroes = event.heroes,
+        relationships = existingRelationships.values,
+    ),
 ) {
     val heroes = event.heroes
     val heroById = heroes.associateBy { it.heroId }

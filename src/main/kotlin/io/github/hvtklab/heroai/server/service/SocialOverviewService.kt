@@ -13,11 +13,14 @@ import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushesDto
 import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
 import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
+import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.social.model.DirectedKinshipEdge
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
+import io.github.hvtklab.heroai.server.domain.social.model.KinshipGraph
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
@@ -72,9 +75,17 @@ class SocialOverviewService(
             val names = session.latestRosterJson?.let { ContractJson.decodeFromString<Map<String, String>>(it) }.orEmpty()
             val relationships = if (heroId != null) {
                 val directedRoles = resolveDirectedRoles(campaignKey, heroId.value)
+                val kinshipGraph = buildKinshipGraph(campaignKey, session.latestClansJson)
                 relationshipDao.findActiveByHero(campaignKey, heroId.value)
                     .sortedWith(lookupOrder(heroId))
-                    .map { it.toDto(names, viewerHeroId = heroId.value, directedRoles = directedRoles) }
+                    .map {
+                        it.toDto(
+                            names = names,
+                            viewerHeroId = heroId.value,
+                            directedRoles = directedRoles,
+                            kinshipGraph = kinshipGraph,
+                        )
+                    }
             } else emptyList()
             val effectiveLimit = limit.coerceIn(1, MAX_JOURNAL_LIMIT)
             val events = when {
@@ -119,14 +130,23 @@ class SocialOverviewService(
 
     suspend fun setCrush(campaignKey: String, epoch: Long, heroId: HeroId, isCrush: Boolean): PlayerCrushStatusDto? =
         transactionRunner.inTransaction {
-            val (_, status) = requireActiveSession(campaignKey, epoch)
+            val (session, status) = requireActiveSession(campaignKey, epoch)
             if (status.activeCampaign?.playerId == heroId) return@inTransaction null
 
             if (isCrush) {
                 val playerId = status.activeCampaign?.playerId ?: return@inTransaction null
                 val pair = HeroPair.of(playerId, heroId)
+                val activePair = relationshipDao.findActivePair(campaignKey, pair.heroA.value, pair.heroB.value)
+                val hasBloodStage = activePair != null && (
+                    activePair.stageAToB.path == RelationPath.BLOOD_RELATION ||
+                        activePair.stageBToA.path == RelationPath.BLOOD_RELATION
+                    )
+                val kinshipGraph = buildKinshipGraph(campaignKey, session.latestClansJson)
                 val hasSpecialRole = resolveDirectedRoles(campaignKey, playerId.value).containsKey(heroId.value) ||
-                    relationshipDao.findActivePair(campaignKey, pair.heroA.value, pair.heroB.value)?.specialRole != null
+                    resolveDirectedRoles(campaignKey, heroId.value).containsKey(playerId.value) ||
+                    activePair?.specialRole != null ||
+                    hasBloodStage ||
+                    kinshipGraph.areKinOrSameClan(playerId, heroId)
                 if (hasSpecialRole) return@inTransaction null
                 playerCrushDao?.upsert(PlayerCrushEntity(campaignKey, heroId.value, System.currentTimeMillis()))
             } else {
@@ -226,14 +246,42 @@ class SocialOverviewService(
         return result
     }
 
+    private suspend fun buildKinshipGraph(campaignKey: String, latestClansJson: String?): KinshipGraph {
+        val persistedEdges = specialRelationDao?.findAllByCampaign(campaignKey).orEmpty().mapNotNull { row ->
+            if (row.isReverted) return@mapNotNull null
+            if (!row.role.isBloodRelative && row.role != SpecialRelationType.SPOUSE) return@mapNotNull null
+            DirectedKinshipEdge(HeroId(row.ownerId), HeroId(row.partnerId), row.role)
+        }
+        val persistedClans = if (latestClansJson.isNullOrBlank()) {
+            emptyMap()
+        } else {
+            runCatching {
+                ContractJson.decodeFromString<Map<String, List<String>>>(latestClansJson)
+                    .mapKeys { (id, _) -> HeroId(id) }
+                    .mapValues { (_, clans) -> clans.toSet() }
+            }.getOrDefault(emptyMap())
+        }
+        if (persistedEdges.isEmpty() && persistedClans.isEmpty()) return KinshipGraph.EMPTY
+        return KinshipGraph.build(
+            persistedEdges = persistedEdges,
+            persistedClans = persistedClans,
+        )
+    }
+
     private fun RelationshipEntity.toDto(
         names: Map<String, String>,
         viewerHeroId: String? = null,
         directedRoles: Map<String, SpecialRelationType> = emptyMap(),
+        kinshipGraph: KinshipGraph = KinshipGraph.EMPTY,
     ): SocialRelationshipDto {
         val useBToA = viewerHeroId != null && viewerHeroId == heroBId
         val partnerId = if (useBToA) heroAId else heroBId
         val resolvedRole = if (viewerHeroId != null) directedRoles[partnerId] ?: specialRole else specialRole
+        val resolvedKinship = if (viewerHeroId != null && resolvedRole == null) {
+            kinshipGraph.classifyExtended(HeroId(viewerHeroId), HeroId(partnerId))
+        } else {
+            null
+        }
         val selectedMetrics = if (useBToA) {
             RelationMetrics(favorBToA, respectBToA, gratitudeBToA, approvalBToA)
         } else {
@@ -247,6 +295,7 @@ class SocialOverviewService(
             specialRole = resolvedRole,
             relationStage = selectedStage,
             relationLevel = FriendshipStages.levelForPoints(selectedMetrics.total, selectedStage, resolvedRole),
+            kinshipKind = resolvedKinship,
         )
     }
 }

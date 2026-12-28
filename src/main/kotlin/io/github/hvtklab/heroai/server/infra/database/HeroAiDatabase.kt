@@ -46,7 +46,7 @@ import kotlinx.coroutines.Dispatchers
         SpecialRelationEntity::class,
         NativeOutgoingBaselineEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 4, to = 5),
@@ -231,13 +231,30 @@ private val migration7To8 = object : Migration(7, 8) {
     }
 }
 
+private val migration9To10 = object : Migration(9, 10) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        var hasLatestClans = false
+        connection.prepare("PRAGMA table_info(bridge_session)").use { stmt ->
+            while (stmt.step()) {
+                if (stmt.getText(1) == "latest_clans_json") {
+                    hasLatestClans = true
+                    break
+                }
+            }
+        }
+        if (!hasLatestClans) {
+            connection.execSQL("ALTER TABLE bridge_session ADD COLUMN latest_clans_json TEXT")
+        }
+    }
+}
+
 fun openHeroAiDatabase(dbPath: String): HeroAiDatabase {
     val dbFile = File(dbPath)
     dbFile.parentFile?.mkdirs()
 
     return Room.databaseBuilder<HeroAiDatabase>(name = dbFile.absolutePath)
         .setDriver(BundledSQLiteDriver())
-        .addMigrations(migration1To2, migration2To3, migration3To4, migration7To8)
+        .addMigrations(migration1To2, migration2To3, migration3To4, migration7To8, migration9To10)
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()

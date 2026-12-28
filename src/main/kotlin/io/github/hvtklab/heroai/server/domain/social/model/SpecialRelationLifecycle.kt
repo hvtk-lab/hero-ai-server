@@ -11,6 +11,7 @@ enum class SpecialRelationEndReason {
     PARTNER_DIED,
     DIVORCED,
     SUPERSEDED,
+    REVOKED_KINSHIP,
 }
 
 /** Provenance of a directed special-relation record. */

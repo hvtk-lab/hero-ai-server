@@ -7,6 +7,7 @@ import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
+import io.github.hvtklab.heroai.server.domain.social.model.KinshipGraph
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 
 /** Reads current native and simulated ties without consuming random draws or changing the monthly working set. */
@@ -20,10 +21,20 @@ internal object MilestoneEligibility {
         heroA: HeroSnapshot,
         heroB: HeroSnapshot,
         specialRole: SpecialRelationType?,
+        relationship: Relationship? = null,
+        playerHeroId: HeroId? = null,
+        kinshipGraph: KinshipGraph? = null,
     ): Boolean {
         if (specialRole?.isBloodRelative == true) return true
+        if (relationship?.isBloodRelative == true) return true
         if (heroA.nativeSocial?.specialRelations?.get(heroB.heroId)?.isBloodRelative == true) return true
         if (heroB.nativeSocial?.specialRelations?.get(heroA.heroId)?.isBloodRelative == true) return true
+        val partner = getPlayerNpcPartner(heroA, heroB, playerHeroId)
+        if (partner?.nativeSocial?.playerRelationship?.stage?.stage?.path == RelationPath.BLOOD_RELATION) return true
+        if (kinshipGraph != null && kinshipGraph.areKinOrSameClan(heroA.heroId, heroB.heroId)) return true
+        val clansA = heroA.clanIds
+        val clansB = heroB.clanIds
+        if (!clansA.isNullOrEmpty() && !clansB.isNullOrEmpty() && clansA.any { it in clansB }) return true
         return false
     }
 

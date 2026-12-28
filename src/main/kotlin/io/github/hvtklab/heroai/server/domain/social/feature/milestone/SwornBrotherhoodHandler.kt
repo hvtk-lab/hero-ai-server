@@ -42,6 +42,17 @@ internal class SwornBrotherhoodHandler(
         val effPts = MilestoneEligibility.effectivePoints(relationship, heroA, heroB, playerHeroId)
         val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
         val involvesPlayer = playerPartner != null
+        if (MilestoneEligibility.areBloodRelatives(heroA, heroB, relationship.specialRole, relationship, playerHeroId, kinshipGraph)) {
+            log.debug(
+                DiagLog.line(
+                    "milestone_skipped",
+                    "milestone" to "SWORN",
+                    "reason" to "blood_relative",
+                    "pair" to "${relationship.pair.heroA.value}:${relationship.pair.heroB.value}",
+                ),
+            )
+            return false
+        }
         if (relationship.specialRole == SpecialRelationType.BELOVED ||
             relationship.specialRole == SpecialRelationType.LOVER ||
             relationship.specialRole == SpecialRelationType.SPOUSE ||

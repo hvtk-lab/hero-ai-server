@@ -17,6 +17,7 @@ import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
+import io.github.hvtklab.heroai.server.domain.social.model.KinshipGraph
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.PlayerDecisionResult
@@ -39,6 +40,7 @@ internal class ProposalDecisionHandler(
         gameDay: Int,
         monthIndex: Int,
         liveHeroIds: Set<HeroId>? = null,
+        kinshipGraph: KinshipGraph = KinshipGraph.EMPTY,
     ): PlayerDecisionResult {
         val pair = HeroPair.of(playerHeroId, context.npcId)
         val existing = relationships[pair] ?: Relationship(pair = pair)
@@ -97,7 +99,7 @@ internal class ProposalDecisionHandler(
             ProposalKind.CONFESS -> SpecialRelationType.BELOVED to MemoryCategory.ROMANCE
         }
 
-        if (!isProposalStillValid(context.kind, existing, playerHeroId, context.npcId, relationships, liveHeroIds)) {
+        if (!isProposalStillValid(context.kind, existing, playerHeroId, context.npcId, relationships, liveHeroIds, kinshipGraph)) {
             log.warn(
                 DiagLog.line(
                     "proposal_decision_stale",
@@ -203,33 +205,39 @@ internal class ProposalDecisionHandler(
         npcId: HeroId,
         relationships: Map<HeroPair, Relationship>,
         liveHeroIds: Set<HeroId>?,
-    ): Boolean = when (kind) {
-        ProposalKind.SWORN -> {
-            if (existing.specialRole == SpecialRelationType.SWORN_BOND ||
-                existing.specialRole == SpecialRelationType.BELOVED ||
-                existing.specialRole == SpecialRelationType.LOVER ||
-                existing.specialRole == SpecialRelationType.SPOUSE
-            ) return false
-            val maxSworn = maxSwornSiblings
-                .coerceIn(SocialSettings.MIN_SWORN_SIBLINGS, SocialSettings.MAX_SWORN_SIBLINGS)
-            val npcSwornCount = countSwornSiblings(npcId, relationships)
-            npcSwornCount < maxSworn
+        kinshipGraph: KinshipGraph,
+    ): Boolean {
+        if (existing.isBloodRelative || kinshipGraph.areKinOrSameClan(playerHeroId, npcId)) {
+            return false
         }
+        return when (kind) {
+            ProposalKind.SWORN -> {
+                if (existing.specialRole == SpecialRelationType.SWORN_BOND ||
+                    existing.specialRole == SpecialRelationType.BELOVED ||
+                    existing.specialRole == SpecialRelationType.LOVER ||
+                    existing.specialRole == SpecialRelationType.SPOUSE
+                ) return false
+                val maxSworn = maxSwornSiblings
+                    .coerceIn(SocialSettings.MIN_SWORN_SIBLINGS, SocialSettings.MAX_SWORN_SIBLINGS)
+                val npcSwornCount = countSwornSiblings(npcId, relationships)
+                npcSwornCount < maxSworn
+            }
 
-        ProposalKind.CONFESS -> {
-            if (existing.specialRole == SpecialRelationType.SWORN_BOND ||
-                existing.specialRole == SpecialRelationType.BELOVED ||
-                existing.specialRole == SpecialRelationType.LOVER ||
-                existing.specialRole == SpecialRelationType.SPOUSE
-            ) return false
-            !npcHasOtherRomancePartner(npcId, playerHeroId, relationships, liveHeroIds)
-        }
+            ProposalKind.CONFESS -> {
+                if (existing.specialRole == SpecialRelationType.SWORN_BOND ||
+                    existing.specialRole == SpecialRelationType.BELOVED ||
+                    existing.specialRole == SpecialRelationType.LOVER ||
+                    existing.specialRole == SpecialRelationType.SPOUSE
+                ) return false
+                !npcHasOtherRomancePartner(npcId, playerHeroId, relationships, liveHeroIds)
+            }
 
-        ProposalKind.MARRY -> {
-            if (existing.specialRole == SpecialRelationType.SWORN_BOND ||
-                existing.specialRole == SpecialRelationType.SPOUSE
-            ) return false
-            !npcHasOtherRomancePartner(npcId, playerHeroId, relationships, liveHeroIds)
+            ProposalKind.MARRY -> {
+                if (existing.specialRole == SpecialRelationType.SWORN_BOND ||
+                    existing.specialRole == SpecialRelationType.SPOUSE
+                ) return false
+                !npcHasOtherRomancePartner(npcId, playerHeroId, relationships, liveHeroIds)
+            }
         }
     }
 

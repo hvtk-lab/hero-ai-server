@@ -15,4 +15,5 @@ data class BridgeSessionEntity(
     @ColumnInfo(name = "queued_commands") val queuedCommands: Int = 0,
     @ColumnInfo(name = "server_version") val serverVersion: String,
     @ColumnInfo(name = "latest_roster_json") val latestRosterJson: String? = null,
+    @ColumnInfo(name = "latest_clans_json") val latestClansJson: String? = null,
 )

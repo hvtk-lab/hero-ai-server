@@ -168,6 +168,10 @@ private fun reconcilePlayerSpecialRole(
     observedSpecialComplete: Boolean,
     specialWithPlayer: SpecialRelationType?,
 ): SpecialRelationType? {
+    // Blood kinship is immutable once known: never wipe an existing blood role to null.
+    if (existingRole?.isBloodRelative == true && (nativeRole == null || !nativeRole.isBloodRelative)) {
+        return existingRole
+    }
     // Romance takes priority over stale SWORN unless a complete specialRelations map confirms only SWORN remains.
     if (nativeRole == SpecialRelationType.SWORN_BOND && existingRole in ROMANTIC_ROLES) {
         return if (observedSpecialComplete && specialWithPlayer == SpecialRelationType.SWORN_BOND) {

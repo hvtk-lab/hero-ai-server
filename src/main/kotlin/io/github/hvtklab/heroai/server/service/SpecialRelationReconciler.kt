@@ -12,6 +12,7 @@ import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
+import io.github.hvtklab.heroai.server.domain.social.model.KinshipGraph
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource
@@ -50,6 +51,7 @@ internal object SpecialRelationReconciler {
         existingRows: List<SpecialRelationEntity>,
         pendingBondPairs: Set<HeroPair> = emptySet(),
         deceasedHeroIds: Set<HeroId>? = null,
+        kinshipGraph: KinshipGraph? = null,
     ): SpecialRelationSyncDiff {
         if (heroes.isEmpty()) return SpecialRelationSyncDiff()
 
@@ -208,6 +210,14 @@ internal object SpecialRelationReconciler {
             // 1. Reconcile all observed roles for this owner.
             for ((partnerId, role) in observed) {
                 if (!role.isBloodRelative && HeroPair.of(ownerId, partnerId) in pendingBondPairs) continue
+                // Never re-insert an invalid kin/same-clan SWORN_BOND/BELOVED/LOVER while revocation settles (SPOUSE is preserved).
+                if ((role == SpecialRelationType.SWORN_BOND ||
+                        role == SpecialRelationType.BELOVED ||
+                        role == SpecialRelationType.LOVER) &&
+                    kinshipGraph?.areKinOrSameClan(ownerId, partnerId) == true
+                ) {
+                    continue
+                }
                 val edgeRows = allByEdge[ownerId.value to partnerId.value].orEmpty()
                 val activeOnEdge = edgeRows.filter { it.status == SpecialRelationStatus.ACTIVE }
 
