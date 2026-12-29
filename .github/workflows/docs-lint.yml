@@ -1,0 +1,13 @@
+name: Documentation
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    uses: hvtk-lab/.github/.github/workflows/docs-lint.yml@21f4f6ed456a5385c896371fd356ae6ee747334c
+    with:
+      policy_revision: 21f4f6ed456a5385c896371fd356ae6ee747334c
