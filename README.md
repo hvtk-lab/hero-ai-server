@@ -2,6 +2,8 @@
 
 [Local development](AGENTS.md) · [Suite documentation](https://github.com/hvtk-lab/hero-ai-contract/blob/main/docs/README.md) · [Shared changes](https://github.com/hvtk-lab/hero-ai-contract/blob/main/openspec/README.md)
 
+For simulation changes, start with [social encounters](https://github.com/hvtk-lab/hero-ai-contract/blob/main/openspec/specs/social-simulation/spec.md), [relationship milestones](https://github.com/hvtk-lab/hero-ai-contract/blob/main/openspec/specs/relationship-milestones/spec.md) or [battle consequences](https://github.com/hvtk-lab/hero-ai-contract/blob/main/openspec/specs/battle-consequences/spec.md). For synchronization and rewind, see [directed observations](https://github.com/hvtk-lab/hero-ai-contract/blob/main/openspec/specs/native-social-observations/spec.md) and [campaign continuity](https://github.com/hvtk-lab/hero-ai-contract/blob/main/openspec/specs/campaign-continuity/spec.md). The [feature map](https://github.com/hvtk-lab/hero-ai-contract/blob/main/openspec/feature-map.md#capability-coverage) links release-specific implementations and tests.
+
 Local Kotlin (`Ktor` + `Room 3` `@Fts5` + `BundledSQLiteDriver`) sidecar server for the **HVTK Lab Hero AI Suite**.
 
 - Listens on `http://127.0.0.1:18420` (override via `--port`).
