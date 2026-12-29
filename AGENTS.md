@@ -6,7 +6,7 @@
 
 [Local overview](README.md) · [Constitution](https://github.com/hvtk-lab/.github/blob/main/CONSTITUTION.md) · [Workflow](https://github.com/hvtk-lab/.github/blob/main/WORKFLOW.md) · [Documentation ownership](https://github.com/hvtk-lab/.github/blob/main/DOCUMENTATION.md)
 
-For shared Hero AI work, read the [OpenSpec guide](https://github.com/hvtk-lab/hero-ai-contract/blob/main/openspec/README.md) in `hero-ai-contract/openspec/README.md` and run `openspec list` from that repository. Follow the relevant Handoff and declared paths. Check the current checkout for unrelated work. Use the existing installation and player profile.
+For shared Hero AI work, read the [OpenSpec guide](https://github.com/hvtk-lab/hero-ai-contract/blob/main/openspec/README.md) and run `openspec context` here. Confirm the `hero-ai` store points to the intended `hero-ai-contract` checkout and check its branch before writing. Run `openspec list` here. Keep plans and specs in the shared store. Follow the relevant Handoff and declared paths. Check the current checkout for unrelated work. Use the existing installation and player profile.
 
 ## 2. Boundary Invariants (`hero-ai-server`)
 - Bind HTTP/WebSocket **exclusively to `127.0.0.1`** (default port `18420`, override via `--port`).
