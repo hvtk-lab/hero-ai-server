@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 10,
-    "identityHash": "bff57f6efa48c3d6fb3b05f8c4340b12",
+    "identityHash": "39b9bb3c620df2df4904e8f54e6c7d0f",
     "entities": [
       {
         "tableName": "campaigns",
@@ -94,8 +94,8 @@
         }
       },
       {
-        "tableName": "family_evidence",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `campaign_key` TEXT NOT NULL, `owner_id` TEXT NOT NULL, `observed_day` INTEGER NOT NULL, `scenario_json` TEXT, `live_json` TEXT, `is_reverted` INTEGER NOT NULL DEFAULT 0)",
+        "tableName": "family_evidence_edges",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `campaign_key` TEXT NOT NULL, `owner_id` TEXT NOT NULL, `target_id` TEXT NOT NULL, `source` TEXT NOT NULL, `slot` TEXT NOT NULL, `role` TEXT NOT NULL, `unknown_code` INTEGER, `observed_day` INTEGER NOT NULL, `ended_day` INTEGER, `is_reverted` INTEGER NOT NULL DEFAULT 0)",
         "fields": [
           {
             "fieldPath": "id",
@@ -116,20 +116,44 @@
             "notNull": true
           },
           {
+            "fieldPath": "targetId",
+            "columnName": "target_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "slot",
+            "columnName": "slot",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "role",
+            "columnName": "role",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "unknownCode",
+            "columnName": "unknown_code",
+            "affinity": "INTEGER"
+          },
+          {
             "fieldPath": "observedDay",
             "columnName": "observed_day",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "scenarioJson",
-            "columnName": "scenario_json",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "liveJson",
-            "columnName": "live_json",
-            "affinity": "TEXT"
+            "fieldPath": "endedDay",
+            "columnName": "ended_day",
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "isReverted",
@@ -147,16 +171,140 @@
         },
         "indices": [
           {
-            "name": "index_family_evidence_campaign_key_is_reverted_owner_id_observed_day",
+            "name": "index_family_evidence_edges_campaign_key_is_reverted_owner_id_source_slot_ended_day",
             "unique": false,
             "columnNames": [
               "campaign_key",
               "is_reverted",
               "owner_id",
+              "source",
+              "slot",
+              "ended_day"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_family_evidence_edges_campaign_key_is_reverted_owner_id_source_slot_ended_day` ON `${TABLE_NAME}` (`campaign_key`, `is_reverted`, `owner_id`, `source`, `slot`, `ended_day`)"
+          },
+          {
+            "name": "index_family_evidence_edges_campaign_key_is_reverted_target_id_ended_day",
+            "unique": false,
+            "columnNames": [
+              "campaign_key",
+              "is_reverted",
+              "target_id",
+              "ended_day"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_family_evidence_edges_campaign_key_is_reverted_target_id_ended_day` ON `${TABLE_NAME}` (`campaign_key`, `is_reverted`, `target_id`, `ended_day`)"
+          },
+          {
+            "name": "index_family_evidence_edges_campaign_key_is_reverted_observed_day",
+            "unique": false,
+            "columnNames": [
+              "campaign_key",
+              "is_reverted",
               "observed_day"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_family_evidence_campaign_key_is_reverted_owner_id_observed_day` ON `${TABLE_NAME}` (`campaign_key`, `is_reverted`, `owner_id`, `observed_day`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_family_evidence_edges_campaign_key_is_reverted_observed_day` ON `${TABLE_NAME}` (`campaign_key`, `is_reverted`, `observed_day`)"
+          },
+          {
+            "name": "index_family_evidence_edges_campaign_key_is_reverted_ended_day",
+            "unique": false,
+            "columnNames": [
+              "campaign_key",
+              "is_reverted",
+              "ended_day"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_family_evidence_edges_campaign_key_is_reverted_ended_day` ON `${TABLE_NAME}` (`campaign_key`, `is_reverted`, `ended_day`)"
+          }
+        ]
+      },
+      {
+        "tableName": "family_evidence_coverage",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `campaign_key` TEXT NOT NULL, `owner_id` TEXT NOT NULL, `source` TEXT NOT NULL, `slot` TEXT NOT NULL, `status` TEXT NOT NULL, `observed_day` INTEGER NOT NULL, `is_reverted` INTEGER NOT NULL DEFAULT 0)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "campaignKey",
+            "columnName": "campaign_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ownerId",
+            "columnName": "owner_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "slot",
+            "columnName": "slot",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "observedDay",
+            "columnName": "observed_day",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isReverted",
+            "columnName": "is_reverted",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_family_evidence_coverage_campaign_key_is_reverted_owner_id_source_slot_observed_day",
+            "unique": false,
+            "columnNames": [
+              "campaign_key",
+              "is_reverted",
+              "owner_id",
+              "source",
+              "slot",
+              "observed_day"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_family_evidence_coverage_campaign_key_is_reverted_owner_id_source_slot_observed_day` ON `${TABLE_NAME}` (`campaign_key`, `is_reverted`, `owner_id`, `source`, `slot`, `observed_day`)"
+          },
+          {
+            "name": "index_family_evidence_coverage_campaign_key_is_reverted_observed_day",
+            "unique": false,
+            "columnNames": [
+              "campaign_key",
+              "is_reverted",
+              "observed_day"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_family_evidence_coverage_campaign_key_is_reverted_observed_day` ON `${TABLE_NAME}` (`campaign_key`, `is_reverted`, `observed_day`)"
           }
         ]
       },
@@ -933,7 +1081,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bff57f6efa48c3d6fb3b05f8c4340b12')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '39b9bb3c620df2df4904e8f54e6c7d0f')"
     ]
   }
 }

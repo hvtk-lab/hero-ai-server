@@ -20,7 +20,8 @@ import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryFtsEntity
@@ -37,7 +38,8 @@ import kotlinx.coroutines.Dispatchers
 @Database(
     entities = [
         CampaignEntity::class,
-        FamilyEvidenceEntity::class,
+        FamilyEvidenceEdgeEntity::class,
+        FamilyEvidenceCoverageEntity::class,
         MemoryEntity::class,
         MemoryParticipantEntity::class,
         MemoryFtsEntity::class,
