@@ -36,6 +36,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
+import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
@@ -94,6 +95,7 @@ class EventIngestionService(
     private val playerCrushDao: PlayerCrushDao? = null,
     private val specialRelationDao: SpecialRelationDao? = null,
     private val nativeOutgoingBaselineDao: NativeOutgoingBaselineDao? = null,
+    private val familyEvidenceDao: FamilyEvidenceDao? = null,
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
@@ -325,6 +327,7 @@ class EventIngestionService(
         val tick = socialDays.plan(event, clock, socialSettingsStore?.current())
         val key = campaign.campaignKey
         val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && nativeOutgoingBaselineDao != null)
+        familyEvidenceDao?.recordFamilyEvidence(key, rawEvent)
         val existing = if (loadAllBonds || tick.hasRoster) {
             relationshipDao.findActiveByCampaign(key, participant = if (loadAllBonds) null else playerHeroId.value)
                 .associate { entity ->

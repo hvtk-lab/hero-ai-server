@@ -1,0 +1,264 @@
+{
+    "schemaVersion": 1,
+    "campaignKey": "example",
+    "events": [
+        {
+            "type": "day_tick",
+            "date": {
+                "year": 0,
+                "month": 4,
+                "day": 7
+            },
+            "heroes": [
+                {
+                    "heroId": "child-A",
+                    "name": "A",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false,
+                    "nativeSocial": {
+                        "specialRelations": {
+                            "parent-B": "FATHER"
+                        },
+                        "scenarioFamily": {
+                            "fathers": [
+                                "parent-B"
+                            ]
+                        },
+                        "liveFamily": {
+                            "fathers": [
+                                "parent-B"
+                            ],
+                            "mothers": [],
+                            "siblings": {
+                                "sibling-C": "SIBLING"
+                            },
+                            "unknownRoleCodes": {
+                                "other-D": 0
+                            }
+                        }
+                    }
+                },
+                {
+                    "heroId": "parent-B",
+                    "name": "B",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false,
+                    "nativeSocial": {
+                        "liveFamily": {
+                            "children": [
+                                "child-A"
+                            ]
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "type": "day_tick",
+            "date": {
+                "year": 0,
+                "month": 4,
+                "day": 8
+            },
+            "heroes": [
+                {
+                    "heroId": "child-A",
+                    "name": "A",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false,
+                    "nativeSocial": {
+                        "specialRelations": {
+                            "parent-B": "FATHER"
+                        },
+                        "scenarioFamily": {
+                            "fathers": [
+                                "parent-B"
+                            ]
+                        },
+                        "liveFamily": {
+                            "mothers": [],
+                            "siblings": {
+                                "sibling-C": "SIBLING"
+                            },
+                            "unknownRoleCodes": {
+                                "other-D": 0
+                            }
+                        }
+                    }
+                },
+                {
+                    "heroId": "parent-B",
+                    "name": "B",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false,
+                    "nativeSocial": {
+                        "liveFamily": {
+                            "children": [
+                                "child-A"
+                            ]
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "type": "day_tick",
+            "date": {
+                "year": 0,
+                "month": 4,
+                "day": 9
+            },
+            "heroes": [
+                {
+                    "heroId": "child-A",
+                    "name": "A",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false,
+                    "nativeSocial": {
+                        "specialRelations": {
+                            "parent-B": "FATHER"
+                        },
+                        "scenarioFamily": {
+                            "fathers": [
+                                "parent-B"
+                            ]
+                        },
+                        "liveFamily": {
+                            "fathers": [],
+                            "mothers": [],
+                            "siblings": {
+                                "sibling-C": "SIBLING"
+                            },
+                            "unknownRoleCodes": {
+                                "other-D": 0
+                            }
+                        }
+                    }
+                },
+                {
+                    "heroId": "parent-B",
+                    "name": "B",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false,
+                    "nativeSocial": {
+                        "liveFamily": {
+                            "children": [
+                                "child-A"
+                            ]
+                        }
+                    }
+                }
+            ]
+        }
+    ],
+    "sessionEpoch": 1,
+    "batchSequence": 1
+}
