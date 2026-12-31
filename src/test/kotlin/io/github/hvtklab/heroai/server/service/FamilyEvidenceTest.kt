@@ -33,6 +33,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.ParentalRole
 import io.github.hvtklab.heroai.server.domain.social.model.SiblingCertainty
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File
@@ -628,34 +629,102 @@ class FamilyEvidenceTest {
         }
     }
 
+    private val campaign = "camp-1"
+
+    private fun edge(
+        owner: String,
+        target: String,
+        role: FamilyEdgeRole,
+        source: FamilyEvidenceSource = FamilyEvidenceSource.LIVE,
+        slot: FamilyEvidenceSlot = when (role) {
+            FamilyEdgeRole.FATHER -> FamilyEvidenceSlot.FATHERS
+            FamilyEdgeRole.MOTHER -> FamilyEvidenceSlot.MOTHERS
+            FamilyEdgeRole.CHILD -> FamilyEvidenceSlot.CHILDREN
+            FamilyEdgeRole.BROTHER, FamilyEdgeRole.SISTER, FamilyEdgeRole.SIBLING -> FamilyEvidenceSlot.SIBLINGS
+            FamilyEdgeRole.UNKNOWN -> FamilyEvidenceSlot.UNKNOWN_ROLE_CODES
+        },
+        day: Int = 100,
+        unknownCode: Int? = if (role == FamilyEdgeRole.UNKNOWN) 99 else null,
+    ) = FamilyEvidenceEdgeEntity(
+        campaignKey = campaign,
+        ownerId = owner,
+        targetId = target,
+        source = source,
+        slot = slot,
+        role = role,
+        unknownCode = unknownCode,
+        observedDay = day,
+    )
+
+    @Test
+    fun disjointEstablishedParentsQuarantineSiblingReportsAndDependentPaths() {
+        val edges = listOf(
+            edge("a", "f", FamilyEdgeRole.FATHER), edge("a", "m", FamilyEdgeRole.MOTHER),
+            edge("b", "g", FamilyEdgeRole.FATHER), edge("n", "b", FamilyEdgeRole.CHILD, day = 110),
+            edge("a", "b", FamilyEdgeRole.BROTHER), edge("b", "a", FamilyEdgeRole.SIBLING),
+            edge("x", "a", FamilyEdgeRole.MOTHER), edge("y", "b", FamilyEdgeRole.FATHER),
+        )
+        fun explain(a: String, b: String, day: Int = 110) =
+            FamilyKinshipResolver.resolve(campaign, a, b, day, edges)
+
+        assertEquals(FamilyKinshipKind.SIBLING, explain("a", "b", 109).supportedPaths.single().kind)
+        val disputed = explain("a", "b")
+        assertTrue(disputed.supportedPaths.isEmpty())
+        assertEquals(2, disputed.quarantinedClaims.size)
+        assertTrue(disputed.quarantinedClaims.all { FamilyQuarantineReason.DISJOINT_SIBLING_PARENTS in it.reasons })
+        assertEquals(disputed, FamilyKinshipResolver.resolve(campaign, "a", "b", 110, edges.reversed()))
+        assertTrue(explain("x", "b").supportedPaths.isEmpty())
+        assertTrue(explain("b", "x").supportedPaths.isEmpty())
+        assertTrue(explain("x", "y").supportedPaths.isEmpty())
+        assertEquals(FamilyKinshipKind.PARENT, explain("a", "m").supportedPaths.single().kind)
+    }
+
+    @Test
+    fun classificationKeepsOffPathEvidenceAtTheCutoff() {
+        val edges = listOf(
+            edge("a", "f", FamilyEdgeRole.FATHER), edge("b", "f", FamilyEdgeRole.FATHER),
+            edge("a", "m", FamilyEdgeRole.MOTHER), edge("b", "n", FamilyEdgeRole.MOTHER, day = 110),
+            edge("x", "a", FamilyEdgeRole.MOTHER), edge("z", "b", FamilyEdgeRole.FATHER, day = 110),
+        )
+        fun path(from: String, day: Int) =
+            FamilyKinshipResolver.resolve(campaign, from, "b", day, edges).supportedPaths.single()
+
+        val half = path("a", 110)
+        assertEquals(SiblingCertainty.HALF, half.siblingCertainty)
+        assertEquals(setOf("m", "n"), half.classificationEvidence.map { it.targetId }.toSet())
+        val uncle = path("x", 110)
+        assertEquals(FamilyKinshipKind.UNCLE, uncle.kind)
+        assertEquals(half.classificationEvidence, uncle.classificationEvidence.filter { it.role == FamilyEdgeRole.MOTHER })
+        val signal = uncle.classificationEvidence.single { it.role == FamilyEdgeRole.FATHER }
+        assertEquals("z", signal.ownerId)
+        assertEquals(110, signal.observedDay)
+        assertNull(signal.effectiveDay)
+        val earlier = path("x", 109)
+        assertEquals(FamilyKinshipKind.PARENT_SIBLING, earlier.kind)
+        assertEquals(SiblingCertainty.UNRESOLVED, earlier.siblingCertainty)
+        assertTrue(earlier.classificationEvidence.isEmpty())
+        assertEquals(earlier.steps, uncle.steps)
+    }
+
+    @Test
+    fun explanationUsesOneSnapshotInsteadOfSeparateDaoReads() = databaseTest { path ->
+        withDatabase(path) { db ->
+            val real = db.familyEvidenceDao()
+            real.insertEdges(listOf(edge("a", "f", FamilyEdgeRole.FATHER)))
+            val guarded = object : FamilyEvidenceDao by real {
+                override suspend fun findEdgesAt(campaignKey: String, day: Int): Nothing =
+                    error("Independent edge read can race a rewind")
+
+                override suspend fun findLatestCoverageAt(campaignKey: String, day: Int): Nothing =
+                    error("Independent coverage read can race a rewind")
+            }
+            val result = guarded.explainKinship(campaign, "a", "f", 100)
+            assertEquals(FamilyKinshipKind.PARENT, result.supportedPaths.single().kind)
+        }
+    }
+
     @Test
     fun reverseChildExplicitSiblingAndQuarantineRulesAreOrderIndependent() = runTest {
-        val campaign = "camp-1"
-        fun edge(
-            owner: String,
-            target: String,
-            role: FamilyEdgeRole,
-            source: FamilyEvidenceSource = FamilyEvidenceSource.LIVE,
-            slot: FamilyEvidenceSlot = when (role) {
-                FamilyEdgeRole.FATHER -> FamilyEvidenceSlot.FATHERS
-                FamilyEdgeRole.MOTHER -> FamilyEvidenceSlot.MOTHERS
-                FamilyEdgeRole.CHILD -> FamilyEvidenceSlot.CHILDREN
-                FamilyEdgeRole.BROTHER, FamilyEdgeRole.SISTER, FamilyEdgeRole.SIBLING -> FamilyEvidenceSlot.SIBLINGS
-                FamilyEdgeRole.UNKNOWN -> FamilyEvidenceSlot.UNKNOWN_ROLE_CODES
-            },
-            day: Int = 100,
-            unknownCode: Int? = if (role == FamilyEdgeRole.UNKNOWN) 99 else null,
-        ) = FamilyEvidenceEdgeEntity(
-            campaignKey = campaign,
-            ownerId = owner,
-            targetId = target,
-            source = source,
-            slot = slot,
-            role = role,
-            unknownCode = unknownCode,
-            observedDay = day,
-        )
-
         // 1. Reverse CHILD edge leaves parental role UNSPECIFIED; UNKNOWN code creates no path.
         val reverseOnly = listOf(edge("p1", "c1", FamilyEdgeRole.CHILD), edge("p1", "u1", FamilyEdgeRole.UNKNOWN))
         val parentView = FamilyKinshipResolver.resolve(campaign, "c1", "p1", 100, reverseOnly)

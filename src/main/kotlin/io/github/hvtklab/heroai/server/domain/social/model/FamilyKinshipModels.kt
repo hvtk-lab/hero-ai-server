@@ -54,6 +54,7 @@ enum class SiblingCertainty {
 enum class FamilyQuarantineReason {
     SELF_PARENTAGE,
     SELF_SIBLING,
+    DISJOINT_SIBLING_PARENTS,
     DUAL_PARENTAL_ROLE,
     CONFLICTING_FATHER,
     CONFLICTING_MOTHER,
@@ -96,6 +97,8 @@ data class FamilyKinshipPath(
     val parentalRole: ParentalRole? = null,
     val siblingCertainty: SiblingCertainty? = null,
     val explicitSiblingRole: FamilyEdgeRole? = null,
+    /** Off-path observations supporting the classification, in their original stored direction. */
+    val classificationEvidence: List<FamilyEvidenceStep> = emptyList(),
 )
 
 /** Conflicting or impossible claim set aside from supported paths without deleting the underlying record. */

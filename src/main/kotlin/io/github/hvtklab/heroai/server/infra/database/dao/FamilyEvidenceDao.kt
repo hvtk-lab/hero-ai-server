@@ -3,11 +3,22 @@ package io.github.hvtklab.heroai.server.infra.database.dao
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.Query
+import androidx.room3.Transaction
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 
+data class FamilyEvidenceSnapshot(
+    val edges: List<FamilyEvidenceEdgeEntity>,
+    val coverage: List<FamilyEvidenceCoverageEntity>,
+)
+
 @Dao
 interface FamilyEvidenceDao {
+    /** Both reads must see the same campaign state even if ingestion or rewind commits concurrently. */
+    @Transaction
+    suspend fun snapshotAt(campaignKey: String, day: Int): FamilyEvidenceSnapshot =
+        FamilyEvidenceSnapshot(findEdgesAt(campaignKey, day), findLatestCoverageAt(campaignKey, day))
+
     @Insert
     suspend fun insertEdges(edges: List<FamilyEvidenceEdgeEntity>)
 
