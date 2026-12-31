@@ -12,18 +12,28 @@ import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
+import io.github.hvtklab.heroai.contract.social.model.SiblingRole
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
+import io.github.hvtklab.heroai.server.domain.social.FamilyKinshipResolver
+import io.github.hvtklab.heroai.server.domain.social.explainKinship
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceDirection
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipKind
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyQuarantineReason
+import io.github.hvtklab.heroai.server.domain.social.model.KinshipLineage
+import io.github.hvtklab.heroai.server.domain.social.model.ParentalRole
+import io.github.hvtklab.heroai.server.domain.social.model.SiblingCertainty
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File
 import java.nio.file.Files
@@ -276,6 +286,504 @@ class FamilyEvidenceTest {
                 fatherCoverage.map { it.status },
             )
             assertEquals(SpecialRelationType.FATHER, db.specialRelationDao().findByOwner(key.value, child.value).single().role)
+        }
+    }
+
+    @Test
+    fun caoPiAndCaoZhiPaternalSiblingFullHalfAndUnresolved() = databaseTest { path ->
+        val caoCao = HeroId("cao-cao")
+        val caoPi = HeroId("cao-pi")
+        val caoZhi = HeroId("cao-zhi")
+        val ladyBian = HeroId("lady-bian")
+        val ladyZhen = HeroId("lady-zhen")
+        val day100 = start
+        val day110 = GameDate(0, 4, 17)
+        val day120 = GameDate(0, 4, 27)
+
+        withDatabase(path) { db ->
+            val services = Services(db)
+            val key = services.sync(1, day100)
+            val dao = db.familyEvidenceDao()
+
+            // Day 100: both name deceased Cao Cao as father only (no direct sibling record, mothers unknown).
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    events = listOf(
+                        DayTickEvent(
+                            day100,
+                            listOf(
+                                HeroSnapshot(caoPi, "Cao Pi", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(fathers = setOf(caoCao)))),
+                                HeroSnapshot(caoZhi, "Cao Zhi", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(fathers = setOf(caoCao)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val unresolved = dao.explainKinship(key.value, caoPi.value, caoZhi.value, 100)
+            assertTrue(unresolved.quarantinedClaims.isEmpty())
+            val unresolvedSib = unresolved.supportedPaths.single { it.kind == FamilyKinshipKind.SIBLING }
+            assertEquals(KinshipLineage.PATERNAL, unresolvedSib.lineage)
+            assertEquals(SiblingCertainty.UNRESOLVED, unresolvedSib.siblingCertainty)
+            assertEquals(listOf(100, 100), unresolvedSib.steps.flatMap { it.evidence }.map { it.observedDay })
+            assertTrue(unresolvedSib.steps.flatMap { it.evidence }.all { it.effectiveDay == null })
+
+            // Day 110: both share matching maternal ID Lady Bian -> FULL siblings with paternal + maternal paths.
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    batchSequence = 2,
+                    events = listOf(
+                        DayTickEvent(
+                            day110,
+                            listOf(
+                                HeroSnapshot(caoPi, "Cao Pi", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(mothers = setOf(ladyBian)))),
+                                HeroSnapshot(caoZhi, "Cao Zhi", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(mothers = setOf(ladyBian)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val full = dao.explainKinship(key.value, caoPi.value, caoZhi.value, 110)
+            val fullSibPaths = full.supportedPaths.filter { it.kind == FamilyKinshipKind.SIBLING }
+            assertEquals(2, fullSibPaths.size)
+            assertEquals(setOf(KinshipLineage.PATERNAL, KinshipLineage.MATERNAL), fullSibPaths.map { it.lineage }.toSet())
+            assertTrue(fullSibPaths.all { it.siblingCertainty == SiblingCertainty.FULL })
+
+            // Day 120: distinct established mother for Cao Zhi -> HALF siblings, paternal path only.
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    batchSequence = 3,
+                    events = listOf(
+                        DayTickEvent(
+                            day120,
+                            listOf(
+                                HeroSnapshot(caoZhi, "Cao Zhi", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(mothers = setOf(ladyZhen)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val half = dao.explainKinship(key.value, caoPi.value, caoZhi.value, 120)
+            val halfSib = half.supportedPaths.single { it.kind == FamilyKinshipKind.SIBLING }
+            assertEquals(KinshipLineage.PATERNAL, halfSib.lineage)
+            assertEquals(SiblingCertainty.HALF, halfSib.siblingCertainty)
+
+            // Earlier cutoff still shows unresolved on day 100 and full on day 110.
+            assertEquals(SiblingCertainty.UNRESOLVED, dao.explainKinship(key.value, caoPi.value, caoZhi.value, 100).supportedPaths.single().siblingCertainty)
+            assertEquals(SiblingCertainty.FULL, dao.explainKinship(key.value, caoPi.value, caoZhi.value, 110).supportedPaths.first().siblingCertainty)
+        }
+    }
+
+    @Test
+    fun sunFamilyDualFirstCousinUncleNieceAndMaternalControl() = databaseTest { path ->
+        val sunJian = HeroId("sun-jian")
+        val ladyWu = HeroId("lady-wu")
+        val sunCe = HeroId("sun-ce")
+        val sunQuan = HeroId("sun-quan")
+        val sunCeDaughter = HeroId("sun-ce-daughter")
+        val sunDeng = HeroId("sun-deng")
+
+        // Maternal-only control lineage.
+        val matGrandmother = HeroId("mat-gm")
+        val sisterA = HeroId("sister-a")
+        val sisterB = HeroId("sister-b")
+        val childOfA = HeroId("child-of-a")
+        val childOfB = HeroId("child-of-b")
+
+        withDatabase(path) { db ->
+            val services = Services(db)
+            val key = services.sync(1, start)
+            val dao = db.familyEvidenceDao()
+
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    events = listOf(
+                        DayTickEvent(
+                            start,
+                            listOf(
+                                HeroSnapshot(sunCe, "Sun Ce", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(fathers = setOf(sunJian), mothers = setOf(ladyWu)))),
+                                HeroSnapshot(sunQuan, "Sun Quan", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(fathers = setOf(sunJian), mothers = setOf(ladyWu)))),
+                                HeroSnapshot(sunCeDaughter, "Sun Ce Daughter", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(fathers = setOf(sunCe)))),
+                                HeroSnapshot(sunDeng, "Sun Deng", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(fathers = setOf(sunQuan)))),
+                                // Maternal-only control
+                                HeroSnapshot(sisterA, "Sister A", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(mothers = setOf(matGrandmother)))),
+                                HeroSnapshot(sisterB, "Sister B", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(mothers = setOf(matGrandmother)))),
+                                HeroSnapshot(childOfA, "Child A", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(mothers = setOf(sisterA)))),
+                                HeroSnapshot(childOfB, "Child B", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(mothers = setOf(sisterB)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+
+            // Dual first-cousin paths through Sun Jian and Lady Wu.
+            val cousins = dao.explainKinship(key.value, sunCeDaughter.value, sunDeng.value, 100)
+            assertTrue(cousins.quarantinedClaims.isEmpty())
+            val cousinPaths = cousins.supportedPaths.filter { it.kind == FamilyKinshipKind.FIRST_COUSIN }
+            assertEquals(2, cousinPaths.size)
+            val viaGrandparents = cousinPaths.map { it.steps[1].toHeroId }.toSet()
+            assertEquals(setOf(sunJian.value, ladyWu.value), viaGrandparents)
+            assertTrue(cousinPaths.all { it.siblingCertainty == SiblingCertainty.FULL })
+
+            // Uncle and niece paths in both directions.
+            val uncle = dao.explainKinship(key.value, sunCeDaughter.value, sunQuan.value, 100)
+            assertEquals(2, uncle.supportedPaths.count { it.kind == FamilyKinshipKind.AUNT_OR_UNCLE })
+            val niece = dao.explainKinship(key.value, sunQuan.value, sunCeDaughter.value, 100)
+            assertEquals(2, niece.supportedPaths.count { it.kind == FamilyKinshipKind.NIECE_OR_NEPHEW })
+
+            // Grandparent and grandchild in both directions.
+            assertEquals(
+                KinshipLineage.PATERNAL,
+                dao.explainKinship(key.value, sunCeDaughter.value, sunJian.value, 100)
+                    .supportedPaths.single { it.kind == FamilyKinshipKind.GRANDPARENT }.lineage,
+            )
+            assertEquals(
+                KinshipLineage.PATERNAL,
+                dao.explainKinship(key.value, sunJian.value, sunCeDaughter.value, 100)
+                    .supportedPaths.single { it.kind == FamilyKinshipKind.GRANDCHILD }.lineage,
+            )
+
+            // Maternal-only control preserves MATERNAL lineage and leaves full-vs-half UNRESOLVED.
+            val matCousin = dao.explainKinship(key.value, childOfA.value, childOfB.value, 100)
+                .supportedPaths.single { it.kind == FamilyKinshipKind.FIRST_COUSIN }
+            assertEquals(KinshipLineage.MATERNAL, matCousin.lineage)
+            assertEquals(SiblingCertainty.UNRESOLVED, matCousin.siblingCertainty)
+            assertEquals(
+                KinshipLineage.MATERNAL,
+                dao.explainKinship(key.value, childOfA.value, sisterB.value, 100)
+                    .supportedPaths.single { it.kind == FamilyKinshipKind.AUNT_OR_UNCLE }.lineage,
+            )
+            assertEquals(
+                KinshipLineage.MATERNAL,
+                dao.explainKinship(key.value, sisterB.value, childOfA.value, 100)
+                    .supportedPaths.single { it.kind == FamilyKinshipKind.NIECE_OR_NEPHEW }.lineage,
+            )
+        }
+    }
+
+    @Test
+    fun liuFengConflictFailedReadWithdrawalRewindAndSeparateAdoption() = databaseTest { path ->
+        val liuFeng = HeroId("liu-feng")
+        val fatherA = HeroId("kou-a")
+        val fatherB = HeroId("live-b")
+        val cleanMother = HeroId("mother-m")
+        val liuBei = HeroId("liu-bei")
+        val surnameOnly = HeroId("liu-stranger")
+        val day100 = start
+        val day110 = GameDate(0, 4, 17)
+        val day115 = GameDate(0, 4, 22)
+        val day120 = GameDate(0, 4, 27)
+
+        val key = withDatabase(path) { db ->
+            val services = Services(db)
+            val key = services.sync(1, day100)
+            val dao = db.familyEvidenceDao()
+
+            // Day 100: scenario names father A and clean mother M; Liu Bei is only in special_relations (adoption/sworn).
+            val day100Batch = replay().copy(
+                campaignKey = key,
+                events = listOf(
+                    DayTickEvent(
+                        day100,
+                        listOf(
+                            HeroSnapshot(
+                                liuFeng, "Liu Feng",
+                                nativeSocial = NativeSocialSnapshot(
+                                    specialRelations = mapOf(liuBei to SpecialRelationType.SWORN_BOND),
+                                    scenarioFamily = NativeFamilySnapshot(fathers = setOf(fatherA), mothers = setOf(cleanMother)),
+                                ),
+                            ),
+                            HeroSnapshot(surnameOnly, "Liu Stranger"),
+                        ),
+                    ),
+                ),
+            )
+            services.ingestion.ingest(day100Batch)
+            // Duplicate replay is idempotent.
+            services.ingestion.ingest(day100Batch)
+
+            val at100 = dao.explainKinship(key.value, liuFeng.value, fatherA.value, 100)
+            assertEquals(1, at100.supportedPaths.count { it.kind == FamilyKinshipKind.PARENT })
+            assertTrue(at100.quarantinedClaims.isEmpty())
+            assertEquals(100, at100.supportedPaths.single().steps.single().evidence.single().observedDay)
+            assertNull(at100.supportedPaths.single().steps.single().evidence.single().effectiveDay)
+
+            // Adoption/oath and shared surname supply no descent path.
+            assertTrue(dao.explainKinship(key.value, liuFeng.value, liuBei.value, 100).supportedPaths.isEmpty())
+            assertTrue(dao.explainKinship(key.value, liuFeng.value, surnameOnly.value, 100).supportedPaths.isEmpty())
+
+            // Day 110: live source names B -> quarantine both A and B while clean mother M survives!
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    batchSequence = 2,
+                    events = listOf(
+                        DayTickEvent(
+                            day110,
+                            listOf(
+                                HeroSnapshot(
+                                    liuFeng, "Liu Feng",
+                                    nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(fatherB))),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val at110 = dao.explainKinship(key.value, liuFeng.value, fatherA.value, 110)
+            assertTrue(at110.supportedPaths.isEmpty())
+            assertEquals(setOf(fatherA.value, fatherB.value), at110.quarantinedClaims.map { it.targetId }.toSet())
+            assertTrue(at110.quarantinedClaims.all { FamilyQuarantineReason.CONFLICTING_FATHER in it.reasons })
+            val motherAt110 = dao.explainKinship(key.value, liuFeng.value, cleanMother.value, 110)
+            assertEquals(ParentalRole.MOTHER, motherAt110.supportedPaths.single().parentalRole)
+
+            // Day 115: failed read (fathers = null) preserves the dispute.
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    batchSequence = 3,
+                    events = listOf(
+                        DayTickEvent(
+                            day115,
+                            listOf(
+                                HeroSnapshot(
+                                    liuFeng, "Liu Feng",
+                                    nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = null)),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val at115 = dao.explainKinship(key.value, liuFeng.value, fatherA.value, 115)
+            assertTrue(at115.supportedPaths.isEmpty())
+            assertEquals(setOf(fatherA.value, fatherB.value), at115.quarantinedClaims.map { it.targetId }.toSet())
+            assertTrue(
+                at115.coverage.any {
+                    it.ownerId == liuFeng.value && it.source == FamilyEvidenceSource.LIVE &&
+                        it.slot == FamilyEvidenceSlot.FATHERS && it.status == FamilyCoverageStatus.UNAVAILABLE &&
+                        it.observedDay == 115
+                },
+            )
+
+            // Day 120: complete empty live slot withdraws B, leaving A supported again.
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    batchSequence = 4,
+                    events = listOf(
+                        DayTickEvent(
+                            day120,
+                            listOf(
+                                HeroSnapshot(
+                                    liuFeng, "Liu Feng",
+                                    nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = emptySet())),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val at120 = dao.explainKinship(key.value, liuFeng.value, fatherA.value, 120)
+            assertEquals(ParentalRole.FATHER, at120.supportedPaths.single().parentalRole)
+            assertTrue(at120.quarantinedClaims.isEmpty())
+
+            // Cutoff query at day 110 reveals the dispute without leaking day 120 withdrawal.
+            val historical110 = dao.explainKinship(key.value, liuFeng.value, fatherA.value, 110)
+            assertTrue(historical110.supportedPaths.isEmpty())
+            assertEquals(setOf(fatherA.value, fatherB.value), historical110.quarantinedClaims.map { it.targetId }.toSet())
+            // Cutoff query at day 100 reveals nothing about day 110.
+            assertEquals(1, dao.explainKinship(key.value, liuFeng.value, fatherA.value, 100).supportedPaths.size)
+            assertTrue(dao.explainKinship(key.value, liuFeng.value, fatherA.value, 100).quarantinedClaims.isEmpty())
+            key
+        }
+
+        // Save/reload, campaign isolation with identical hero IDs, and physical rewind to day 110.
+        withDatabase(path) { db ->
+            val services = Services(db)
+            val dao = db.familyEvidenceDao()
+
+            // Reload retains day 120 state.
+            assertEquals(1, dao.explainKinship(key.value, liuFeng.value, fatherA.value, 120).supportedPaths.size)
+
+            // Separate campaign sharing identical hero IDs is completely isolated.
+            val otherKey = services.sync(2, day100, "alt-scenario")
+            assertTrue(dao.explainKinship(otherKey.value, liuFeng.value, fatherA.value, 120).supportedPaths.isEmpty())
+            assertTrue(dao.explainKinship(otherKey.value, liuFeng.value, fatherA.value, 120).quarantinedClaims.isEmpty())
+
+            // Physical rewind of primary campaign to day 110 restores the dispute.
+            assertEquals(key, services.sync(3, day110))
+            val rewound110 = dao.explainKinship(key.value, liuFeng.value, fatherA.value, 110)
+            assertTrue(rewound110.supportedPaths.isEmpty())
+            assertEquals(setOf(fatherA.value, fatherB.value), rewound110.quarantinedClaims.map { it.targetId }.toSet())
+
+            // Physical rewind to day 100 restores clean father A.
+            assertEquals(key, services.sync(4, day100))
+            val rewound100 = dao.explainKinship(key.value, liuFeng.value, fatherA.value, 100)
+            assertEquals(1, rewound100.supportedPaths.size)
+            assertTrue(rewound100.quarantinedClaims.isEmpty())
+        }
+    }
+
+    @Test
+    fun reverseChildExplicitSiblingAndQuarantineRulesAreOrderIndependent() = runTest {
+        val campaign = "camp-1"
+        fun edge(
+            owner: String,
+            target: String,
+            role: FamilyEdgeRole,
+            source: FamilyEvidenceSource = FamilyEvidenceSource.LIVE,
+            slot: FamilyEvidenceSlot = when (role) {
+                FamilyEdgeRole.FATHER -> FamilyEvidenceSlot.FATHERS
+                FamilyEdgeRole.MOTHER -> FamilyEvidenceSlot.MOTHERS
+                FamilyEdgeRole.CHILD -> FamilyEvidenceSlot.CHILDREN
+                FamilyEdgeRole.BROTHER, FamilyEdgeRole.SISTER, FamilyEdgeRole.SIBLING -> FamilyEvidenceSlot.SIBLINGS
+                FamilyEdgeRole.UNKNOWN -> FamilyEvidenceSlot.UNKNOWN_ROLE_CODES
+            },
+            day: Int = 100,
+            unknownCode: Int? = if (role == FamilyEdgeRole.UNKNOWN) 99 else null,
+        ) = FamilyEvidenceEdgeEntity(
+            campaignKey = campaign,
+            ownerId = owner,
+            targetId = target,
+            source = source,
+            slot = slot,
+            role = role,
+            unknownCode = unknownCode,
+            observedDay = day,
+        )
+
+        // 1. Reverse CHILD edge leaves parental role UNSPECIFIED; UNKNOWN code creates no path.
+        val reverseOnly = listOf(edge("p1", "c1", FamilyEdgeRole.CHILD), edge("p1", "u1", FamilyEdgeRole.UNKNOWN))
+        val parentView = FamilyKinshipResolver.resolve(campaign, "c1", "p1", 100, reverseOnly)
+        assertEquals(ParentalRole.UNSPECIFIED, parentView.supportedPaths.single().parentalRole)
+        assertEquals(FamilyEvidenceDirection.REVERSE, parentView.supportedPaths.single().steps.single().evidence.single().direction)
+        val childView = FamilyKinshipResolver.resolve(campaign, "p1", "c1", 100, reverseOnly)
+        assertEquals(ParentalRole.UNSPECIFIED, childView.supportedPaths.single().parentalRole)
+        assertEquals(FamilyEvidenceDirection.FORWARD, childView.supportedPaths.single().steps.single().evidence.single().direction)
+        assertTrue(FamilyKinshipResolver.resolve(campaign, "p1", "u1", 100, reverseOnly).supportedPaths.isEmpty())
+
+        // 2. Explicit sibling link works both ways without inventing sex on reverse endpoint.
+        val sibEdges = listOf(edge("s1", "s2", FamilyEdgeRole.BROTHER))
+        val s1ToS2 = FamilyKinshipResolver.resolve(campaign, "s1", "s2", 100, sibEdges).supportedPaths.single()
+        assertEquals(FamilyEdgeRole.BROTHER, s1ToS2.explicitSiblingRole)
+        assertEquals(SiblingCertainty.UNRESOLVED, s1ToS2.siblingCertainty)
+        val s2ToS1 = FamilyKinshipResolver.resolve(campaign, "s2", "s1", 100, sibEdges).supportedPaths.single()
+        assertEquals(FamilyEdgeRole.SIBLING, s2ToS1.explicitSiblingRole)
+        assertEquals(FamilyEvidenceDirection.REVERSE, s2ToS1.steps.single().evidence.single().direction)
+
+        // 3. All quarantine rules + order independence + clean maternal survival.
+        val impossibleEdges = listOf(
+            // Conflicting mothers on mchild with clean father mdad
+            edge("mchild", "mom1", FamilyEdgeRole.MOTHER),
+            edge("mchild", "mom2", FamilyEdgeRole.MOTHER),
+            edge("mchild", "mdad", FamilyEdgeRole.FATHER),
+            // Dual parental role (same hero listed as both FATHER and MOTHER)
+            edge("dchild", "dual", FamilyEdgeRole.FATHER),
+            edge("dchild", "dual", FamilyEdgeRole.MOTHER),
+            // > 2 distinct total parents including reverse CHILD edge
+            edge("tchild", "tp1", FamilyEdgeRole.FATHER),
+            edge("tchild", "tp2", FamilyEdgeRole.MOTHER),
+            edge("tp3", "tchild", FamilyEdgeRole.CHILD),
+            // Self-parentage
+            edge("self", "self", FamilyEdgeRole.FATHER),
+            // 3-node cycle cycA -> cycB -> cycC -> cycA plus clean external mother cycMom -> cycA
+            edge("cycA", "cycB", FamilyEdgeRole.FATHER),
+            edge("cycB", "cycC", FamilyEdgeRole.FATHER),
+            edge("cycC", "cycA", FamilyEdgeRole.FATHER),
+            edge("cycA", "cycMom", FamilyEdgeRole.MOTHER),
+        )
+        val forward = FamilyKinshipResolver.resolve(campaign, "cycA", "cycMom", 100, impossibleEdges)
+        val reversed = FamilyKinshipResolver.resolve(campaign, "cycA", "cycMom", 100, impossibleEdges.reversed())
+        assertEquals(forward, reversed)
+        assertEquals(ParentalRole.MOTHER, forward.supportedPaths.single().parentalRole)
+        assertEquals(3, forward.quarantinedClaims.count { FamilyQuarantineReason.ANCESTRY_CYCLE in it.reasons })
+
+        // Conflicting mothers: both moms quarantined, clean father survives.
+        val mRes = FamilyKinshipResolver.resolve(campaign, "mchild", "mdad", 100, impossibleEdges)
+        assertEquals(FamilyKinshipResolver.resolve(campaign, "mchild", "mdad", 100, impossibleEdges.reversed()), mRes)
+        assertEquals(ParentalRole.FATHER, mRes.supportedPaths.single().parentalRole)
+        assertEquals(2, mRes.quarantinedClaims.count { FamilyQuarantineReason.CONFLICTING_MOTHER in it.reasons })
+
+        // Dual parental role: both claims quarantined.
+        val dRes = FamilyKinshipResolver.resolve(campaign, "dchild", "dual", 100, impossibleEdges)
+        assertTrue(dRes.supportedPaths.isEmpty())
+        assertEquals(2, dRes.quarantinedClaims.count { FamilyQuarantineReason.DUAL_PARENTAL_ROLE in it.reasons })
+
+        // > 2 distinct total parents including reverse CHILD: all 3 quarantined.
+        val tRes = FamilyKinshipResolver.resolve(campaign, "tchild", "tp1", 100, impossibleEdges)
+        assertTrue(tRes.supportedPaths.isEmpty())
+        assertEquals(3, tRes.quarantinedClaims.count { FamilyQuarantineReason.TOO_MANY_PARENTS in it.reasons })
+
+        // Self-parentage: quarantined and no self path.
+        val selfRes = FamilyKinshipResolver.resolve(campaign, "self", "self", 100, impossibleEdges)
+        assertTrue(selfRes.supportedPaths.isEmpty())
+        assertEquals(1, selfRes.quarantinedClaims.count { FamilyQuarantineReason.SELF_PARENTAGE in it.reasons })
+
+        // Unrelated clean family in the same campaign sees no quarantined claims from the others.
+        val clean = impossibleEdges + listOf(edge("cleanChild", "cleanMom", FamilyEdgeRole.MOTHER))
+        val cleanRes = FamilyKinshipResolver.resolve(campaign, "cleanChild", "cleanMom", 100, clean)
+        assertEquals(1, cleanRes.supportedPaths.size)
+        assertTrue(cleanRes.quarantinedClaims.isEmpty())
+    }
+
+    @Test
+    fun upgradedCampaignReproducesSameExplanationAcrossReloadAndReplay() = databaseTest { path ->
+        val parent = HeroId("u-parent")
+        val childA = HeroId("u-child-a")
+        val childB = HeroId("u-child-b")
+        val day100 = start
+        val key = withDatabase(path) { db ->
+            val services = Services(db)
+            val key = services.sync(1, day100)
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    events = listOf(
+                        DayTickEvent(
+                            day100,
+                            listOf(
+                                HeroSnapshot(
+                                    childA, "A",
+                                    nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(parent to SpecialRelationType.FATHER)),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            key
+        }
+        BundledSQLiteDriver().open(path).use {
+            it.execSQL("DROP TABLE family_evidence_edges")
+            it.execSQL("DROP TABLE family_evidence_coverage")
+            it.execSQL("PRAGMA user_version = 9")
+        }
+        val expected = withDatabase(path) { db ->
+            val services = Services(db)
+            assertEquals(key, services.sync(2, day100))
+            val tick = DayTickEvent(
+                day100,
+                listOf(
+                    HeroSnapshot(childA, "A", nativeSocial = NativeSocialSnapshot(scenarioFamily = NativeFamilySnapshot(fathers = setOf(parent)))),
+                    HeroSnapshot(childB, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(parent)))),
+                ),
+            )
+            val batch = replay().copy(campaignKey = key, sessionEpoch = 2, events = listOf(tick))
+            services.ingestion.ingest(batch)
+            val first = db.familyEvidenceDao().explainKinship(key.value, childA.value, childB.value, 100)
+            assertEquals(SiblingCertainty.UNRESOLVED, first.supportedPaths.single().siblingCertainty)
+            assertEquals(KinshipLineage.PATERNAL, first.supportedPaths.single().lineage)
+            // Duplicate replay produces identical explanation.
+            services.ingestion.ingest(batch)
+            assertEquals(first, db.familyEvidenceDao().explainKinship(key.value, childA.value, childB.value, 100))
+            first
+        }
+        withDatabase(path) { db ->
+            assertEquals(expected, db.familyEvidenceDao().explainKinship(key.value, childA.value, childB.value, 100))
         }
     }
 

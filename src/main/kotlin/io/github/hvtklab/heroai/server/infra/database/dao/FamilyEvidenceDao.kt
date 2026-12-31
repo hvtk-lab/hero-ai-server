@@ -23,6 +23,14 @@ interface FamilyEvidenceDao {
 
     @Query(
         """SELECT * FROM family_evidence_edges
+            WHERE campaign_key = :campaignKey AND is_reverted = 0
+              AND observed_day <= :day AND (ended_day IS NULL OR ended_day > :day)
+            ORDER BY observed_day ASC, id ASC""",
+    )
+    suspend fun findEdgesAt(campaignKey: String, day: Int): List<FamilyEvidenceEdgeEntity>
+
+    @Query(
+        """SELECT * FROM family_evidence_edges
             WHERE campaign_key = :campaignKey AND owner_id = :ownerId AND is_reverted = 0 AND ended_day IS NULL
             ORDER BY observed_day ASC, id ASC""",
     )
