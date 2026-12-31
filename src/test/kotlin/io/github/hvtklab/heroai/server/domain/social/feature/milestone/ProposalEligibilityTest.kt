@@ -346,4 +346,31 @@ class ProposalEligibilityTest {
             ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE,
         )
     }
+
+    @Test
+    fun reusesSinglePreparedFamilyGraphAndCachesPerUnorderedPairAcrossActions() {
+        val anchors = listOf(
+            edge("a", "p1", FamilyEdgeRole.FATHER),
+            edge("b", "p2", FamilyEdgeRole.FATHER),
+            edge("p1", "gp", FamilyEdgeRole.FATHER),
+            edge("p2", "gp", FamilyEdgeRole.FATHER),
+            edge("x", "y", FamilyEdgeRole.BROTHER),
+        )
+        val prepared = PreparedFamilyEvidence.prepare(campaign, 50, anchors)
+        assertEquals(1, prepared.graphPreparationCount)
+
+        for (action in allActions) {
+            ProposalEligibility.check(hero("a"), hero("b"), action, null, prepared)
+            ProposalEligibility.check(hero("b"), hero("a"), action, null, prepared)
+            ProposalEligibility.check(hero("x"), hero("y"), action, null, prepared)
+        }
+        assertEquals(1, prepared.graphPreparationCount)
+        assertEquals(2, prepared.resolvedPairCount)
+
+        // Matches direct FamilyKinshipResolver.resolve in both directions.
+        val directAB = io.github.hvtklab.heroai.server.domain.social.FamilyKinshipResolver.resolve(campaign, "a", "b", 50, anchors)
+        val preparedAB = prepared.explain("a", "b")
+        assertEquals(directAB.supportedPaths, preparedAB.supportedPaths)
+        assertEquals(directAB.quarantinedClaims, preparedAB.quarantinedClaims)
+    }
 }

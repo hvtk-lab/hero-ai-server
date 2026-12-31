@@ -6,7 +6,6 @@ import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.server.domain.social.FamilyKinshipResolver
-import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipExplanation
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipKind
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyQuarantineReason
@@ -39,29 +38,35 @@ data class ProposalFamilyCheck(
 }
 
 /**
- * Snapshot-scoped prepared family evidence graph reused across all pair checks in one tick or batch
- * to avoid per-pair database queries or repeated graph construction.
+ * Snapshot-scoped prepared family evidence reusing one shared [FamilyKinshipResolver.PreparedFamilyGraph]
+ * across all pair and action checks in a tick or batch (F3 — zero repeated conflict classification).
  */
 class PreparedFamilyEvidence private constructor(
     val campaignKey: String,
     val cutoffDay: Int,
     val verification: VanillaVerificationResult?,
-    private val effectiveEdges: List<FamilyEvidenceEdgeEntity>,
-    private val coverage: List<FamilyEvidenceCoverageEntity>,
-    private val cleanParentEdges: Set<DirectedParentEdge>,
-    private val cleanParentsByChild: Map<String, Set<String>>,
-    private val cleanChildrenByParent: Map<String, Set<String>>,
-    private val cleanSiblingPairs: Set<Pair<String, String>>,
-    private val nonSelfParentClaims: List<ParentEdgeClaim>,
-    private val nonSelfSiblingClaims: List<SiblingEdgeClaim>,
+    internal val graph: FamilyKinshipResolver.PreparedFamilyGraph,
 ) {
-    internal data class DirectedParentEdge(val childId: String, val parentId: String, val role: ParentalRole)
-    internal data class ParentEdgeClaim(val childId: String, val parentId: String, val role: ParentalRole)
-    internal data class SiblingEdgeClaim(val leftId: String, val rightId: String)
+    /** Number of times the underlying kinship graph was prepared for this immutable snapshot (always 1). */
+    val graphPreparationCount: Int = 1
 
-    /** Resolves confirmed `#66` paths plus curated ancestry (when verified) for [heroAId] and [heroBId]. */
+    /** Number of distinct unordered pairs evaluated against [graph] (exposed for regression checks). */
+    var resolvedPairCount: Int = 0
+        private set
+
+    private val pairDecisionCache = hashMapOf<Pair<String, String>, PairVerdict>()
+
+    private data class PairVerdict(
+        val decision: ProposalFamilyDecision,
+        val confirmedKinds: Set<FamilyKinshipKind>,
+        val sources: Set<FamilyEvidenceSource>,
+        val reason: String,
+        val explanation: FamilyKinshipExplanation,
+    )
+
+    /** Resolves confirmed `#66` paths plus curated ancestry (when verified) using the prepared [graph]. */
     fun explain(heroAId: String, heroBId: String): FamilyKinshipExplanation =
-        FamilyKinshipResolver.resolve(campaignKey, heroAId, heroBId, cutoffDay, effectiveEdges, coverage)
+        graph.resolve(heroAId, heroBId)
 
     /**
      * Checks whether [action] between [heroAId] and [heroBId] is allowed, blocked by a confirmed `#66` path
@@ -82,104 +87,104 @@ class PreparedFamilyEvidence private constructor(
             )
         }
 
-        val explanation = explain(heroAId.value, heroBId.value)
-        if (explanation.supportedPaths.isNotEmpty()) {
-            val kinds = explanation.supportedPaths.mapTo(linkedSetOf()) { it.kind }
-            val sources = explanation.supportedPaths
-                .flatMap { path -> path.steps.flatMap { it.evidence } + path.classificationEvidence }
-                .mapTo(linkedSetOf()) { it.source }
-            return ProposalFamilyCheck(
-                decision = ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP,
-                action = action,
-                confirmedKinds = kinds,
-                sources = sources,
-                reason = "confirmed_kinship:${kinds.joinToString(",") { it.name }}",
-                explanation = explanation,
-                verification = verification,
-            )
+        val canonical = canonicalPair(heroAId.value, heroBId.value)
+        val verdict = pairDecisionCache.getOrPut(canonical) {
+            resolvedPairCount++
+            evaluatePair(canonical.first, canonical.second)
         }
 
-        if (directBloodRelative) {
+        if (verdict.decision == ProposalFamilyDecision.ALLOWED && directBloodRelative) {
             return ProposalFamilyCheck(
                 decision = ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP,
                 action = action,
                 sources = setOf(FamilyEvidenceSource.LIVE),
                 reason = "direct_blood_role",
-                explanation = explanation,
+                explanation = verdict.explanation,
                 verification = verification,
             )
         }
 
-        val hasActionableDispute = explanation.quarantinedClaims.any {
+        return ProposalFamilyCheck(
+            decision = verdict.decision,
+            action = action,
+            confirmedKinds = verdict.confirmedKinds,
+            sources = verdict.sources,
+            reason = verdict.reason,
+            explanation = verdict.explanation,
+            verification = verification,
+        )
+    }
+
+    private fun evaluatePair(first: String, second: String): PairVerdict {
+        val explanation = graph.resolve(first, second)
+        if (explanation.supportedPaths.isNotEmpty()) {
+            val kinds = explanation.supportedPaths.mapTo(linkedSetOf()) { it.kind }
+            val sources = explanation.supportedPaths
+                .flatMap { path -> path.steps.flatMap { it.evidence } + path.classificationEvidence }
+                .mapTo(linkedSetOf()) { it.source }
+            return PairVerdict(
+                decision = ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP,
+                confirmedKinds = kinds,
+                sources = sources,
+                reason = "confirmed_kinship:${kinds.joinToString(",") { it.name }}",
+                explanation = explanation,
+            )
+        }
+
+        val actionableDisputes = explanation.quarantinedClaims.filter {
             FamilyQuarantineReason.SELF_PARENTAGE !in it.reasons &&
                 FamilyQuarantineReason.SELF_SIBLING !in it.reasons &&
                 FamilyQuarantineReason.DISJOINT_SIBLING_PARENTS !in it.reasons
         }
-        if (hasActionableDispute) {
-            val disputeSources = explanation.quarantinedClaims
-                .filter {
-                    FamilyQuarantineReason.SELF_PARENTAGE !in it.reasons &&
-                        FamilyQuarantineReason.SELF_SIBLING !in it.reasons &&
-                        FamilyQuarantineReason.DISJOINT_SIBLING_PARENTS !in it.reasons
-                }
-                .mapTo(linkedSetOf()) { it.source }
-            val disputeKind = findConsistentDisputedPath(heroAId.value, heroBId.value, explanation)
+        if (actionableDisputes.isNotEmpty()) {
+            val disputeSources = actionableDisputes.mapTo(linkedSetOf()) { it.source }
+            val disputeKind = findConsistentDisputedPath(first, second, explanation)
             if (disputeKind != null) {
-                return ProposalFamilyCheck(
+                return PairVerdict(
                     decision = ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE,
-                    action = action,
+                    confirmedKinds = emptySet(),
                     sources = disputeSources,
                     reason = "disputed_kinship:${disputeKind.name}",
                     explanation = explanation,
-                    verification = verification,
                 )
             }
         }
 
-        return ProposalFamilyCheck(
+        return PairVerdict(
             decision = ProposalFamilyDecision.ALLOWED,
-            action = action,
+            confirmedKinds = emptySet(),
+            sources = emptySet(),
             reason = "clear",
             explanation = explanation,
-            verification = verification,
         )
     }
 
     /**
      * Bounded 2-hop consistent dispute-impact search matching `#66`'s max depth (grandparent / first cousin).
-     *
-     * Returns the first `#66` [FamilyKinshipKind] completable by a consistent subset of candidate edges
-     * (at most 1 father, 1 mother, and 2 distinct parents per hero; acyclic; no disjoint-sibling contradiction)
-     * that uses at least one disputed edge, or `null` when no credible dispute can relate the pair.
      */
     private fun findConsistentDisputedPath(
-        heroA: String,
-        heroB: String,
+        first: String,
+        second: String,
         explanation: FamilyKinshipExplanation,
     ): FamilyKinshipKind? {
-        val withinTwoHops = computeTwoHopNeighborhood(heroA, heroB)
+        val withinTwoHops = graph.twoHopNeighborhood(first, second, MAX_DISPUTE_HOPS)
 
         val disjointSiblingPairs = explanation.quarantinedClaims
             .filter { FamilyQuarantineReason.DISJOINT_SIBLING_PARENTS in it.reasons }
             .mapTo(hashSetOf()) { canonicalPair(it.ownerId, it.targetId) }
 
-        val candidateParentEdges = linkedSetOf<ParentEdgeClaim>()
-        for (claim in nonSelfParentClaims) {
-            if (claim.childId in withinTwoHops && claim.parentId in withinTwoHops) {
-                candidateParentEdges += claim
-            }
+        val candidateParentEdges = graph.nonSelfParentClaims.filter {
+            it.childId in withinTwoHops && it.parentId in withinTwoHops
         }
-        val candidateSiblingPairs = linkedSetOf<Pair<String, String>>()
-        for (claim in nonSelfSiblingClaims) {
-            val pair = canonicalPair(claim.leftId, claim.rightId)
-            if (pair in disjointSiblingPairs) continue
-            if (pair.first in withinTwoHops && pair.second in withinTwoHops) {
-                candidateSiblingPairs += pair
-            }
+        val candidateSiblingPairs = graph.nonSelfSiblingPairs.filter { pair ->
+            pair !in disjointSiblingPairs && pair.first in withinTwoHops && pair.second in withinTwoHops
         }
 
-        // Index clean edges (confirmed) vs disputed edges (quarantined but eligible individually).
+        val cleanParentEdges = graph.cleanParentLinks
         val cleanParentPairs = cleanParentEdges.mapTo(hashSetOf()) { it.childId to it.parentId }
+        val cleanRoleMap = cleanParentEdges.associate { (it.childId to it.parentId) to it.role }
+        val cleanSiblingPairs = graph.cleanSiblingPairs
+
         val parentsOf = candidateParentEdges.groupBy { it.childId }
         val childrenOf = candidateParentEdges.groupBy { it.parentId }
         val siblingsOf = linkedMapOf<String, MutableSet<String>>()
@@ -188,14 +193,16 @@ class PreparedFamilyEvidence private constructor(
             siblingsOf.getOrPut(pair.second) { linkedSetOf() }.add(pair.first)
         }
 
-        fun isDisputedParent(e: ParentEdgeClaim): Boolean = (e.childId to e.parentId) !in cleanParentPairs
-        fun isDisputedSibling(u: String, v: String): Boolean = canonicalPair(u, v) !in cleanSiblingPairs
+        fun isDisputedParent(e: FamilyKinshipResolver.PreparedFamilyGraph.RawParentLink): Boolean =
+            (e.childId to e.parentId) !in cleanParentPairs
+
+        fun isDisputedSibling(u: String, v: String): Boolean =
+            canonicalPair(u, v) !in cleanSiblingPairs
 
         fun isConsistent(
-            chosenParents: List<ParentEdgeClaim>,
+            chosenParents: List<FamilyKinshipResolver.PreparedFamilyGraph.RawParentLink>,
             chosenSiblings: List<Pair<String, String>>,
         ): Boolean {
-            // Check per-child role/count caps over (cleanParentEdges ∪ chosenParents).
             val fathers = hashMapOf<String, MutableSet<String>>()
             val mothers = hashMapOf<String, MutableSet<String>>()
             val allParents = hashMapOf<String, MutableSet<String>>()
@@ -225,8 +232,6 @@ class PreparedFamilyEvidence private constructor(
                 return true
             }
 
-            // Start from clean edges; if a chosen disputed edge re-specifies the same (child, parent), refine its role.
-            val cleanRoleMap = cleanParentEdges.associate { (it.childId to it.parentId) to it.role }
             for (edge in cleanParentEdges) {
                 if (!addParent(edge.childId, edge.parentId, edge.role)) return false
             }
@@ -240,7 +245,6 @@ class PreparedFamilyEvidence private constructor(
                 if (!addParent(edge.childId, edge.parentId, edge.role)) return false
             }
 
-            // Acyclicity check on (cleanParentEdges ∪ chosenParents).
             val color = hashMapOf<String, Int>()
             fun hasCycle(node: String): Boolean {
                 color[node] = 1
@@ -257,7 +261,6 @@ class PreparedFamilyEvidence private constructor(
                 if ((color[node] ?: 0) == 0 && hasCycle(node)) return false
             }
 
-            // Check explicit sibling edges are not disproved by two complete disjoint parent sets.
             for ((u, v) in chosenSiblings) {
                 val pu = allParents[u].orEmpty()
                 val pv = allParents[v].orEmpty()
@@ -265,9 +268,6 @@ class PreparedFamilyEvidence private constructor(
             }
             return true
         }
-
-        // Order endpoints canonically so (heroA, heroB) and (heroB, heroA) evaluate identically.
-        val (first, second) = if (heroA <= heroB) heroA to heroB else heroB to heroA
 
         // 1. Direct PARENT / CHILD (1 hop)
         for (e in parentsOf[first].orEmpty()) {
@@ -316,7 +316,7 @@ class PreparedFamilyEvidence private constructor(
             }
         }
 
-        // 5. PARENT_SIBLING (parent of first is sibling of second)
+        // 5. PARENT_SIBLING
         for (eAP in parentsOf[first].orEmpty()) {
             val p = eAP.parentId
             if (p == second) continue
@@ -338,7 +338,7 @@ class PreparedFamilyEvidence private constructor(
             }
         }
 
-        // 6. SIBLING_CHILD (first is sibling of parent of second)
+        // 6. SIBLING_CHILD
         for (eBP in parentsOf[second].orEmpty()) {
             val p = eBP.parentId
             if (p == first) continue
@@ -360,7 +360,7 @@ class PreparedFamilyEvidence private constructor(
             }
         }
 
-        // 7. FIRST_COUSIN (distinct parents of first and second are siblings)
+        // 7. FIRST_COUSIN
         for (eAP in parentsOf[first].orEmpty()) {
             val pA = eAP.parentId
             if (pA == second) continue
@@ -393,33 +393,6 @@ class PreparedFamilyEvidence private constructor(
         return null
     }
 
-    private fun computeTwoHopNeighborhood(heroA: String, heroB: String): Set<String> {
-        val adj = hashMapOf<String, MutableSet<String>>()
-        for (c in nonSelfParentClaims) {
-            adj.getOrPut(c.childId) { hashSetOf() }.add(c.parentId)
-            adj.getOrPut(c.parentId) { hashSetOf() }.add(c.childId)
-        }
-        for (s in nonSelfSiblingClaims) {
-            adj.getOrPut(s.leftId) { hashSetOf() }.add(s.rightId)
-            adj.getOrPut(s.rightId) { hashSetOf() }.add(s.leftId)
-        }
-        val reached = hashSetOf<String>()
-        for (seed in listOf(heroA, heroB)) {
-            reached += seed
-            var frontier = setOf(seed)
-            repeat(MAX_DISPUTE_HOPS) {
-                val next = hashSetOf<String>()
-                for (u in frontier) {
-                    for (v in adj[u].orEmpty()) {
-                        if (reached.add(v)) next += v
-                    }
-                }
-                frontier = next
-            }
-        }
-        return reached
-    }
-
     companion object {
         const val MAX_DISPUTE_HOPS = 2
 
@@ -427,8 +400,8 @@ class PreparedFamilyEvidence private constructor(
             if (a <= b) a to b else b to a
 
         /**
-         * Prepares native family evidence at [cutoffDay] and merges verified `cao-v1` curated edges on read
-         * when [scenarioId] and native `SCENARIO` Cao anchors pass [VanillaCampaignVerifier.verify].
+         * Prepares native family evidence at [cutoffDay] once and merges verified `cao-v1` curated edges on read
+         * when [scenarioId] and [scenarioProfile] pass [VanillaCampaignVerifier.verify].
          */
         fun prepare(
             campaignKey: String,
@@ -463,155 +436,13 @@ class PreparedFamilyEvidence private constructor(
                 emptyList()
             }
             val combined = if (curatedEdges.isEmpty()) nativeActive else nativeActive + curatedEdges
-
-            val nonSelfParentClaims = linkedSetOf<ParentEdgeClaim>()
-            val nonSelfSiblingClaims = linkedSetOf<SiblingEdgeClaim>()
-            for (edge in combined) {
-                if (edge.ownerId == edge.targetId) continue
-                when (edge.role) {
-                    FamilyEdgeRole.FATHER -> nonSelfParentClaims += ParentEdgeClaim(edge.ownerId, edge.targetId, ParentalRole.FATHER)
-                    FamilyEdgeRole.MOTHER -> nonSelfParentClaims += ParentEdgeClaim(edge.ownerId, edge.targetId, ParentalRole.MOTHER)
-                    FamilyEdgeRole.CHILD -> nonSelfParentClaims += ParentEdgeClaim(edge.targetId, edge.ownerId, ParentalRole.UNSPECIFIED)
-                    FamilyEdgeRole.BROTHER,
-                    FamilyEdgeRole.SISTER,
-                    FamilyEdgeRole.SIBLING,
-                    -> {
-                        val (l, r) = canonicalPair(edge.ownerId, edge.targetId)
-                        nonSelfSiblingClaims += SiblingEdgeClaim(l, r)
-                    }
-                    FamilyEdgeRole.UNKNOWN -> Unit
-                }
-            }
-
-            // Mirror FamilyKinshipResolver's clean-edge classification once per snapshot.
-            val cleanResult = computeCleanGraph(nonSelfParentClaims.toList(), nonSelfSiblingClaims.toList())
-
+            val graph = FamilyKinshipResolver.prepare(campaignKey, cutoffDay, combined, coverage)
             return PreparedFamilyEvidence(
                 campaignKey = campaignKey,
                 cutoffDay = cutoffDay,
                 verification = verification,
-                effectiveEdges = combined,
-                coverage = coverage,
-                cleanParentEdges = cleanResult.cleanParents,
-                cleanParentsByChild = cleanResult.parentsByChild,
-                cleanChildrenByParent = cleanResult.childrenByParent,
-                cleanSiblingPairs = cleanResult.cleanSiblings,
-                nonSelfParentClaims = nonSelfParentClaims.toList(),
-                nonSelfSiblingClaims = nonSelfSiblingClaims.toList(),
+                graph = graph,
             )
-        }
-
-        private data class CleanGraph(
-            val cleanParents: Set<DirectedParentEdge>,
-            val parentsByChild: Map<String, Set<String>>,
-            val childrenByParent: Map<String, Set<String>>,
-            val cleanSiblings: Set<Pair<String, String>>,
-        )
-
-        private fun computeCleanGraph(
-            parentClaims: List<ParentEdgeClaim>,
-            siblingClaims: List<SiblingEdgeClaim>,
-        ): CleanGraph {
-            val quarantinedParent = hashSetOf<ParentEdgeClaim>()
-            val byChild = parentClaims.groupBy { it.childId }
-            for ((_, claims) in byChild) {
-                for ((_, pairClaims) in claims.groupBy { it.parentId }) {
-                    val roles = pairClaims.map { it.role }.toSet()
-                    if (ParentalRole.FATHER in roles && ParentalRole.MOTHER in roles) {
-                        quarantinedParent += pairClaims
-                    }
-                }
-                val fatherIds = claims.filter { it.role == ParentalRole.FATHER }.map { it.parentId }.toSet()
-                if (fatherIds.size > 1) {
-                    quarantinedParent += claims.filter { it.parentId in fatherIds }
-                }
-                val motherIds = claims.filter { it.role == ParentalRole.MOTHER }.map { it.parentId }.toSet()
-                if (motherIds.size > 1) {
-                    quarantinedParent += claims.filter { it.parentId in motherIds }
-                }
-                val remaining = claims.filter { it !in quarantinedParent }
-                if (remaining.map { it.parentId }.toSet().size > 2) {
-                    quarantinedParent += remaining
-                }
-            }
-
-            // Tarjan SCC on remaining claims.
-            val acyclicCandidates = parentClaims.filter { it !in quarantinedParent }
-            val adj = hashMapOf<String, MutableSet<String>>()
-            val nodes = linkedSetOf<String>()
-            for (c in acyclicCandidates) {
-                nodes += c.childId
-                nodes += c.parentId
-                adj.getOrPut(c.childId) { linkedSetOf() }.add(c.parentId)
-            }
-            var nextIdx = 0
-            val idx = hashMapOf<String, Int>()
-            val low = hashMapOf<String, Int>()
-            val onStack = hashSetOf<String>()
-            val stack = ArrayDeque<String>()
-            val compOf = hashMapOf<String, Int>()
-            val compSize = hashMapOf<Int, Int>()
-            var nextComp = 0
-            fun scc(u: String) {
-                idx[u] = nextIdx
-                low[u] = nextIdx
-                nextIdx++
-                stack.addLast(u)
-                onStack += u
-                for (v in adj[u].orEmpty().sorted()) {
-                    if (v !in idx) {
-                        scc(v)
-                        low[u] = minOf(low.getValue(u), low.getValue(v))
-                    } else if (v in onStack) {
-                        low[u] = minOf(low.getValue(u), idx.getValue(v))
-                    }
-                }
-                if (low[u] == idx[u]) {
-                    val cid = nextComp++
-                    var count = 0
-                    while (true) {
-                        val m = stack.removeLast()
-                        onStack -= m
-                        compOf[m] = cid
-                        count++
-                        if (m == u) break
-                    }
-                    compSize[cid] = count
-                }
-            }
-            for (n in nodes.sorted()) {
-                if (n !in idx) scc(n)
-            }
-            for (c in acyclicCandidates) {
-                val cid = compOf[c.childId]
-                if (cid != null && cid == compOf[c.parentId] && (compSize[cid] ?: 0) > 1) {
-                    quarantinedParent += c
-                }
-            }
-
-            val cleanEdges = linkedSetOf<DirectedParentEdge>()
-            val parentsByChild = linkedMapOf<String, MutableSet<String>>()
-            val childrenByParent = linkedMapOf<String, MutableSet<String>>()
-            for ((pair, claims) in parentClaims.filter { it !in quarantinedParent }.groupBy { it.childId to it.parentId }) {
-                val role = when {
-                    claims.any { it.role == ParentalRole.FATHER } -> ParentalRole.FATHER
-                    claims.any { it.role == ParentalRole.MOTHER } -> ParentalRole.MOTHER
-                    else -> ParentalRole.UNSPECIFIED
-                }
-                cleanEdges += DirectedParentEdge(pair.first, pair.second, role)
-                parentsByChild.getOrPut(pair.first) { linkedSetOf() }.add(pair.second)
-                childrenByParent.getOrPut(pair.second) { linkedSetOf() }.add(pair.first)
-            }
-
-            val cleanSiblings = linkedSetOf<Pair<String, String>>()
-            for (sib in siblingClaims) {
-                val left = parentsByChild[sib.leftId].orEmpty()
-                val right = parentsByChild[sib.rightId].orEmpty()
-                if (left.size == 2 && right.size == 2 && left.none { it in right }) continue
-                cleanSiblings += canonicalPair(sib.leftId, sib.rightId)
-            }
-
-            return CleanGraph(cleanEdges, parentsByChild, childrenByParent, cleanSiblings)
         }
     }
 }
