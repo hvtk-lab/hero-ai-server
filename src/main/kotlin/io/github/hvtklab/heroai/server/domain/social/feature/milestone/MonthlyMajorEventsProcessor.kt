@@ -11,6 +11,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.MonthlyMajorEventsResult
 import io.github.hvtklab.heroai.server.domain.social.model.MonthlyRound
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
+import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.seeding.nativePlayerBonds
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
@@ -46,6 +47,7 @@ class MonthlyMajorEventsProcessor(
         playerBondsSynced: Boolean = false,
         markedCrushes: Set<HeroId> = emptySet(),
         severedPairs: Set<HeroPair> = emptySet(),
+        familyEvidence: PreparedFamilyEvidence? = null,
     ): MonthlyMajorEventsResult {
         val round = MonthlyRound(
             event,
@@ -56,6 +58,7 @@ class MonthlyMajorEventsProcessor(
             log,
             markedCrushes,
             severedPairs,
+            familyEvidence,
         )
         val showNpcNotifications = settings?.showNpcMilestoneNotifications ?: true
         val romance = RomanceEligibility(
@@ -88,7 +91,7 @@ class MonthlyMajorEventsProcessor(
             }
             val heroA = round.heroById[rel.pair.heroA] ?: continue
             val heroB = round.heroById[rel.pair.heroB] ?: continue
-            if (MilestoneEligibility.areBloodRelatives(heroA, heroB, rel.specialRole)) continue
+            if (ProposalEligibility.isBlockedOrDeferred(heroA, heroB, rel.specialRole, familyEvidence)) continue
             if (MilestoneEligibility.areAlreadyNativeSwornOrSpouse(heroA, heroB, playerHeroId)) continue
             cooldownSkipped++
             val effPts = MilestoneEligibility.effectivePoints(rel, heroA, heroB, playerHeroId)
@@ -135,11 +138,21 @@ class MonthlyMajorEventsProcessor(
                 continue
             }
 
-            if (MilestoneEligibility.areBloodRelatives(heroA, heroB, current.specialRole)) {
-                log.debug(
+            val familyCheck = ProposalEligibility.check(
+                heroA = heroA,
+                heroB = heroB,
+                action = ProposalKind.CONFESS,
+                specialRole = current.specialRole,
+                familyEvidence = familyEvidence,
+            )
+            if (!familyCheck.isAllowed) {
+                log.info(
                     DiagLog.line(
-                        "milestone_skipped",
-                        "reason" to "blood_relative",
+                        "milestone_blocked",
+                        "milestone" to "ANY",
+                        "reason" to familyCheck.reason,
+                        "decision" to familyCheck.decision.name,
+                        "sources" to familyCheck.sources.joinToString(",") { it.name },
                         "pair" to "${current.pair.heroA.value}:${current.pair.heroB.value}",
                     ),
                 )

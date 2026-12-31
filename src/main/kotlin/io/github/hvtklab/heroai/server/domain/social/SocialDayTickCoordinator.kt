@@ -7,6 +7,7 @@ import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
@@ -68,6 +69,7 @@ internal class SocialDayTickCoordinator(
             markedCrushes: Set<HeroId> = emptySet(),
             pendingBondPairs: Set<HeroPair> = emptySet(),
             severedPairs: Set<HeroPair> = emptySet(),
+            familyEvidence: PreparedFamilyEvidence? = null,
         ): SocialDayDiff {
             val bonds = existing.toMutableMap()
             val changes = mutableListOf<SocialChange>()
@@ -106,7 +108,7 @@ internal class SocialDayTickCoordinator(
                 }
             }
             if (touched.isNotEmpty()) changes += SocialChange.Bonds(touched.map(bonds::getValue))
-            if (monthly) processMonth(player, bonds, activeChoices, markedCrushes, severedPairs, changes)
+            if (monthly) processMonth(player, bonds, activeChoices, markedCrushes, severedPairs, familyEvidence, changes)
             return SocialDayDiff(
                 changes = changes,
                 nextSocialGameDay = scheduled.lastOrNull() ?: clock.lastSocialGameDay,
@@ -121,6 +123,7 @@ internal class SocialDayTickCoordinator(
             activeChoices: List<PendingChoiceContext>,
             markedCrushes: Set<HeroId>,
             severedPairs: Set<HeroPair>,
+            familyEvidence: PreparedFamilyEvidence?,
             changes: MutableList<SocialChange>,
         ) {
             // Match findActiveByCampaign after weekly writes. Decay preserves this order for the shuffle.
@@ -148,6 +151,7 @@ internal class SocialDayTickCoordinator(
                 playerBondsSynced = true,
                 markedCrushes = markedCrushes,
                 severedPairs = severedPairs,
+                familyEvidence = familyEvidence,
             )
             if (result.updatedRelationships.isNotEmpty()) changes += SocialChange.Bonds(result.updatedRelationships)
             for (memory in result.memories) changes += SocialChange.Journal(day, memory)

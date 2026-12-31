@@ -42,6 +42,15 @@ internal class SwornBrotherhoodHandler(
         val effPts = MilestoneEligibility.effectivePoints(relationship, heroA, heroB, playerHeroId)
         val playerPartner = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId)
         val involvesPlayer = playerPartner != null
+        val familyCheck = ProposalEligibility.check(heroA, heroB, ProposalKind.SWORN, relationship.specialRole, familyEvidence)
+        if (!familyCheck.isAllowed) {
+            logBlocked(
+                round, familyCheck.reason, relationship, involvesPlayer, effPts, 0,
+                "decision" to familyCheck.decision.name,
+                "sources" to familyCheck.sources.joinToString(",") { it.name },
+            )
+            return false
+        }
         if (relationship.specialRole == SpecialRelationType.BELOVED ||
             relationship.specialRole == SpecialRelationType.LOVER ||
             relationship.specialRole == SpecialRelationType.SPOUSE ||

@@ -29,6 +29,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayP
 import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
@@ -496,6 +497,22 @@ class EventIngestionService(
             markedCrushes
         }
 
+        val familyEvidence = if (tick.needsChoices && familyEvidenceDao != null) {
+            val snap = familyEvidenceDao.snapshotAt(key, gameDay)
+            val orgSnap = organizationEvidenceDao?.snapshotAt(key, gameDay)
+            PreparedFamilyEvidence.prepare(
+                campaignKey = key,
+                cutoffDay = gameDay,
+                edges = snap.edges,
+                coverage = snap.coverage,
+                scenarioId = campaign.scenarioId,
+                organizationEdges = orgSnap?.edges.orEmpty(),
+                organizationCoverage = orgSnap?.coverage.orEmpty(),
+            )
+        } else {
+            null
+        }
+
         val diff = tick.process(
             player = playerHeroId,
             existing = workingExisting,
@@ -504,6 +521,7 @@ class EventIngestionService(
             markedCrushes = effectiveCrushes,
             pendingBondPairs = pendingBondPairs,
             severedPairs = severedPairs,
+            familyEvidence = familyEvidence,
         )
         val afterEvalNs = nanoTime()
         val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
