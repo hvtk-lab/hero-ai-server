@@ -1,6 +1,10 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
+import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
+import io.github.hvtklab.heroai.contract.social.model.SiblingRole
+import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
+import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.server.domain.social.FamilyKinshipResolver
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
@@ -69,6 +73,51 @@ class CuratedGenealogyAndVerifierTest {
             )
         }
 
+    private fun verifiedCaoProfile(
+        profileId: String? = VanillaCampaignVerifier.VANILLA_PROFILE_ID,
+        heroSha: String? = VanillaCampaignVerifier.EXPECTED_HERO_SHA256,
+        storySha: String? = VanillaCampaignVerifier.EXPECTED_STORY_HERO_SHA256,
+        gentrySha: String? = VanillaCampaignVerifier.EXPECTED_GENTRY_SHA256,
+        overrideAnchors: Map<HeroId, NativeFamilySnapshot>? = null,
+    ) = NativeScenarioProfileSnapshot(
+        profileId = profileId,
+        heroCatalogueSha256 = heroSha,
+        storyHeroCatalogueSha256 = storySha,
+        gentryCatalogueSha256 = gentrySha,
+        anchorFamilies = overrideAnchors ?: mapOf(
+            HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to NativeFamilySnapshot(
+                fathers = setOf(HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)),
+                mothers = emptySet(),
+                children = emptySet(),
+                siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_DE_ID) to SiblingRole.SIBLING),
+            ),
+            HeroId(CuratedGenealogyCatalogue.CAO_DE_ID) to NativeFamilySnapshot(
+                fathers = setOf(HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)),
+                mothers = emptySet(),
+                children = emptySet(),
+                siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to SiblingRole.SIBLING),
+            ),
+            HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID) to NativeFamilySnapshot(
+                fathers = emptySet(),
+                mothers = emptySet(),
+                children = setOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID), HeroId(CuratedGenealogyCatalogue.CAO_DE_ID)),
+                siblings = emptyMap(),
+            ),
+            HeroId(CuratedGenealogyCatalogue.CAO_REN_ID) to NativeFamilySnapshot(
+                fathers = emptySet(),
+                mothers = emptySet(),
+                children = emptySet(),
+                siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID) to SiblingRole.SIBLING),
+            ),
+            HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID) to NativeFamilySnapshot(
+                fathers = emptySet(),
+                mothers = emptySet(),
+                children = emptySet(),
+                siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_REN_ID) to SiblingRole.SIBLING),
+            ),
+        ),
+    )
+
     @Test
     fun all23VanillaScenariosVerifyAndProduceExactSixNewCaoPairs() {
         assertEquals(23, VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS.size)
@@ -85,11 +134,17 @@ class CuratedGenealogyAndVerifierTest {
                 observedDay = 1,
             ),
         )
+        val profile = verifiedCaoProfile()
         for (scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS) {
-            val result = VanillaCampaignVerifier.verify(campaign, scenarioId, 1, anchors, clanEdges, clanCov)
+            val result = VanillaCampaignVerifier.verify(campaign, scenarioId, 1, anchors, clanEdges, clanCov, scenarioProfile = profile)
             assertTrue(result.verified, "Expected $scenarioId to verify, got ${result.reason}")
             assertEquals(CuratedGenealogyCatalogue.CAO_V1_VERSION, result.catalogueVersion)
         }
+        // F1: deceased Cao De and Cao Song absent from DB edges still verify via runtime scenarioProfile.
+        val showOnly = anchors.filter {
+            it.ownerId != CuratedGenealogyCatalogue.CAO_DE_ID && it.ownerId != CuratedGenealogyCatalogue.CAO_SONG_ID
+        }
+        assertTrue(VanillaCampaignVerifier.verify(campaign, "S10102", 1, showOnly, scenarioProfile = profile).verified)
 
         val curatedEdges = anchors + CuratedGenealogyCatalogue.CAO_V1.toReadOnlyEdges(campaign)
         assertTrue(CuratedGenealogyCatalogue.CAO_V1.toReadOnlyEdges(campaign).all {
@@ -153,24 +208,43 @@ class CuratedGenealogyAndVerifierTest {
     @Test
     fun rejectsUnknownScenariosAndModifiedCopiesReusingVanillaIds() {
         val anchors = vanillaCaoAnchorEdges()
-        assertFalse(VanillaCampaignVerifier.verify(campaign, "S99999", 1, anchors).verified)
-        assertFalse(VanillaCampaignVerifier.verify(campaign, "S10102", 1, emptyList()).verified)
+        val profile = verifiedCaoProfile()
+        assertFalse(VanillaCampaignVerifier.verify(campaign, "S99999", 1, anchors, scenarioProfile = profile).verified)
+        // Missing proof (legacy/older client) falls back to native-only.
+        assertFalse(VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, scenarioProfile = null).verified)
+        // Wrong profile ID or modified installed catalogue hash falls back to native-only.
+        assertFalse(VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, scenarioProfile = verifiedCaoProfile(profileId = "mod-1")).verified)
+        assertFalse(VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, scenarioProfile = verifiedCaoProfile(heroSha = "bad")).verified)
+
+        // Runtime override leaving installed files untouched (Cao De given alternate father).
+        val runtimeOverride = profile.anchorFamilies!!.toMutableMap().apply {
+            put(
+                HeroId(CuratedGenealogyCatalogue.CAO_DE_ID),
+                NativeFamilySnapshot(
+                    fathers = setOf(HeroId("WJ99999")),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to SiblingRole.SIBLING),
+                ),
+            )
+        }
+        assertFalse(VanillaCampaignVerifier.verify(campaign, "S10102", 1, emptyList(), scenarioProfile = verifiedCaoProfile(overrideAnchors = runtimeOverride)).verified)
 
         // Mod reusing S10102 and hero IDs but giving Cao Ren an alternate scenario father.
         val modified = anchors + edge(CuratedGenealogyCatalogue.CAO_REN_ID, "WJ99999", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS)
-        val modResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, modified)
+        val modResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, modified, scenarioProfile = profile)
         assertFalse(modResult.verified)
         assertNull(modResult.catalogue)
 
         // Mod removing Cao Ren from GI100715 clan membership.
         val alteredClan = vanillaCaoClanEdges().filterNot { it.heroId == CuratedGenealogyCatalogue.CAO_REN_ID }
-        val clanResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, alteredClan)
+        val clanResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, alteredClan, scenarioProfile = profile)
         assertFalse(clanResult.verified)
 
-        // A verified session never enables a second campaign with missing/altered anchors.
+        // A verified session never enables a second campaign with missing/unverified proof.
         val otherCampaign = "camp-mod"
-        assertTrue(VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors).verified)
-        assertFalse(VanillaCampaignVerifier.verify(otherCampaign, "S10102", 1, vanillaCaoAnchorEdges(otherCampaign).dropLast(2)).verified)
+        assertTrue(VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, scenarioProfile = profile).verified)
+        assertFalse(VanillaCampaignVerifier.verify(otherCampaign, "S10102", 1, vanillaCaoAnchorEdges(otherCampaign), scenarioProfile = null).verified)
     }
 
     @Test

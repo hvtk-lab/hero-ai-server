@@ -4,6 +4,7 @@ import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.server.domain.social.FamilyKinshipResolver
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipExplanation
@@ -437,6 +438,7 @@ class PreparedFamilyEvidence private constructor(
             scenarioId: String? = null,
             organizationEdges: List<OrganizationEvidenceEdgeEntity> = emptyList(),
             organizationCoverage: List<OrganizationEvidenceCoverageEntity> = emptyList(),
+            scenarioProfile: NativeScenarioProfileSnapshot? = null,
         ): PreparedFamilyEvidence {
             val nativeActive = edges.filter {
                 it.campaignKey == campaignKey &&
@@ -452,6 +454,7 @@ class PreparedFamilyEvidence private constructor(
                     familyEdges = nativeActive,
                     organizationEdges = organizationEdges,
                     organizationCoverage = organizationCoverage,
+                    scenarioProfile = scenarioProfile,
                 )
             }
             val curatedEdges = if (verification?.verified == true && verification.catalogue != null) {

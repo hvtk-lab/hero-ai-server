@@ -1,6 +1,7 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
+import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEdgeRole
@@ -22,13 +23,20 @@ data class VanillaVerificationResult(
 }
 
 /**
- * Verifies whether a campaign matches the expected vanilla scenario ID and Cao native `SCENARIO` anchors
- * using only data Bridge already sends — no extra wire payload, Bridge change, or DB migration.
+ * Verifies whether a loaded campaign matches an audited vanilla profile (D1 = A):
+ * requires a verified Bridge [NativeScenarioProfileSnapshot] (profile ID, installed catalogue SHA-256 hashes,
+ * and loaded runtime anchor records including deceased heroes outside the playable roster), plus a scenario ID
+ * in the 23 vanilla scenarios and no contradicting native `SCENARIO` or `GI100715` clan evidence.
  *
- * Any mismatch, contradiction, unknown scenario, or missing anchor keeps curated ancestry disabled for that
- * campaign only. Verification is stateless per campaign snapshot so one verified session never enables another.
+ * Missing proof, legacy clients, modified catalogues, runtime overrides, or unknown scenarios keep curated
+ * ancestry disabled for that campaign only. Verification is stateless per snapshot with zero carryover.
  */
 object VanillaCampaignVerifier {
+    const val VANILLA_PROFILE_ID = "vanilla-27142855"
+    const val EXPECTED_HERO_SHA256 = "8037c8937945dcf0de1d7b3a133a2daeacf2b09a3c3ec44ab26df0810b8ce42d"
+    const val EXPECTED_STORY_HERO_SHA256 = "8d2bc5bddb2df41b94ba49ef8b23106dd106926c7735883cb8bd5c97e60eb1c8"
+    const val EXPECTED_GENTRY_SHA256 = "7b5713131586871a548e9fa1fc3b8bcc18bf5f3ae193349b9f89b6b3c5426b55"
+
     /** All 23 vanilla scenario IDs audited from `GameStoryHero.json` (each contains all 5 Cao anchors once). */
     val VERIFIED_VANILLA_SCENARIO_IDS: Set<String> = linkedSetOf(
         "S10102",
@@ -64,6 +72,7 @@ object VanillaCampaignVerifier {
         organizationEdges: List<OrganizationEvidenceEdgeEntity> = emptyList(),
         organizationCoverage: List<OrganizationEvidenceCoverageEntity> = emptyList(),
         catalogue: CuratedGenealogyCatalogue = CuratedGenealogyCatalogue.CAO_V1,
+        scenarioProfile: NativeScenarioProfileSnapshot? = null,
     ): VanillaVerificationResult {
         if (scenarioId !in VERIFIED_VANILLA_SCENARIO_IDS) {
             return VanillaVerificationResult(
@@ -71,7 +80,79 @@ object VanillaCampaignVerifier {
                 reason = "unsupported_scenario:$scenarioId",
             )
         }
+        if (scenarioProfile == null) {
+            return VanillaVerificationResult(
+                verified = false,
+                reason = "missing_scenario_profile",
+            )
+        }
+        if (scenarioProfile.profileId != VANILLA_PROFILE_ID) {
+            return VanillaVerificationResult(
+                verified = false,
+                reason = "unverified_profile:${scenarioProfile.profileId ?: "none"}",
+            )
+        }
+        if (!scenarioProfile.heroCatalogueSha256.equals(EXPECTED_HERO_SHA256, ignoreCase = true) ||
+            !scenarioProfile.storyHeroCatalogueSha256.equals(EXPECTED_STORY_HERO_SHA256, ignoreCase = true) ||
+            !scenarioProfile.gentryCatalogueSha256.equals(EXPECTED_GENTRY_SHA256, ignoreCase = true)
+        ) {
+            return VanillaVerificationResult(
+                verified = false,
+                reason = "catalogue_hash_mismatch",
+            )
+        }
+        val anchorFamilies = scenarioProfile.anchorFamilies
+            ?: return VanillaVerificationResult(
+                verified = false,
+                reason = "missing_runtime_anchor_families",
+            )
 
+        val anchorIds = catalogue.anchorHeroIds
+        val missingAnchors = anchorIds.filterNot { id -> anchorFamilies.keys.any { it.value == id } }
+        if (missingAnchors.isNotEmpty()) {
+            return VanillaVerificationResult(
+                verified = false,
+                reason = "missing_runtime_anchors:${missingAnchors.joinToString(",")}",
+            )
+        }
+
+        val parentPairs = linkedSetOf<Pair<String, String>>() // child -> parent
+        val fathersByChild = linkedMapOf<String, MutableSet<String>>()
+        val mothersByChild = linkedMapOf<String, MutableSet<String>>()
+        val siblingPairs = linkedSetOf<Set<String>>()
+
+        // 1. Validate loaded runtime anchor snapshots (covers deceased Cao De/Cao Song and catches runtime overrides).
+        for ((heroId, snap) in anchorFamilies) {
+            val owner = heroId.value
+            if (owner !in anchorIds) continue
+            val fathers = snap.fathers
+            val mothers = snap.mothers
+            val children = snap.children
+            val siblings = snap.siblings
+            if (fathers == null || mothers == null || children == null || siblings == null) {
+                return VanillaVerificationResult(false, "incomplete_runtime_anchor:$owner")
+            }
+            for (f in fathers) {
+                if (f.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
+                parentPairs += owner to f.value
+                fathersByChild.getOrPut(owner) { linkedSetOf() }.add(f.value)
+            }
+            for (m in mothers) {
+                if (m.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
+                parentPairs += owner to m.value
+                mothersByChild.getOrPut(owner) { linkedSetOf() }.add(m.value)
+            }
+            for (c in children) {
+                if (c.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
+                parentPairs += c.value to owner
+            }
+            for (s in siblings.keys) {
+                if (s.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
+                siblingPairs += setOf(owner, s.value)
+            }
+        }
+
+        // 2. Also incorporate any persisted SCENARIO edges so contradictions in either view reject verification.
         val scenarioEdges = familyEdges.asSequence()
             .filter {
                 it.campaignKey == campaignKey &&
@@ -81,19 +162,6 @@ object VanillaCampaignVerifier {
                     (it.endedDay == null || it.endedDay > cutoffDay)
             }
             .toList()
-
-        if (scenarioEdges.isEmpty()) {
-            return VanillaVerificationResult(
-                verified = false,
-                reason = "missing_scenario_family_anchors",
-            )
-        }
-
-        val anchorIds = catalogue.anchorHeroIds
-        val parentPairs = linkedSetOf<Pair<String, String>>() // child -> parent
-        val fathersByChild = linkedMapOf<String, MutableSet<String>>()
-        val mothersByChild = linkedMapOf<String, MutableSet<String>>()
-        val siblingPairs = linkedSetOf<Set<String>>()
 
         for (edge in scenarioEdges) {
             if (edge.ownerId in anchorIds && edge.ownerId == edge.targetId) {

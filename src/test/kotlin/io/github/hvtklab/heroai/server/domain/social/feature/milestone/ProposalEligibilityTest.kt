@@ -4,7 +4,10 @@ import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
+import io.github.hvtklab.heroai.contract.social.model.SiblingRole
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
+import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
@@ -130,7 +133,45 @@ class ProposalEligibilityTest {
             edge(CuratedGenealogyCatalogue.CAO_CAO_ID, CuratedGenealogyCatalogue.CAO_DE_ID, FamilyEdgeRole.BROTHER),
             edge(CuratedGenealogyCatalogue.CAO_REN_ID, CuratedGenealogyCatalogue.CAO_CHUN_ID, FamilyEdgeRole.BROTHER),
         )
-        val prepared = PreparedFamilyEvidence.prepare(campaign, 50, anchors, scenarioId = "S10102")
+        val caoProfile = NativeScenarioProfileSnapshot(
+            profileId = VanillaCampaignVerifier.VANILLA_PROFILE_ID,
+            heroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_HERO_SHA256,
+            storyHeroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_STORY_HERO_SHA256,
+            gentryCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_GENTRY_SHA256,
+            anchorFamilies = mapOf(
+                HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to NativeFamilySnapshot(
+                    fathers = setOf(HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_DE_ID) to SiblingRole.SIBLING),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_DE_ID) to NativeFamilySnapshot(
+                    fathers = setOf(HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to SiblingRole.SIBLING),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID) to NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = setOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID), HeroId(CuratedGenealogyCatalogue.CAO_DE_ID)),
+                    siblings = emptyMap(),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_REN_ID) to NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID) to SiblingRole.SIBLING),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID) to NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_REN_ID) to SiblingRole.SIBLING),
+                ),
+            ),
+        )
+        val prepared = PreparedFamilyEvidence.prepare(campaign, 50, anchors, scenarioId = "S10102", scenarioProfile = caoProfile)
         assertEquals(true, prepared.verification?.verified)
 
         val newPairs = listOf(
@@ -171,7 +212,7 @@ class ProposalEligibilityTest {
                 observedDay = 10,
             ),
         )
-        val unrelatedPrepared = PreparedFamilyEvidence.prepare(campaign, 50, anchors, scenarioId = "S10102", organizationEdges = orgEdges)
+        val unrelatedPrepared = PreparedFamilyEvidence.prepare(campaign, 50, anchors, scenarioId = "S10102", organizationEdges = orgEdges, scenarioProfile = caoProfile)
         assertAllActions(hero("unrelated_a"), hero("unrelated_b"), unrelatedPrepared, ProposalFamilyDecision.ALLOWED)
     }
 
@@ -259,7 +300,45 @@ class ProposalEligibilityTest {
             edge(CuratedGenealogyCatalogue.CAO_REN_ID, CuratedGenealogyCatalogue.CAO_CHUN_ID, FamilyEdgeRole.BROTHER),
             edge(CuratedGenealogyCatalogue.CAO_SONG_ID, "WJ_ALT_FATHER", FamilyEdgeRole.FATHER, source = FamilyEvidenceSource.LIVE, day = 30),
         )
-        val liveConflict = PreparedFamilyEvidence.prepare(campaign, 50, anchors, scenarioId = "S10102")
+        val liveConflictProfile = NativeScenarioProfileSnapshot(
+            profileId = VanillaCampaignVerifier.VANILLA_PROFILE_ID,
+            heroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_HERO_SHA256,
+            storyHeroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_STORY_HERO_SHA256,
+            gentryCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_GENTRY_SHA256,
+            anchorFamilies = mapOf(
+                HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to NativeFamilySnapshot(
+                    fathers = setOf(HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_DE_ID) to SiblingRole.SIBLING),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_DE_ID) to NativeFamilySnapshot(
+                    fathers = setOf(HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to SiblingRole.SIBLING),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID) to NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = setOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID), HeroId(CuratedGenealogyCatalogue.CAO_DE_ID)),
+                    siblings = emptyMap(),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_REN_ID) to NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID) to SiblingRole.SIBLING),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID) to NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_REN_ID) to SiblingRole.SIBLING),
+                ),
+            ),
+        )
+        val liveConflict = PreparedFamilyEvidence.prepare(campaign, 50, anchors, scenarioId = "S10102", scenarioProfile = liveConflictProfile)
         assertAllActions(
             hero(CuratedGenealogyCatalogue.CAO_CAO_ID),
             hero(CuratedGenealogyCatalogue.CAO_REN_ID),

@@ -12,6 +12,7 @@ import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -194,6 +195,7 @@ class EventIngestionService(
 
             val playerHeroId = HeroId(campaign.playerId)
             var latestRosterJson = session?.latestRosterJson
+            var batchScenarioProfile: NativeScenarioProfileSnapshot? = null
 
             for (event in request.events) {
                 when (event) {
@@ -206,6 +208,7 @@ class EventIngestionService(
                         if (session != null && event.heroes.isNotEmpty()) {
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
+                        batchScenarioProfile = event.scenarioProfile
                         val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
                         val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits)
                         campaign = outcome.campaign
@@ -215,7 +218,7 @@ class EventIngestionService(
 
                     is PlayerDecisionEvent -> {
                         event.date?.let { campaign = advanceTimeline(campaign, it) }
-                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event)
+                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event, batchScenarioProfile)
                     }
                 }
             }
@@ -510,6 +513,7 @@ class EventIngestionService(
                 scenarioId = campaign.scenarioId,
                 organizationEdges = orgSnap?.edges.orEmpty(),
                 organizationCoverage = orgSnap?.coverage.orEmpty(),
+                scenarioProfile = rawEvent.scenarioProfile,
             )
         } else {
             null
@@ -675,6 +679,7 @@ class EventIngestionService(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: PlayerDecisionEvent,
+        scenarioProfile: NativeScenarioProfileSnapshot? = null,
     ): Int {
         val dao = pendingChoiceDao ?: run {
             log.warn(
@@ -735,6 +740,7 @@ class EventIngestionService(
                 scenarioId = campaign.scenarioId,
                 organizationEdges = orgSnap?.edges.orEmpty(),
                 organizationCoverage = orgSnap?.coverage.orEmpty(),
+                scenarioProfile = scenarioProfile,
             )
         } else {
             null
