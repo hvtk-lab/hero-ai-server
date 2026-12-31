@@ -16,12 +16,13 @@ import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 data class DirectionalStance(
     val metrics: RelationMetrics = RelationMetrics(),
     val stage: RelationStage = RelationStage.NONE,
+    val capAtBestFriend: Boolean = false,
 ) {
     val total: Int
         get() = metrics.total
 
     val level: RelationLevel
-        get() = FriendshipStages.levelForPoints(total, stage)
+        get() = FriendshipStages.levelForPoints(total, stage, capAtBestFriend = capAtBestFriend)
 
     val isHostile: Boolean
         get() = level.tier < 0
@@ -81,7 +82,7 @@ data class Relationship(
 
     /** Discrete relationship level (`-6..7`) derived from [aToB] and [specialRole]. */
     val level: Int
-        get() = FriendshipStages.levelForPoints(aToB.total, aToB.stage, specialRole).tier
+        get() = FriendshipStages.levelForPoints(aToB.total, aToB.stage, specialRole, aToB.capAtBestFriend).tier
 
     val isHostile: Boolean
         get() = aToB.isHostile || bToA.isHostile
@@ -113,8 +114,8 @@ data class Relationship(
         val nextStageA = stage ?: aToB.stage
         val nextStageB = stage ?: bToA.stage
         return copy(
-            aToB = DirectionalStance(metrics = metrics, stage = nextStageA),
-            bToA = DirectionalStance(metrics = metrics, stage = nextStageB),
+            aToB = aToB.copy(metrics = metrics, stage = nextStageA),
+            bToA = bToA.copy(metrics = metrics, stage = nextStageB),
         )
     }
 }
@@ -146,12 +147,14 @@ internal object FriendshipStages {
         points: Int,
         stage: RelationStage? = null,
         specialRole: SpecialRelationType? = null,
-    ): Int = levelForPoints(points, stage, specialRole).tier
+        capAtBestFriend: Boolean = false,
+    ): Int = levelForPoints(points, stage, specialRole, capAtBestFriend).tier
 
     fun levelForPoints(
         points: Int,
         stage: RelationStage? = null,
         specialRole: SpecialRelationType? = null,
+        capAtBestFriend: Boolean = false,
     ): RelationLevel = when {
         stage == RelationStage.BEST_BROTHER ||
             (specialRole == SpecialRelationType.SWORN_BOND && points >= LIFEBOUND_BOND_THRESHOLD) ->
@@ -161,7 +164,8 @@ internal object FriendshipStages {
             (specialRole == SpecialRelationType.SWORN_BOND && points >= KINDRED_BOND_THRESHOLD) ->
             RelationLevel.KINDRED
 
-        points >= LEGENDARY_BOND_THRESHOLD -> RelationLevel.BONDED
+        points >= LEGENDARY_BOND_THRESHOLD ->
+            if (capAtBestFriend) RelationLevel.BEST_FRIEND else RelationLevel.BONDED
         points >= DEEP_BOND_THRESHOLD -> RelationLevel.BEST_FRIEND
         points >= CLOSE_FRIEND_THRESHOLD -> RelationLevel.GOOD_FRIEND
         points >= FRIEND_THRESHOLD -> RelationLevel.FRIEND
@@ -174,6 +178,10 @@ internal object FriendshipStages {
         points > BLOOD_FEUD_THRESHOLD -> RelationLevel.MORTAL_ENEMIES
         else -> RelationLevel.BLOOD_FEUD
     }
+
+    /** Restored positive directional friendship tier for repaired/extended kin (caps at `BEST_FRIEND`). */
+    fun restoredFriendshipLevel(points: Int): RelationLevel? =
+        levelForPoints(points, capAtBestFriend = true).takeIf { it.tier > 0 }
 
     /** Stateless baseline friendship stage from points alone (used when no prior stage/hero traits are supplied). */
     fun stageForPoints(points: Int, oppositeSex: Boolean = false): RelationStage = when {

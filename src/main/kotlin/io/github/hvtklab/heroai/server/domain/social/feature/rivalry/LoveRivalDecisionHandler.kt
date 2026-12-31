@@ -18,12 +18,15 @@ import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.memory.journalDetail
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.PlayerDecisionResult
+import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.random.Random
@@ -41,9 +44,34 @@ internal class LoveRivalDecisionHandler(
         relationships: Map<HeroPair, Relationship>,
         gameDay: Int,
         monthIndex: Int,
+        familyEvidence: PreparedFamilyEvidence? = null,
+        directBloodRelative: Boolean = false,
     ): PlayerDecisionResult {
         val suitorCrushPair = HeroPair.of(context.suitorId, context.crushId)
         val suitorCrushRel = relationships[suitorCrushPair] ?: Relationship(pair = suitorCrushPair)
+        val familyCheck = ProposalEligibility.checkByIds(
+            heroAId = context.suitorId,
+            heroBId = context.crushId,
+            action = if (context.isMarriage) ProposalKind.MARRY else ProposalKind.CONFESS,
+            directBloodRelative = directBloodRelative || suitorCrushRel.specialRole?.isBloodRelative == true,
+            familyEvidence = familyEvidence,
+        )
+        if (!familyCheck.isAllowed) {
+            log.warn(
+                DiagLog.line(
+                    "rival_withdrawn",
+                    "route" to "reply",
+                    "commandId" to context.commandId.value,
+                    "choiceIndex" to choiceIndex,
+                    "decision" to familyCheck.decision.name,
+                    "reason" to familyCheck.reason,
+                    "sources" to familyCheck.sources.joinToString(",") { it.name },
+                    "suitorId" to context.suitorId.value,
+                    "crushId" to context.crushId.value,
+                ),
+            )
+            return PlayerDecisionResult(resolved = true, withdrawn = true)
+        }
         val playerSuitorPair = HeroPair.of(playerHeroId, context.suitorId)
         val playerCrushPair = HeroPair.of(playerHeroId, context.crushId)
 

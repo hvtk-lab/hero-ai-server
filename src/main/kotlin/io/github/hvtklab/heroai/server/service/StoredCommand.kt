@@ -3,6 +3,7 @@ package io.github.hvtklab.heroai.server.service
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.server.domain.social.model.parseLegacySpecialRelationOrNull
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -22,5 +23,21 @@ internal fun decodeStoredCommand(payload: String): ServerCommand {
     } else {
         command
     }
-    return ContractJson.decodeFromJsonElement(normalized)
+    val wire = if ("_kinship" in normalized) JsonObject(normalized - "_kinship" - "_refused") else normalized
+    return ContractJson.decodeFromJsonElement(wire)
 }
+
+// These fields are local to pending_commands. Never expose row IDs to Bridge.
+internal fun encodeStoredCommand(command: ServerCommand, repair: KinshipRepair?): String {
+    if (repair == null) return ContractJson.encodeToString<ServerCommand>(command)
+    val json = ContractJson.encodeToJsonElement<ServerCommand>(command).jsonObject
+    return JsonObject(json + ("_kinship" to ContractJson.encodeToJsonElement(repair))).toString()
+}
+
+internal fun storedRepair(payload: String): KinshipRepair? =
+    ContractJson.parseToJsonElement(payload).jsonObject["_kinship"]?.let {
+        ContractJson.decodeFromJsonElement<KinshipRepair>(it)
+    }
+
+internal fun refusedRepair(payload: String): String =
+    JsonObject(ContractJson.parseToJsonElement(payload).jsonObject + ("_refused" to JsonPrimitive(true))).toString()

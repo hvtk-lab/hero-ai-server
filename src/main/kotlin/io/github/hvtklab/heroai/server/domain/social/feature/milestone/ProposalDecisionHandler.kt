@@ -39,9 +39,34 @@ internal class ProposalDecisionHandler(
         gameDay: Int,
         monthIndex: Int,
         liveHeroIds: Set<HeroId>? = null,
+        familyEvidence: PreparedFamilyEvidence? = null,
+        directBloodRelative: Boolean = false,
     ): PlayerDecisionResult {
         val pair = HeroPair.of(playerHeroId, context.npcId)
         val existing = relationships[pair] ?: Relationship(pair = pair)
+        val familyCheck = ProposalEligibility.checkByIds(
+            heroAId = playerHeroId,
+            heroBId = context.npcId,
+            action = context.kind,
+            directBloodRelative = directBloodRelative || existing.specialRole?.isBloodRelative == true,
+            familyEvidence = familyEvidence,
+        )
+        if (!familyCheck.isAllowed) {
+            log.warn(
+                DiagLog.line(
+                    "proposal_withdrawn",
+                    "route" to "reply",
+                    "commandId" to context.commandId.value,
+                    "kind" to context.kind.name,
+                    "decision" to familyCheck.decision.name,
+                    "reason" to familyCheck.reason,
+                    "sources" to familyCheck.sources.joinToString(",") { it.name },
+                    "playerHeroId" to playerHeroId.value,
+                    "npcId" to context.npcId.value,
+                ),
+            )
+            return PlayerDecisionResult(resolved = true, withdrawn = true)
+        }
         val commands = mutableListOf<ServerCommand>()
         val memories = mutableListOf<MajorEventMemory>()
 

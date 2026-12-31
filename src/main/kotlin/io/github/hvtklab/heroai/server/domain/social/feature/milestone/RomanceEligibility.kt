@@ -90,6 +90,16 @@ internal class RomanceEligibility(
         }
         val isMarriageStep = handler === MarriageHandler
         val milestoneName = if (isMarriageStep) "MARRY" else "CONFESS"
+        val actionKind = if (isMarriageStep) ProposalKind.MARRY else ProposalKind.CONFESS
+        val familyCheck = ProposalEligibility.check(heroA, heroB, actionKind, relationship.specialRole, familyEvidence)
+        if (!familyCheck.isAllowed) {
+            logBlocked(
+                round, milestoneName, familyCheck.reason, relationship, involvesPlayer, effPts, totalCompat,
+                "decision" to familyCheck.decision.name,
+                "sources" to familyCheck.sources.joinToString(",") { it.name },
+            )
+            return false
+        }
         val threshold = when {
             isMarriageStep && involvesPlayer -> BondRules.MARRIAGE_PLAYER
             isMarriageStep -> BondRules.MARRIAGE_NPC

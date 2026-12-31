@@ -3,6 +3,7 @@ package io.github.hvtklab.heroai.server.domain.social
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalDecisionHandler
 import io.github.hvtklab.heroai.server.domain.social.feature.rivalry.LoveRivalDecisionHandler
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
@@ -37,6 +38,8 @@ class PlayerDecisionProcessor(
         gameDay: Int,
         monthIndex: Int,
         liveHeroIds: Set<HeroId>? = null,
+        familyEvidence: PreparedFamilyEvidence? = null,
+        directBloodRelative: Boolean = false,
     ): PlayerDecisionResult = when (context) {
         is PendingChoiceContext.Proposal -> {
             if (choiceIndex !in 0..1) {
@@ -50,6 +53,8 @@ class PlayerDecisionProcessor(
                     gameDay = gameDay,
                     monthIndex = monthIndex,
                     liveHeroIds = liveHeroIds,
+                    familyEvidence = familyEvidence,
+                    directBloodRelative = directBloodRelative,
                 )
             }
         }
@@ -65,6 +70,8 @@ class PlayerDecisionProcessor(
                     relationships = relationships,
                     gameDay = gameDay,
                     monthIndex = monthIndex,
+                    familyEvidence = familyEvidence,
+                    directBloodRelative = directBloodRelative,
                 )
             }
         }

@@ -1,8 +1,12 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
+import io.github.hvtklab.heroai.contract.command.BondRepairStatus
 import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
 import io.github.hvtklab.heroai.contract.command.ServerCommand
+import io.github.hvtklab.heroai.contract.command.RevokeRelationCommand
+import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
+import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
 import io.github.hvtklab.heroai.contract.command.ServerCommandBatchResponse
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
@@ -18,6 +22,8 @@ class CommandQueueService(
     private val bridgeSessionDao: BridgeSessionDao? = null,
     private val campaignDao: CampaignDao? = null,
     private val log: Logger = DiagLog.bridge,
+    private val specialRelations: SpecialRelationDao? = null,
+    private val relationships: RelationshipDao? = null,
 ) {
     /**
      * Complexity: Time `O(C * log K)`, Space `O(C)` where `C = commands.size`, `K = queued rows`.
@@ -78,10 +84,54 @@ class CommandQueueService(
                     throw BridgeSessionConflict("missing_applied_game_day")
                 }
             }
+            val repairById = request.repairResults.orEmpty().groupBy { it.commandId.value }
+            for (result in request.repairResults.orEmpty()) {
+                log.info(
+                    DiagLog.line(
+                        "bond_repair_ack",
+                        "campaignKey" to request.campaignKey.value,
+                        "commandId" to result.commandId.value,
+                        "pair" to "${result.pair.heroA.value}:${result.pair.heroB.value}",
+                        "status" to result.status.name,
+                        "restoredLevelAToB" to (result.restoredLevelAToB?.name ?: "NONE"),
+                        "restoredLevelBToA" to (result.restoredLevelBToA?.name ?: "NONE"),
+                        "reason" to (result.reason ?: "ok"),
+                    ),
+                )
+            }
             if (request.commandIds.isEmpty()) return@inTransaction 0
+            val key = request.campaignKey.value
+            val pending = pendingCommandDao.findUnacked(key).associateBy { it.commandId }
+            val ackableIds = request.commandIds.distinct().filter { id ->
+                val row = pending[id.value] ?: return@filter false
+                val cmd = decodeStoredCommand(row.payloadJson) as? RevokeRelationCommand ?: return@filter true
+                val day = request.appliedGameDay ?: return@filter false
+                val proof = repairById[id.value]?.singleOrNull() ?: return@filter false
+                if (day < row.gameDay || proof.pair != cmd.pair) return@filter false
+                val repair = storedRepair(row.payloadJson)
+                when (proof.status) {
+                    BondRepairStatus.INCOMPLETE -> false
+                    BondRepairStatus.SKIPPED_PROTECTED, BondRepairStatus.SUPERSEDED -> {
+                        if (repair != null && proof.status == BondRepairStatus.SKIPPED_PROTECTED) {
+                            pendingCommandDao.recordRefusal(key, row.id, refusedRepair(row.payloadJson))
+                        }
+                        true
+                    }
+                    BondRepairStatus.APPLIED, BondRepairStatus.ALREADY_APPLIED -> {
+                        if (cmd.restoredLevelAToB != proof.restoredLevelAToB ||
+                            cmd.restoredLevelBToA != proof.restoredLevelBToA) return@filter false
+                        if (repair != null) {
+                            if (repair.role.toBondTypeOrNull() != cmd.relation) return@filter false
+                            repair.finish(key, cmd.pair, day, checkNotNull(specialRelations), checkNotNull(relationships))
+                        }
+                        true
+                    }
+                }
+            }
+            if (ackableIds.isEmpty()) return@inTransaction 0
             val count = pendingCommandDao.markAcked(
                 campaignKey = request.campaignKey.value,
-                commandIds = request.commandIds.map { it.value },
+                commandIds = ackableIds.map { it.value },
                 appliedGameDay = request.appliedGameDay,
             )
             if (count < request.commandIds.size) {

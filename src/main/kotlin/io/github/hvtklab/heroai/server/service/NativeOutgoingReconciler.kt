@@ -139,7 +139,8 @@ internal object NativeOutgoingReconciler {
                 val target = heroById[partnerId]
 
                 // 2.2A: Keep established native mutable bonds intact ("sự đã rồi").
-                if (hasNativeMutableBond(owner, partnerId)) {
+                if (pair in freshPendingBondPairs || hasNativeMutableBond(owner, partnerId) ||
+                    !owner.nativeSocial?.mutableBonds?.get(partnerId).isNullOrEmpty()) {
                     keptNativeBonds++
                     if (prevBaseline != tier) {
                         val entity = NativeOutgoingBaselineEntity(campaignKey, owner.heroId.value, partnerId.value, tier, gameDay)
@@ -347,7 +348,7 @@ internal object NativeOutgoingReconciler {
         // Safe to remove once pre-v1.3 saves are no longer supported (ConfessionHandler and LoveRivalDecisionHandler emit BELOVED).
         val belovedStage = SpecialRelationType.BELOVED.defaultStage()
         for ((pair, rel) in working.toList()) {
-            if (rel.specialRole != SpecialRelationType.LOVER) continue
+            if (rel.specialRole != SpecialRelationType.LOVER || pair in freshPendingBondPairs) continue
             if (pair.heroA == playerHeroId || pair.heroB == playerHeroId) continue
             if (isDeceased(pair.heroA) || isDeceased(pair.heroB)) continue
             if (pair.heroA in heroesWithLivingSpouse || pair.heroB in heroesWithLivingSpouse) continue

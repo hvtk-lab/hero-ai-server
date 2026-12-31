@@ -22,10 +22,14 @@ import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.BondType
+import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.contract.social.model.SiblingRole
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
+import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -37,10 +41,18 @@ import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalFamilyDecision
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
@@ -534,6 +546,248 @@ class BridgeTimelineTest {
             }
         } finally {
             directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun scenarioMatrixEnablesCuratedCaoPairsOnlyOnAll23VerifiedProfiles() {
+        val anchors = listOf(
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_CAO_ID, targetId = CuratedGenealogyCatalogue.CAO_SONG_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_DE_ID, targetId = CuratedGenealogyCatalogue.CAO_SONG_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_CAO_ID, targetId = CuratedGenealogyCatalogue.CAO_DE_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.SIBLINGS, role = FamilyEdgeRole.BROTHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_REN_ID, targetId = CuratedGenealogyCatalogue.CAO_CHUN_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.SIBLINGS, role = FamilyEdgeRole.BROTHER, observedDay = 1),
+        )
+        val sixNewPairs = listOf(
+            CuratedGenealogyCatalogue.CAO_CAO_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
+            CuratedGenealogyCatalogue.CAO_CAO_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
+            CuratedGenealogyCatalogue.CAO_DE_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
+            CuratedGenealogyCatalogue.CAO_DE_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
+            CuratedGenealogyCatalogue.CAO_SONG_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
+            CuratedGenealogyCatalogue.CAO_SONG_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
+        )
+        val nativeBaseline = PreparedFamilyEvidence.prepare("k", 10, anchors, scenarioId = null)
+        for ((a, b) in sixNewPairs) {
+            assertEquals(
+                ProposalFamilyDecision.ALLOWED,
+                ProposalEligibility.checkByIds(HeroId(a), HeroId(b), ProposalKind.SWORN, false, nativeBaseline).decision,
+            )
+        }
+
+        // All 23 verified vanilla scenarios block all 6 new Cao pairs for all 3 actions even with deceased anchors outside roster.
+        val caoProfile = NativeScenarioProfileSnapshot(
+            profileId = VanillaCampaignVerifier.VANILLA_PROFILE_ID,
+            heroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_HERO_SHA256,
+            storyHeroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_STORY_HERO_SHA256,
+            gentryCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_GENTRY_SHA256,
+            anchorFamilies = mapOf(
+                HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to NativeFamilySnapshot(
+                    fathers = setOf(HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_DE_ID) to SiblingRole.SIBLING),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_DE_ID) to NativeFamilySnapshot(
+                    fathers = setOf(HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to SiblingRole.SIBLING),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID) to NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = setOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID), HeroId(CuratedGenealogyCatalogue.CAO_DE_ID)),
+                    siblings = emptyMap(),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_REN_ID) to NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID) to SiblingRole.SIBLING),
+                ),
+                HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID) to NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_REN_ID) to SiblingRole.SIBLING),
+                ),
+            ),
+        )
+        assertEquals(23, VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS.size)
+        for (scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS) {
+            val prepared = PreparedFamilyEvidence.prepare("k", 10, anchors, scenarioId = scenarioId, scenarioProfile = caoProfile)
+            assertTrue(prepared.verification?.verified == true, "Scenario $scenarioId must verify")
+            for ((a, b) in sixNewPairs) {
+                for (action in ProposalKind.entries) {
+                    assertEquals(
+                        ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP,
+                        ProposalEligibility.checkByIds(HeroId(a), HeroId(b), action, false, prepared).decision,
+                        "Expected $scenarioId to block $a <-> $b for $action",
+                    )
+                }
+            }
+        }
+
+        // Unknown scenario and modified copy reusing S10102 fall back to native-only baseline.
+        val unknownPrepared = PreparedFamilyEvidence.prepare("k", 10, anchors, scenarioId = "S_MOD_999")
+        assertFalse(unknownPrepared.verification?.verified == true)
+        val modifiedAnchors = anchors + FamilyEvidenceEdgeEntity(
+            campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_REN_ID, targetId = "WJ_MOD_DAD",
+            source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS,
+            role = FamilyEdgeRole.FATHER, observedDay = 1,
+        )
+        val modifiedPrepared = PreparedFamilyEvidence.prepare("k", 10, modifiedAnchors, scenarioId = "S10102", scenarioProfile = caoProfile)
+        assertFalse(modifiedPrepared.verification?.verified == true)
+        for ((a, b) in sixNewPairs) {
+            assertEquals(
+                ProposalEligibility.checkByIds(HeroId(a), HeroId(b), ProposalKind.CONFESS, false, nativeBaseline).decision,
+                ProposalEligibility.checkByIds(HeroId(a), HeroId(b), ProposalKind.CONFESS, false, unknownPrepared).decision,
+            )
+            assertEquals(
+                ProposalEligibility.checkByIds(HeroId(a), HeroId(b), ProposalKind.CONFESS, false, nativeBaseline).decision,
+                ProposalEligibility.checkByIds(HeroId(a), HeroId(b), ProposalKind.CONFESS, false, modifiedPrepared).decision,
+            )
+        }
+    }
+
+    @Test
+    fun guanduTickWithDeceasedAnchorsOutsideRosterStillRecordsAndBlocksCaoPairs() = runTest {
+        val dir = Files.createTempDirectory("f1-guandu-deceased").toFile()
+        try {
+            withDatabase(dir.resolve("memory.db").absolutePath) { db ->
+                val tx = RoomTransactionRunner(db)
+                val session = SessionService(
+                    db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                    pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
+                    familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
+                )
+                val ingestion = EventIngestionService(
+                    db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                    BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
+                    pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
+                    familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
+                )
+                val date = GameDate(200, 3, 1)
+                val camp = CampaignRef(HeroId("WJ10001"), ScenarioId("S10102"), "Cao Cao", 155)
+                val key = session.syncSession(
+                    BridgeSyncSessionRequest(campaign = camp, currentDate = date, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"), sessionEpoch = 1),
+                ).campaignKey
+                val profile = NativeScenarioProfileSnapshot(
+                    profileId = VanillaCampaignVerifier.VANILLA_PROFILE_ID,
+                    heroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_HERO_SHA256,
+                    storyHeroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_STORY_HERO_SHA256,
+                    gentryCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_GENTRY_SHA256,
+                    anchorFamilies = mapOf(
+                        HeroId("WJ10001") to NativeFamilySnapshot(fathers = setOf(HeroId("WJ10819")), mothers = emptySet(), children = emptySet(), siblings = mapOf(HeroId("WJ10816") to SiblingRole.SIBLING)),
+                        HeroId("WJ10816") to NativeFamilySnapshot(fathers = setOf(HeroId("WJ10819")), mothers = emptySet(), children = emptySet(), siblings = mapOf(HeroId("WJ10001") to SiblingRole.SIBLING)),
+                        HeroId("WJ10819") to NativeFamilySnapshot(fathers = emptySet(), mothers = emptySet(), children = setOf(HeroId("WJ10001"), HeroId("WJ10816")), siblings = emptyMap()),
+                        HeroId("WJ10036") to NativeFamilySnapshot(fathers = emptySet(), mothers = emptySet(), children = emptySet(), siblings = mapOf(HeroId("WJ10137") to SiblingRole.SIBLING)),
+                        HeroId("WJ10137") to NativeFamilySnapshot(fathers = emptySet(), mothers = emptySet(), children = emptySet(), siblings = mapOf(HeroId("WJ10036") to SiblingRole.SIBLING)),
+                    ),
+                )
+                // Only live Show heroes enter the playable roster (WJ10816 Cao De & WJ10819 Cao Song are deceased).
+                val showHeroes = listOf(
+                    HeroSnapshot(HeroId("WJ10001"), "Cao Cao"),
+                    HeroSnapshot(HeroId("WJ10036"), "Cao Ren"),
+                    HeroSnapshot(HeroId("WJ10137"), "Cao Chun"),
+                )
+                ingestion.ingest(
+                    BridgeSendEventsRequest(
+                        campaignKey = key,
+                        events = listOf(DayTickEvent(date, showHeroes, deceasedHeroIds = setOf(HeroId("WJ10816"), HeroId("WJ10819")), scenarioProfile = profile)),
+                        sessionEpoch = 1,
+                        batchSequence = 1,
+                    ),
+                )
+                val snap = db.familyEvidenceDao().snapshotAt(key.value, date.gameDay)
+                // R2: absent/deceased runtime anchors are stored strictly under LIVE, never masquerading as SCENARIO.
+                assertTrue(snap.edges.any { it.ownerId == "WJ10816" && it.source == FamilyEvidenceSource.LIVE })
+                assertTrue(snap.edges.any { it.ownerId == "WJ10819" && it.source == FamilyEvidenceSource.LIVE })
+                assertTrue(snap.edges.none { it.ownerId == "WJ10816" && it.source == FamilyEvidenceSource.SCENARIO })
+                assertTrue(snap.edges.none { it.ownerId == "placeholder:cao-gp-1" || it.targetId == "placeholder:cao-gp-1" })
+                val prepared = PreparedFamilyEvidence.prepare(
+                    key.value, date.gameDay, snap.edges, snap.coverage,
+                    scenarioId = "S10102", scenarioProfile = profile,
+                )
+                assertTrue(prepared.verification?.verified == true)
+                for (action in ProposalKind.entries) {
+                    assertEquals(
+                        ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP,
+                        ProposalEligibility.checkByIds(HeroId("WJ10001"), HeroId("WJ10036"), action, false, prepared).decision,
+                    )
+                    assertEquals(
+                        ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP,
+                        ProposalEligibility.checkByIds(HeroId("WJ10036"), HeroId("WJ10001"), action, false, prepared).decision,
+                    )
+                }
+                // T14 (R6): Standalone Cao-anchor accept without proof (e.g. after session switch/rewind) defers.
+                val caoRen = HeroId("WJ10036")
+                val cmdId = CommandId("cmd-r6-cao-cousin")
+                db.pendingChoiceDao().upsertAll(
+                    listOf(
+                        PendingChoiceEntity(
+                            campaignKey = key.value,
+                            commandId = cmdId.value,
+                            gameDay = date.gameDay,
+                            payloadJson = ContractJson.encodeToString<PendingChoiceContext>(
+                                PendingChoiceContext.Proposal(cmdId, ProposalKind.SWORN, caoRen, "Cao Ren", effectivePoints = 1200, totalCompat = 24),
+                            ),
+                        ),
+                    ),
+                )
+                // Standalone reply with SAME sessionEpoch=1 uses retained proof -> withdraws without bond!
+                ingestion.ingest(
+                    BridgeSendEventsRequest(
+                        campaignKey = key,
+                        events = listOf(PlayerDecisionEvent(cmdId, choiceIndex = 0, date = date)),
+                        sessionEpoch = 1,
+                        batchSequence = 2,
+                    ),
+                )
+                assertTrue(db.pendingChoiceDao().findActiveUnresolved(key.value).isEmpty())
+                assertNull(db.relationshipDao().findActivePair(key.value, "WJ10001", "WJ10036")?.specialRole)
+
+                // Rewind clears retained proof -> standalone accept on fresh offer stays pending (no bond granted).
+                val freshCmd = CommandId("cmd-r6-fresh")
+                db.pendingChoiceDao().upsertAll(
+                    listOf(
+                        PendingChoiceEntity(
+                            campaignKey = key.value,
+                            commandId = freshCmd.value,
+                            gameDay = date.gameDay,
+                            payloadJson = ContractJson.encodeToString<PendingChoiceContext>(
+                                PendingChoiceContext.Proposal(freshCmd, ProposalKind.SWORN, caoRen, "Cao Ren", effectivePoints = 1200, totalCompat = 24),
+                            ),
+                        ),
+                    ),
+                )
+                ingestion.invalidateCampaign(key.value)
+                ingestion.ingest(
+                    BridgeSendEventsRequest(
+                        campaignKey = key,
+                        events = listOf(PlayerDecisionEvent(freshCmd, choiceIndex = 0, date = date)),
+                        sessionEpoch = 1,
+                        batchSequence = 3,
+                    ),
+                )
+                assertEquals(listOf(freshCmd.value), db.pendingChoiceDao().findActiveUnresolved(key.value).map { it.commandId })
+                assertNull(db.relationshipDao().findActivePair(key.value, "WJ10001", "WJ10036")?.specialRole)
+                val modified = profile.copy(heroCatalogueSha256 = "modified")
+                val next = GameDate(200, 3, 2)
+                ingestion.ingest(BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1, batchSequence = 4,
+                    events = listOf(DayTickEvent(next, showHeroes, scenarioProfile = modified),
+                        PlayerDecisionEvent(freshCmd, choiceIndex = 0, date = date)),
+                ))
+                // The earlier reply must not consume the future mismatch.
+                assertEquals(listOf(freshCmd.value), db.pendingChoiceDao().findActiveUnresolved(key.value).map { it.commandId })
+                ingestion.ingest(BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1, batchSequence = 5,
+                    events = listOf(PlayerDecisionEvent(freshCmd, choiceIndex = 0, date = next)),
+                ))
+                assertTrue(db.pendingChoiceDao().findActiveUnresolved(key.value).isEmpty())
+            }
+        } finally {
+            dir.deleteRecursively()
         }
     }
 

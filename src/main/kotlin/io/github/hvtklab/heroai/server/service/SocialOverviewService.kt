@@ -16,11 +16,15 @@ import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
+import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
+import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
@@ -39,7 +43,10 @@ class SocialOverviewService(
     private val transactionRunner: TransactionRunner,
     private val playerCrushDao: PlayerCrushDao? = null,
     private val specialRelationDao: SpecialRelationDao? = null,
+    private val familyEvidenceDao: FamilyEvidenceDao? = null,
+    private val scenarioProfileProvider: (String) -> NativeScenarioProfileSnapshot? = { null },
     private val log: Logger = DiagLog.session,
+    private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
 ) {
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
         val status = sessionService.getServerStatus()
@@ -72,9 +79,35 @@ class SocialOverviewService(
             val names = session.latestRosterJson?.let { ContractJson.decodeFromString<Map<String, String>>(it) }.orEmpty()
             val relationships = if (heroId != null) {
                 val directedRoles = resolveDirectedRoles(campaignKey, heroId.value)
+                val familyEvidence = familyEvidenceDao?.let { dao ->
+                    val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
+                    val snap = dao.snapshotAt(campaignKey, cutoffDay)
+                    val orgSnap = organizationEvidenceDao?.snapshotAt(campaignKey, cutoffDay)
+                    PreparedFamilyEvidence.prepare(
+                        campaignKey = campaignKey,
+                        cutoffDay = cutoffDay,
+                        edges = snap.edges,
+                        coverage = snap.coverage,
+                        scenarioId = status.activeCampaign?.scenarioId?.value,
+                        organizationEdges = orgSnap?.edges.orEmpty(),
+                        organizationCoverage = orgSnap?.coverage.orEmpty(),
+                        scenarioProfile = scenarioProfileProvider(campaignKey),
+                    )
+                }
                 relationshipDao.findActiveByHero(campaignKey, heroId.value)
                     .sortedWith(lookupOrder(heroId))
-                    .map { it.toDto(names, viewerHeroId = heroId.value, directedRoles = directedRoles) }
+                    .map {
+                        val capAtBestFriend = familyEvidence != null &&
+                            it.specialRole == null &&
+                            directedRoles[if (heroId.value == it.heroBId) it.heroAId else it.heroBId] == null &&
+                            familyEvidence.hasConfirmedKinship(it.heroAId, it.heroBId)
+                        it.toDto(
+                            names,
+                            viewerHeroId = heroId.value,
+                            directedRoles = directedRoles,
+                            capAtBestFriend = capAtBestFriend,
+                        )
+                    }
             } else emptyList()
             val effectiveLimit = limit.coerceIn(1, MAX_JOURNAL_LIMIT)
             val events = when {
@@ -230,10 +263,14 @@ class SocialOverviewService(
         names: Map<String, String>,
         viewerHeroId: String? = null,
         directedRoles: Map<String, SpecialRelationType> = emptyMap(),
+        capAtBestFriend: Boolean = false,
     ): SocialRelationshipDto {
         val useBToA = viewerHeroId != null && viewerHeroId == heroBId
         val partnerId = if (useBToA) heroAId else heroBId
-        val resolvedRole = if (viewerHeroId != null) directedRoles[partnerId] ?: specialRole else specialRole
+        val resolvedRole = if (viewerHeroId != null) {
+            // A canonical blood label describes B from A. Never mirror it onto A.
+            directedRoles[partnerId] ?: specialRole?.takeUnless { useBToA && it.isBloodRelative }
+        } else specialRole
         val selectedMetrics = if (useBToA) {
             RelationMetrics(favorBToA, respectBToA, gratitudeBToA, approvalBToA)
         } else {
@@ -246,7 +283,12 @@ class SocialOverviewService(
             metrics = selectedMetrics,
             specialRole = resolvedRole,
             relationStage = selectedStage,
-            relationLevel = FriendshipStages.levelForPoints(selectedMetrics.total, selectedStage, resolvedRole),
+            relationLevel = FriendshipStages.levelForPoints(
+                points = selectedMetrics.total,
+                stage = selectedStage,
+                specialRole = resolvedRole,
+                capAtBestFriend = capAtBestFriend,
+            ),
         )
     }
 }

@@ -29,7 +29,11 @@ private data class DirectedEdgeKey(
  * A failed/unavailable read (`null`) records an `UNAVAILABLE` coverage transition without ending prior edges.
  */
 internal suspend fun FamilyEvidenceDao.recordFamilyEvidence(campaignKey: String, tick: DayTickEvent) {
-    if (tick.heroes.isEmpty()) return
+    val anchorOnly = tick.scenarioProfile?.anchorFamilies?.let { anchors ->
+        val rosterIds = tick.heroes.mapTo(hashSetOf()) { it.heroId }
+        anchors.filterKeys { it !in rosterIds }
+    }.orEmpty()
+    if (tick.heroes.isEmpty() && anchorOnly.isEmpty()) return
     val day = tick.date.gameDay
 
     val activeEdgesBySlot = findActiveEdgesByCampaign(campaignKey)
@@ -45,6 +49,65 @@ internal suspend fun FamilyEvidenceDao.recordFamilyEvidence(campaignKey: String,
     val edgeIdsToEnd = mutableListOf<Long>()
     val coverageToInsert = mutableListOf<FamilyEvidenceCoverageEntity>()
 
+    suspend fun recordSlots(ownerId: String, source: FamilyEvidenceSource, snapshot: NativeFamilySnapshot?) {
+        for (slot in FamilyEvidenceSlot.entries) {
+            val key = OwnerSlotKey(ownerId, source, slot)
+            val observed = snapshot?.extractSlot(slot)
+            val newStatus = when {
+                observed == null -> FamilyCoverageStatus.UNAVAILABLE
+                observed.isEmpty() -> FamilyCoverageStatus.EMPTY
+                else -> FamilyCoverageStatus.PRESENT
+            }
+
+            val priorStatus = latestCoverageBySlot[key]?.status
+            // Legacy or never-observed slots remain silent until a real observation arrives.
+            if (priorStatus == null && newStatus == FamilyCoverageStatus.UNAVAILABLE) continue
+
+            if (priorStatus != newStatus) {
+                val row = FamilyEvidenceCoverageEntity(
+                    campaignKey = campaignKey,
+                    ownerId = ownerId,
+                    source = source,
+                    slot = slot,
+                    status = newStatus,
+                    observedDay = day,
+                )
+                coverageToInsert += row
+                latestCoverageBySlot[key] = row
+            }
+
+            // Only a complete read (`observed != null`) can add or close edges for this (owner, source, slot).
+            if (observed == null) continue
+
+            val currentRows = activeEdgesBySlot.getOrPut(key) { mutableListOf() }
+            val currentByEdge = currentRows.associateBy { DirectedEdgeKey(it.targetId, it.role, it.unknownCode) }
+
+            for ((edgeKey, existing) in currentByEdge) {
+                if (edgeKey !in observed) {
+                    if (existing.id > 0) edgeIdsToEnd += existing.id
+                    currentRows.remove(existing)
+                }
+            }
+
+            for (edgeKey in observed.sortedWith(edgeKeyOrder)) {
+                if (edgeKey !in currentByEdge) {
+                    val row = FamilyEvidenceEdgeEntity(
+                        campaignKey = campaignKey,
+                        ownerId = ownerId,
+                        targetId = edgeKey.targetId,
+                        source = source,
+                        slot = slot,
+                        role = edgeKey.role,
+                        unknownCode = edgeKey.unknownCode,
+                        observedDay = day,
+                    )
+                    edgesToInsert += row
+                    currentRows += row
+                }
+            }
+        }
+    }
+
     for (hero in tick.heroes) {
         val ownerId = hero.heroId.value
         val social = hero.nativeSocial
@@ -52,64 +115,16 @@ internal suspend fun FamilyEvidenceDao.recordFamilyEvidence(campaignKey: String,
             val snapshot = when (source) {
                 FamilyEvidenceSource.SCENARIO -> social?.scenarioFamily
                 FamilyEvidenceSource.LIVE -> social?.liveFamily
+                FamilyEvidenceSource.CURATED_HISTORICAL -> continue
             }
-            for (slot in FamilyEvidenceSlot.entries) {
-                val key = OwnerSlotKey(ownerId, source, slot)
-                val observed = snapshot?.extractSlot(slot)
-                val newStatus = when {
-                    observed == null -> FamilyCoverageStatus.UNAVAILABLE
-                    observed.isEmpty() -> FamilyCoverageStatus.EMPTY
-                    else -> FamilyCoverageStatus.PRESENT
-                }
-
-                val priorStatus = latestCoverageBySlot[key]?.status
-                // Legacy or never-observed slots remain silent until a real observation arrives.
-                if (priorStatus == null && newStatus == FamilyCoverageStatus.UNAVAILABLE) continue
-
-                if (priorStatus != newStatus) {
-                    val row = FamilyEvidenceCoverageEntity(
-                        campaignKey = campaignKey,
-                        ownerId = ownerId,
-                        source = source,
-                        slot = slot,
-                        status = newStatus,
-                        observedDay = day,
-                    )
-                    coverageToInsert += row
-                    latestCoverageBySlot[key] = row
-                }
-
-                // Only a complete read (`observed != null`) can add or close edges for this (owner, source, slot).
-                if (observed == null) continue
-
-                val currentRows = activeEdgesBySlot.getOrPut(key) { mutableListOf() }
-                val currentByEdge = currentRows.associateBy { DirectedEdgeKey(it.targetId, it.role, it.unknownCode) }
-
-                for ((edgeKey, existing) in currentByEdge) {
-                    if (edgeKey !in observed) {
-                        if (existing.id > 0) edgeIdsToEnd += existing.id
-                        currentRows.remove(existing)
-                    }
-                }
-
-                for (edgeKey in observed.sortedWith(edgeKeyOrder)) {
-                    if (edgeKey !in currentByEdge) {
-                        val row = FamilyEvidenceEdgeEntity(
-                            campaignKey = campaignKey,
-                            ownerId = ownerId,
-                            targetId = edgeKey.targetId,
-                            source = source,
-                            slot = slot,
-                            role = edgeKey.role,
-                            unknownCode = edgeKey.unknownCode,
-                            observedDay = day,
-                        )
-                        edgesToInsert += row
-                        currentRows += row
-                    }
-                }
-            }
+            recordSlots(ownerId, source, snapshot)
         }
+    }
+
+    // Record absent/deceased loaded runtime anchors strictly under LIVE (R2) — never masquerading
+    // as static SCENARIO catalogue evidence before verification and never altering the playable roster.
+    for ((heroId, snapshot) in anchorOnly) {
+        recordSlots(heroId.value, FamilyEvidenceSource.LIVE, snapshot)
     }
 
     if (edgeIdsToEnd.isNotEmpty()) {

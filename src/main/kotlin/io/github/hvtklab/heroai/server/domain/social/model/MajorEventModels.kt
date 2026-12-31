@@ -10,6 +10,7 @@ import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -149,6 +150,7 @@ internal class MonthlyRound(
     val log: Logger = DiagLog.social,
     val markedCrushes: Set<HeroId> = emptySet(),
     val severedPairs: Set<HeroPair> = emptySet(),
+    val familyEvidence: PreparedFamilyEvidence? = null,
 ) {
     val heroes = event.heroes
     val heroById = heroes.associateBy { it.heroId }
@@ -175,4 +177,5 @@ data class PlayerDecisionResult(
     val commands: List<ServerCommand> = emptyList(),
     val memories: List<MajorEventMemory> = emptyList(),
     val resolved: Boolean = true,
+    val withdrawn: Boolean = false,
 )

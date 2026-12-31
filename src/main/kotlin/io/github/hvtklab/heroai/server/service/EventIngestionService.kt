@@ -2,6 +2,7 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.RevokeRelationCommand
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
@@ -11,7 +12,9 @@ import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -28,9 +31,16 @@ import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondPr
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
+import java.util.concurrent.ConcurrentHashMap
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
+import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
+import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
@@ -115,6 +125,23 @@ class EventIngestionService(
         val loggedSlow: Boolean,
     )
 
+    private data class RetainedScenarioProfile(
+        val sessionEpoch: Long?,
+        val gameDay: Int,
+        val profile: NativeScenarioProfileSnapshot,
+    )
+
+    private val retainedProfiles = ConcurrentHashMap<String, RetainedScenarioProfile>()
+
+    /** Clears retained scenario proof on rewind or session change (R6). */
+    fun invalidateCampaign(campaignKey: String) {
+        retainedProfiles.remove(campaignKey)
+    }
+
+    /** Returns the last runtime observation for fresh verification retained for [campaignKey], if any. */
+    internal fun retainedProfileFor(campaignKey: String): NativeScenarioProfileSnapshot? =
+        retainedProfiles[campaignKey]?.profile
+
     private val socialDays = SocialDayTickCoordinator(
         historicalRelationSeeder, dailySocialProcessor, monthlyDecayProcessor, monthlyMajorEventsProcessor,
     )
@@ -191,6 +218,9 @@ class EventIngestionService(
 
             val playerHeroId = HeroId(campaign.playerId)
             var latestRosterJson = session?.latestRosterJson
+            var batchScenarioProfile: NativeScenarioProfileSnapshot? = null
+            var batchTickDay: Int? = null
+            val previousProfile = retainedProfiles[campaign.campaignKey]
 
             for (event in request.events) {
                 when (event) {
@@ -200,11 +230,13 @@ class EventIngestionService(
                     }
 
                     is DayTickEvent -> {
-                        if (session != null && event.heroes.isNotEmpty()) {
+                        if (event.heroes.isNotEmpty()) {
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
+                        batchScenarioProfile = event.scenarioProfile
+                        batchTickDay = event.date.gameDay
                         val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
-                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits)
+                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits, request.sessionEpoch)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -212,7 +244,15 @@ class EventIngestionService(
 
                     is PlayerDecisionEvent -> {
                         event.date?.let { campaign = advanceTimeline(campaign, it) }
-                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event)
+                        val replyDate = event.date ?: GameDate(campaign.lastSeenYear, campaign.lastSeenMonth, campaign.lastSeenDay)
+                        val profileForReply = if (batchTickDay?.let { it <= replyDate.gameDay } == true) {
+                            batchScenarioProfile
+                        } else {
+                            previousProfile
+                                ?.takeIf { it.sessionEpoch == request.sessionEpoch && it.gameDay <= replyDate.gameDay }
+                                ?.profile
+                        }
+                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event, profileForReply, latestRosterJson)
                     }
                 }
             }
@@ -322,13 +362,14 @@ class EventIngestionService(
         event: DayTickEvent,
         rawEvent: DayTickEvent,
         audits: MutableList<String>,
+        sessionEpoch: Long? = null,
     ): DayTickOutcome {
         val tickStartNs = nanoTime()
         val gameDay = event.date.gameDay
         val clock = SocialClock(campaign.lastSocialGameDay, campaign.lastDecayMonthIndex, campaign.historicalSeeded)
         val tick = socialDays.plan(event, clock, socialSettingsStore?.current())
         val key = campaign.campaignKey
-        val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && nativeOutgoingBaselineDao != null)
+        val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && (nativeOutgoingBaselineDao != null || familyEvidenceDao != null))
         familyEvidenceDao?.recordFamilyEvidence(key, rawEvent)
         organizationEvidenceDao?.recordOrganizationEvidence(key, playerHeroId.value, rawEvent)
         val existing = if (loadAllBonds || tick.hasRoster) {
@@ -338,15 +379,20 @@ class EventIngestionService(
                     pair to entity.toRelationship(pair)
                 }
         } else emptyMap()
-        val unackedEntities = if (tick.hasRoster) {
+        val unackedEntities = if (tick.hasRoster || loadAllBonds) {
             pendingCommandDao.findUnacked(key)
         } else emptyList()
         val unackedCommands = unackedEntities.mapNotNull { decodeStoredCommand(it.payloadJson) }
         val pendingMetricPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
             (it as? AdjustRelationMetricsCommand)?.pair
         }
+        val pendingRepairs = unackedCommands.filterIsInstance<RevokeRelationCommand>().mapTo(hashSetOf()) { it.pair }
         val pendingBondPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
-            (it as? SetRelationCommand)?.pair
+            when (it) {
+                is SetRelationCommand -> it.pair
+                is RevokeRelationCommand -> it.pair
+                else -> null
+            }
         }
         val freshPendingBondPairs = unackedEntities.mapNotNullTo(hashSetOf()) { entity ->
             if (gameDay - entity.gameDay <= 1) {
@@ -355,7 +401,7 @@ class EventIngestionService(
                 null
             }
         }
-        val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {
+        val loadedActiveChoices = if (pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
         } else emptyList()
         val markedCrushes = if ((tick.needsChoices || tick.hasRoster) && playerCrushDao != null) {
@@ -377,6 +423,41 @@ class EventIngestionService(
             )
         }
 
+        val familyEvidence = if (familyEvidenceDao != null && (tick.needsChoices || loadedActiveChoices.isNotEmpty() || tick.hasRoster)) {
+            val snap = familyEvidenceDao.snapshotAt(key, gameDay)
+            val orgSnap = organizationEvidenceDao?.snapshotAt(key, gameDay)
+            PreparedFamilyEvidence.prepare(
+                campaignKey = key,
+                cutoffDay = gameDay,
+                edges = snap.edges,
+                coverage = snap.coverage,
+                scenarioId = campaign.scenarioId,
+                organizationEdges = orgSnap?.edges.orEmpty(),
+                organizationCoverage = orgSnap?.coverage.orEmpty(),
+                scenarioProfile = rawEvent.scenarioProfile,
+            ).also {
+                val incomingProfile = rawEvent.scenarioProfile
+                if (incomingProfile != null) {
+                    retainedProfiles[key] = RetainedScenarioProfile(sessionEpoch, gameDay, incomingProfile)
+                } else {
+                    retainedProfiles.remove(key)
+                }
+            }
+        } else {
+            if (rawEvent.scenarioProfile == null) {
+                retainedProfiles.remove(key)
+            }
+            null
+        }
+
+        // Defer disappearance to the current kinship decision, never to the history of a different bond.
+        val protectedKinshipPairs = if (familyEvidence == null) emptySet() else existingSpecialRows.asSequence()
+            .filter { it.status == SpecialRelationStatus.ACTIVE && !it.role.isBloodRelative &&
+                it.role != SpecialRelationType.SPOUSE && it.ownerId != playerHeroId.value && it.partnerId != playerHeroId.value }
+            .map { HeroPair.of(HeroId(it.ownerId), HeroId(it.partnerId)) }
+            .distinct()
+            .filter { familyEvidence.hasConfirmedKinship(it.heroA.value, it.heroB.value) }
+            .toSet()
         val specialDiff = if (tick.hasRoster && specialRelationDao != null) {
             SpecialRelationReconciler.reconcile(
                 campaignKey = key,
@@ -386,6 +467,7 @@ class EventIngestionService(
                 existingRows = existingSpecialRows,
                 pendingBondPairs = pendingBondPairs,
                 deceasedHeroIds = rawEvent.deceasedHeroIds,
+                protectedKinshipPairs = protectedKinshipPairs,
             ).also { diff ->
                 applySpecialRelationDiff(diff)
                 for (memory in diff.memories) {
@@ -406,6 +488,12 @@ class EventIngestionService(
         } else {
             SpecialRelationSyncDiff()
         }
+        // Reload after applySpecialRelationDiff so newly inserted rows carry positive SQLite ids (R1).
+        val persistedSpecialRows = if (tick.hasRoster && specialRelationDao != null) {
+            if (specialDiff.isEmpty) existingSpecialRows else specialRelationDao.findAllByCampaign(key)
+        } else {
+            emptyList()
+        }
         val severedPairs = if (tick.hasRoster && specialRelationDao != null) {
             SpecialRelationReconciler.severedPairs(existingSpecialRows, specialDiff)
         } else {
@@ -421,7 +509,7 @@ class EventIngestionService(
                 deceasedHeroIds = rawEvent.deceasedHeroIds,
                 existingRelationships = existing,
                 existingBaselines = existingBaselines,
-                freshPendingBondPairs = freshPendingBondPairs,
+                freshPendingBondPairs = freshPendingBondPairs + pendingBondPairs + protectedKinshipPairs,
             )
             if (outgoingDiff.updatedRelationships.isNotEmpty()) {
                 relationshipDao.upsertAll(outgoingDiff.updatedRelationships.map { it.toEntity(key, gameDay) })
@@ -496,17 +584,130 @@ class EventIngestionService(
             markedCrushes
         }
 
+        // Run historical seeding before KinshipBondReconciler so seeding cannot reintroduce a repaired bond (R1).
+        val seededRelationships = if (tick.hasRoster) tick.seedIfNeeded(workingExisting) else emptyList()
+        val seededExisting = if (seededRelationships.isEmpty()) {
+            workingExisting
+        } else {
+            relationshipDao.upsertAll(seededRelationships.map { it.toEntity(key, gameDay) })
+            workingExisting + seededRelationships.associateBy { it.pair }
+        }
+
+        // Reconcile legacy NPC-to-NPC bonds against confirmed #66 / verified cao-v1 kinship (R1/R4/R5).
+        val kinshipEffectiveBonds = if (tick.hasRoster && familyEvidence != null && specialRelationDao != null) {
+            val activeRowsNow = persistedSpecialRows.filter { !it.isReverted && it.status == SpecialRelationStatus.ACTIVE }
+            val kinshipDiff = KinshipBondReconciler.reconcile(
+                playerHeroId = playerHeroId,
+                gameDay = gameDay,
+                heroes = rawEvent.heroes,
+                relationships = seededExisting,
+                activeSpecialRows = activeRowsNow,
+                familyEvidence = familyEvidence,
+                pendingBondPairs = pendingBondPairs,
+                nextCommandId = nextCommandId,
+            )
+            val native = kinshipDiff.commands
+            val nativePairs = native.mapTo(hashSetOf()) { it.pair }
+            val refused = if (native.isEmpty()) emptySet() else pendingCommandDao.refusedRepairs(key)
+                .mapNotNull { row ->
+                    val cmd = decodeStoredCommand(row.payloadJson) as? RevokeRelationCommand ?: return@mapNotNull null
+                    val prior = storedRepair(row.payloadJson) ?: return@mapNotNull null
+                    val next = kinshipDiff.repairs[cmd.pair]
+                    cmd.pair.takeIf { next?.role == prior.role && next.rowIds == prior.rowIds }
+                }.toSet()
+            // Only complete absence on both sides permits local completion without a Bridge result.
+            for ((pair, repair) in kinshipDiff.repairs) {
+                if (pair !in nativePairs) repair.finish(key, pair, gameDay, specialRelationDao, relationshipDao)
+            }
+            val local = kinshipDiff.updatedRelationships.filter { it.pair !in nativePairs }
+            val captureId = rawEvent.repairSnapshotId
+            val authorized = if (captureId.isNullOrBlank()) emptyList() else native
+                .filterNot { it.pair in refused }
+                .map { it.copy(repairSnapshotId = captureId) }
+            val queued = enqueueCommands(key, gameDay, authorized, kinshipDiff.repairs)
+            pendingRepairs.addAll(authorized.map { it.pair })
+            pendingBondPairs.addAll(pendingRepairs)
+            audits.addAll(kinshipDiff.auditLines)
+            Pair(seededExisting + local.associateBy { it.pair }, queued)
+        } else {
+            Pair(seededExisting, 0)
+        }
+        val reconciledBonds = kinshipEffectiveBonds.first.mapValues { (pair, bond) ->
+            if (bond.specialRole == null && bond.maxPoints >= FriendshipStages.DEEP_BOND_THRESHOLD &&
+                familyEvidence?.hasConfirmedKinship(pair.heroA.value, pair.heroB.value) == true
+            ) {
+                bond.copy(aToB = bond.aToB.copy(capAtBestFriend = true), bToA = bond.bToA.copy(capAtBestFriend = true))
+            } else bond
+        }
+        val kinshipQueuedCommands = kinshipEffectiveBonds.second
+
+        // Withdraw any open proposal or love-rival offer affected by current evidence, even between monthly runs.
+        val activeChoices = if (loadedActiveChoices.isNotEmpty() && pendingChoiceDao != null) {
+            val specialRowsForWithdrawal = if (tick.hasRoster && specialRelationDao != null) {
+                val endedIds = specialDiff.endings.mapTo(hashSetOf()) { it.id }
+                existingSpecialRows.filter { !it.isReverted && it.id !in endedIds } + specialDiff.inserts
+            } else {
+                specialRelationDao?.findAllByCampaign(key)?.filter { !it.isReverted && it.endedDay == null }.orEmpty()
+            }
+            val heroById = rawEvent.heroes.associateBy { it.heroId }
+            val remaining = mutableListOf<PendingChoiceContext>()
+            for (choice in loadedActiveChoices) {
+                val (a, b, action) = when (choice) {
+                    is PendingChoiceContext.Proposal -> Triple(playerHeroId, choice.npcId, choice.kind)
+                    is PendingChoiceContext.LoveRival -> Triple(
+                        choice.suitorId,
+                        choice.crushId,
+                        if (choice.isMarriage) ProposalKind.MARRY else ProposalKind.CONFESS,
+                    )
+                }
+                val pair = HeroPair.of(a, b)
+                val directBlood = workingExisting[pair]?.specialRole?.isBloodRelative == true ||
+                    heroById[a]?.nativeSocial?.specialRelations?.get(b)?.isBloodRelative == true ||
+                    heroById[b]?.nativeSocial?.specialRelations?.get(a)?.isBloodRelative == true ||
+                    specialRowsForWithdrawal.any { row ->
+                        row.role.isBloodRelative &&
+                            ((row.ownerId == a.value && row.partnerId == b.value) ||
+                                (row.ownerId == b.value && row.partnerId == a.value))
+                    }
+                val check = ProposalEligibility.checkByIds(a, b, action, directBlood, familyEvidence)
+                if (!check.isAllowed) {
+                    pendingChoiceDao.markResolved(key, choice.commandId.value, gameDay)
+                    pendingCommandDao.markAcked(key, listOf(choice.commandId.value), gameDay)
+                    audits.add(
+                        DiagLog.line(
+                            "proposal_withdrawn",
+                            "route" to "day_tick",
+                            "commandId" to choice.commandId.value,
+                            "kind" to action.name,
+                            "decision" to check.decision.name,
+                            "reason" to check.reason,
+                            "sources" to check.sources.joinToString(",") { it.name },
+                            "gameDay" to gameDay,
+                        ),
+                    )
+                } else {
+                    remaining += choice
+                }
+            }
+            remaining
+        } else {
+            loadedActiveChoices
+        }
+
         val diff = tick.process(
             player = playerHeroId,
-            existing = workingExisting,
+            existing = reconciledBonds,
             pendingMetricPairs = pendingMetricPairs,
             activeChoices = activeChoices,
             markedCrushes = effectiveCrushes,
             pendingBondPairs = pendingBondPairs,
             severedPairs = severedPairs,
+            familyEvidence = familyEvidence,
+            alreadySeeded = true,
+            pendingRepairs = pendingRepairs,
         )
         val afterEvalNs = nanoTime()
-        val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
+        val queued = kinshipQueuedCommands + persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
         val nextSocialGameDay = diff.nextSocialGameDay
         val nextDecayMonthIndex = diff.nextDecayMonthIndex
         val nextHistoricalSeeded = diff.historicalSeeded
@@ -602,6 +803,8 @@ class EventIngestionService(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: PlayerDecisionEvent,
+        scenarioProfile: NativeScenarioProfileSnapshot? = null,
+        latestRosterJson: String? = null,
     ): Int {
         val dao = pendingChoiceDao ?: run {
             log.warn(
@@ -646,10 +849,59 @@ class EventIngestionService(
                 pair to row.toRelationship(pair)
             }
 
-        val liveHeroIds = bridgeSessionDao?.active()
+        val liveHeroIds = (latestRosterJson ?: bridgeSessionDao?.active()
             ?.takeIf { it.campaignKey == campaign.campaignKey }
-            ?.latestRosterJson
+            ?.latestRosterJson)
             ?.let { ContractJson.decodeFromString<Map<String, String>>(it).keys.mapTo(hashSetOf(), ::HeroId) }
+
+        val familyEvidence = if (familyEvidenceDao != null) {
+            val snap = familyEvidenceDao.snapshotAt(campaign.campaignKey, gameDay)
+            val orgSnap = organizationEvidenceDao?.snapshotAt(campaign.campaignKey, gameDay)
+            PreparedFamilyEvidence.prepare(
+                campaignKey = campaign.campaignKey,
+                cutoffDay = gameDay,
+                edges = snap.edges,
+                coverage = snap.coverage,
+                scenarioId = campaign.scenarioId,
+                organizationEdges = orgSnap?.edges.orEmpty(),
+                organizationCoverage = orgSnap?.coverage.orEmpty(),
+                scenarioProfile = scenarioProfile,
+            )
+        } else {
+            null
+        }
+        val (checkA, checkB) = when (context) {
+            is PendingChoiceContext.Proposal -> playerHeroId to context.npcId
+            is PendingChoiceContext.LoveRival -> context.suitorId to context.crushId
+        }
+        // R6 (T14): If a reply targets Cao anchors in a vanilla scenario without verified proof (e.g., after
+        // restart or session switch), keep the offer pending until fresh proof arrives rather than granting a bond.
+        val touchesCaoAnchors = checkA.value in CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS &&
+            checkB.value in CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS
+        if (touchesCaoAnchors &&
+            campaign.scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS &&
+            scenarioProfile == null &&
+            (context is PendingChoiceContext.LoveRival || event.choiceIndex == 0)
+        ) {
+            log.info(
+                DiagLog.line(
+                    "player_decision_deferred",
+                    "reason" to "missing_scenario_profile_proof",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "gameDay" to gameDay,
+                ),
+            )
+            return 0
+        }
+        val directBlood = relationships[HeroPair.of(checkA, checkB)]?.specialRole?.isBloodRelative == true ||
+            specialRelationDao?.findAllByCampaign(campaign.campaignKey)?.any { row ->
+                !row.isReverted &&
+                    row.endedDay == null &&
+                    row.role.isBloodRelative &&
+                    ((row.ownerId == checkA.value && row.partnerId == checkB.value) ||
+                        (row.ownerId == checkB.value && row.partnerId == checkA.value))
+            } == true
 
         val decisionProcessor = socialSettingsStore?.current()?.let(playerDecisionProcessor::withSettings) ?: playerDecisionProcessor
         val result = decisionProcessor.process(
@@ -660,6 +912,8 @@ class EventIngestionService(
             gameDay = gameDay,
             monthIndex = monthIndex,
             liveHeroIds = liveHeroIds,
+            familyEvidence = familyEvidence,
+            directBloodRelative = directBlood,
         )
         if (!result.resolved) {
             log.warn(
@@ -669,6 +923,20 @@ class EventIngestionService(
                     "campaignKey" to campaign.campaignKey,
                     "commandId" to event.commandId.value,
                     "choiceIndex" to event.choiceIndex,
+                ),
+            )
+            return 0
+        }
+        if (result.withdrawn) {
+            dao.markResolved(campaign.campaignKey, event.commandId.value, gameDay)
+            pendingCommandDao.markAcked(campaign.campaignKey, listOf(event.commandId.value), gameDay)
+            log.info(
+                DiagLog.line(
+                    "player_decision_withdrawn",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "choiceIndex" to event.choiceIndex,
+                    "gameDay" to gameDay,
                 ),
             )
             return 0
@@ -794,6 +1062,7 @@ class EventIngestionService(
         campaignKey: String,
         gameDay: Int,
         commands: List<ServerCommand>,
+        repairs: Map<HeroPair, KinshipRepair> = emptyMap(),
     ): Int {
         if (commands.isEmpty()) return 0
         pendingCommandDao.insertAll(
@@ -802,7 +1071,7 @@ class EventIngestionService(
                     commandId = command.commandId.value,
                     campaignKey = campaignKey,
                     gameDay = gameDay,
-                    payloadJson = ContractJson.encodeToString<ServerCommand>(command),
+                    payloadJson = encodeStoredCommand(command, (command as? RevokeRelationCommand)?.let { repairs[it.pair] }),
                 )
             },
         )

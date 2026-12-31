@@ -1,5 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social
 
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceDirection
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
@@ -28,14 +31,12 @@ import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeE
  * Unknown effective dates remain `null` and are never populated from `observedDay`.
  */
 object FamilyKinshipResolver {
-    fun resolve(
+    fun prepare(
         campaignKey: String,
-        heroAId: String,
-        heroBId: String,
         cutoffDay: Int,
         edges: List<FamilyEvidenceEdgeEntity>,
         coverage: List<FamilyEvidenceCoverageEntity> = emptyList(),
-    ): FamilyKinshipExplanation {
+    ): PreparedFamilyGraph {
         val activeEdges = edges
             .asSequence()
             .filter { it.campaignKey == campaignKey && !it.isReverted }
@@ -180,270 +181,9 @@ object FamilyKinshipResolver {
                 .add(edge)
         }
 
-        // Build supported paths from heroA to heroB.
-        val paths = mutableListOf<FamilyKinshipPath>()
-        if (heroAId != heroBId) {
-            // 1. Direct PARENT (heroB is parent of heroA)
-            parentLinks[heroAId]?.get(heroBId)?.let { link ->
-                paths += FamilyKinshipPath(
-                    kind = FamilyKinshipKind.PARENT,
-                    fromHeroId = heroAId,
-                    toHeroId = heroBId,
-                    lineage = link.parentalRole.toLineage(),
-                    parentalRole = link.parentalRole,
-                    steps = listOf(link.toChildToParentStep()),
-                )
-            }
-
-            // 2. Direct CHILD (heroB is child of heroA)
-            childLinks[heroAId]?.get(heroBId)?.let { link ->
-                paths += FamilyKinshipPath(
-                    kind = FamilyKinshipKind.CHILD,
-                    fromHeroId = heroAId,
-                    toHeroId = heroBId,
-                    lineage = link.parentalRole.toLineage(),
-                    parentalRole = link.parentalRole,
-                    steps = listOf(link.toParentToChildStep()),
-                )
-            }
-
-            // 3. SIBLING (derived via shared parent and/or explicit sibling report)
-            val siblings = assessSiblings(heroAId, heroBId, parentLinks)
-            val sharedParents = (parentLinks[heroAId]?.keys.orEmpty() intersect parentLinks[heroBId]?.keys.orEmpty())
-                .sorted()
-            for (parentId in sharedParents) {
-                val linkA = parentLinks.getValue(heroAId).getValue(parentId)
-                val linkB = parentLinks.getValue(heroBId).getValue(parentId)
-                val lineage = if (linkA.parentalRole == linkB.parentalRole) {
-                    linkA.parentalRole.toLineage()
-                } else {
-                    KinshipLineage.UNSPECIFIED
-                }
-                paths += FamilyKinshipPath(
-                    kind = FamilyKinshipKind.SIBLING,
-                    fromHeroId = heroAId,
-                    toHeroId = heroBId,
-                    lineage = lineage,
-                    siblingCertainty = siblings.certainty,
-                    classificationEvidence = siblings.evidence,
-                    steps = listOf(linkA.toChildToParentStep(), linkB.toParentToChildStep()),
-                )
-            }
-            explicitSiblings[heroAId]?.get(heroBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
-                paths += FamilyKinshipPath(
-                    kind = FamilyKinshipKind.SIBLING,
-                    fromHeroId = heroAId,
-                    toHeroId = heroBId,
-                    lineage = KinshipLineage.UNSPECIFIED,
-                    siblingCertainty = siblings.certainty,
-                    classificationEvidence = siblings.evidence,
-                    explicitSiblingRole = resolveForwardSiblingRole(heroAId, sibEdges),
-                    steps = listOf(buildExplicitSiblingStep(heroAId, heroBId, sibEdges)),
-                )
-            }
-
-            // 4. GRANDPARENT (heroB is grandparent of heroA)
-            for ((parentId, linkAP) in parentLinks[heroAId].orEmpty().toSortedMap()) {
-                if (parentId == heroBId) continue
-                val linkPGrand = parentLinks[parentId]?.get(heroBId) ?: continue
-                paths += FamilyKinshipPath(
-                    kind = FamilyKinshipKind.GRANDPARENT,
-                    fromHeroId = heroAId,
-                    toHeroId = heroBId,
-                    lineage = linkAP.parentalRole.toLineage(),
-                    steps = listOf(linkAP.toChildToParentStep(), linkPGrand.toChildToParentStep()),
-                )
-            }
-
-            // 5. GRANDCHILD (heroB is grandchild of heroA)
-            for ((childId, linkAC) in childLinks[heroAId].orEmpty().toSortedMap()) {
-                if (childId == heroBId) continue
-                val linkCGrand = childLinks[childId]?.get(heroBId) ?: continue
-                paths += FamilyKinshipPath(
-                    kind = FamilyKinshipKind.GRANDCHILD,
-                    fromHeroId = heroAId,
-                    toHeroId = heroBId,
-                    lineage = linkCGrand.parentalRole.toLineage(),
-                    steps = listOf(linkAC.toParentToChildStep(), linkCGrand.toParentToChildStep()),
-                )
-            }
-
-            // 6. PARENT_SIBLING (heroB is a sibling of a parent of heroA)
-            for ((parentId, linkAP) in parentLinks[heroAId].orEmpty().toSortedMap()) {
-                if (parentId == heroBId) continue
-                val siblings = assessSiblings(parentId, heroBId, parentLinks)
-                val sharedGps = (parentLinks[parentId]?.keys.orEmpty() intersect parentLinks[heroBId]?.keys.orEmpty())
-                    .filter { it != heroAId && it != parentId && it != heroBId }
-                    .sorted()
-                for (gpId in sharedGps) {
-                    val linkPGp = parentLinks.getValue(parentId).getValue(gpId)
-                    val linkGpB = parentLinks.getValue(heroBId).getValue(gpId)
-                    paths += FamilyKinshipPath(
-                        kind = FamilyKinshipKind.PARENT_SIBLING,
-                        fromHeroId = heroAId,
-                        toHeroId = heroBId,
-                        lineage = linkAP.parentalRole.toLineage(),
-                        siblingCertainty = siblings.certainty,
-                        classificationEvidence = siblings.evidence,
-                        steps = listOf(
-                            linkAP.toChildToParentStep(),
-                            linkPGp.toChildToParentStep(),
-                            linkGpB.toParentToChildStep(),
-                        ),
-                    )
-                }
-                explicitSiblings[parentId]?.get(heroBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
-                    paths += FamilyKinshipPath(
-                        kind = FamilyKinshipKind.PARENT_SIBLING,
-                        fromHeroId = heroAId,
-                        toHeroId = heroBId,
-                        lineage = linkAP.parentalRole.toLineage(),
-                        siblingCertainty = siblings.certainty,
-                        classificationEvidence = siblings.evidence,
-                        explicitSiblingRole = resolveForwardSiblingRole(parentId, sibEdges),
-                        steps = listOf(
-                            linkAP.toChildToParentStep(),
-                            buildExplicitSiblingStep(parentId, heroBId, sibEdges),
-                        ),
-                    )
-                }
-            }
-
-            // 7. SIBLING_CHILD (heroA is a sibling of a parent of heroB)
-            for ((parentBId, linkPB) in parentLinks[heroBId].orEmpty().toSortedMap()) {
-                if (parentBId == heroAId) continue
-                val siblings = assessSiblings(heroAId, parentBId, parentLinks)
-                val sharedGps = (parentLinks[heroAId]?.keys.orEmpty() intersect parentLinks[parentBId]?.keys.orEmpty())
-                    .filter { it != heroAId && it != heroBId && it != parentBId }
-                    .sorted()
-                for (gpId in sharedGps) {
-                    val linkAGp = parentLinks.getValue(heroAId).getValue(gpId)
-                    val linkGpP = parentLinks.getValue(parentBId).getValue(gpId)
-                    paths += FamilyKinshipPath(
-                        kind = FamilyKinshipKind.SIBLING_CHILD,
-                        fromHeroId = heroAId,
-                        toHeroId = heroBId,
-                        lineage = linkPB.parentalRole.toLineage(),
-                        siblingCertainty = siblings.certainty,
-                        classificationEvidence = siblings.evidence,
-                        steps = listOf(
-                            linkAGp.toChildToParentStep(),
-                            linkGpP.toParentToChildStep(),
-                            linkPB.toParentToChildStep(),
-                        ),
-                    )
-                }
-                explicitSiblings[heroAId]?.get(parentBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
-                    paths += FamilyKinshipPath(
-                        kind = FamilyKinshipKind.SIBLING_CHILD,
-                        fromHeroId = heroAId,
-                        toHeroId = heroBId,
-                        lineage = linkPB.parentalRole.toLineage(),
-                        siblingCertainty = siblings.certainty,
-                        classificationEvidence = siblings.evidence,
-                        explicitSiblingRole = resolveForwardSiblingRole(heroAId, sibEdges),
-                        steps = listOf(
-                            buildExplicitSiblingStep(heroAId, parentBId, sibEdges),
-                            linkPB.toParentToChildStep(),
-                        ),
-                    )
-                }
-            }
-
-            // 8. FIRST_COUSIN (distinct parents PA of heroA and PB of heroB are siblings)
-            for ((parentAId, linkAPA) in parentLinks[heroAId].orEmpty().toSortedMap()) {
-                if (parentAId == heroBId) continue
-                for ((parentBId, linkPBB) in parentLinks[heroBId].orEmpty().toSortedMap()) {
-                    if (parentBId == heroAId || parentBId == parentAId) continue
-                    val siblings = assessSiblings(parentAId, parentBId, parentLinks)
-                    val sharedGps = (parentLinks[parentAId]?.keys.orEmpty() intersect parentLinks[parentBId]?.keys.orEmpty())
-                        .filter { it != heroAId && it != heroBId && it != parentAId && it != parentBId }
-                        .sorted()
-                    for (gpId in sharedGps) {
-                        val linkPAGp = parentLinks.getValue(parentAId).getValue(gpId)
-                        val linkGpPB = parentLinks.getValue(parentBId).getValue(gpId)
-                        paths += FamilyKinshipPath(
-                            kind = FamilyKinshipKind.FIRST_COUSIN,
-                            fromHeroId = heroAId,
-                            toHeroId = heroBId,
-                            lineage = linkAPA.parentalRole.toLineage(),
-                            siblingCertainty = siblings.certainty,
-                            classificationEvidence = siblings.evidence,
-                            steps = listOf(
-                                linkAPA.toChildToParentStep(),
-                                linkPAGp.toChildToParentStep(),
-                                linkGpPB.toParentToChildStep(),
-                                linkPBB.toParentToChildStep(),
-                            ),
-                        )
-                    }
-                    explicitSiblings[parentAId]?.get(parentBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
-                        paths += FamilyKinshipPath(
-                            kind = FamilyKinshipKind.FIRST_COUSIN,
-                            fromHeroId = heroAId,
-                            toHeroId = heroBId,
-                            lineage = linkAPA.parentalRole.toLineage(),
-                            siblingCertainty = siblings.certainty,
-                            classificationEvidence = siblings.evidence,
-                            explicitSiblingRole = resolveForwardSiblingRole(parentAId, sibEdges),
-                            steps = listOf(
-                                linkAPA.toChildToParentStep(),
-                                buildExplicitSiblingStep(parentAId, parentBId, sibEdges),
-                                linkPBB.toParentToChildStep(),
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-
-        // Scope quarantined claims to the connected component(s) touching heroA or heroB
-        // across all biological edges (supported and quarantined) so unrelated disputes do not pollute clean queries.
-        val relevantHeroes = findConnectedHeroes(setOf(heroAId, heroBId), parentClaims, siblingClaims)
-        val quarantined = quarantineReasons.entries
-            .filter { (edge, _) -> edge.ownerId in relevantHeroes || edge.targetId in relevantHeroes }
-            .sortedWith(compareBy { it.key })
-            .map { (edge, reasons) ->
-                QuarantinedFamilyClaim(
-                    ownerId = edge.ownerId,
-                    targetId = edge.targetId,
-                    source = edge.source,
-                    slot = edge.slot,
-                    role = edge.role,
-                    observedDay = edge.observedDay,
-                    effectiveDay = null,
-                    reasons = reasons.toSortedSet().toSet(),
-                    unknownCode = edge.unknownCode,
-                )
-            }
-
-        val sortedPaths = paths.sortedWith(kinshipPathOrder).map { path ->
-            if (path.classificationEvidence.isEmpty()) return@map path
-            val onPath = path.steps.flatMap { step ->
-                step.evidence.map { it.copy(direction = FamilyEvidenceDirection.FORWARD) }
-            }.toSet()
-            path.copy(classificationEvidence = path.classificationEvidence.distinct().filterNot { it in onPath })
-        }
-
-        val coverageHeroes = buildSet {
-            add(heroAId)
-            add(heroBId)
-            for (path in sortedPaths) {
-                for (step in path.steps) {
-                    add(step.fromHeroId)
-                    add(step.toHeroId)
-                }
-            }
-            for (claim in quarantined) {
-                add(claim.ownerId)
-                add(claim.targetId)
-            }
-        }
-
-        val relevantCoverage = coverage
+        val coverageByOwner = coverage
             .asSequence()
             .filter { it.campaignKey == campaignKey && !it.isReverted && it.observedDay <= cutoffDay }
-            .filter { it.ownerId in coverageHeroes }
             .map {
                 FamilySlotCoverage(
                     ownerId = it.ownerId,
@@ -454,19 +194,480 @@ object FamilyKinshipResolver {
                 )
             }
             .distinct()
-            .sortedWith(compareBy({ it.ownerId }, { it.source.name }, { it.slot.name }, { it.observedDay }))
-            .toList()
+            .groupBy { it.ownerId }
 
-        return FamilyKinshipExplanation(
+        val adjacency = linkedMapOf<String, MutableSet<String>>()
+        for (claim in parentClaims) {
+            adjacency.getOrPut(claim.childId) { linkedSetOf() }.add(claim.parentId)
+            adjacency.getOrPut(claim.parentId) { linkedSetOf() }.add(claim.childId)
+        }
+        for (edge in siblingClaims) {
+            adjacency.getOrPut(edge.ownerId) { linkedSetOf() }.add(edge.targetId)
+            adjacency.getOrPut(edge.targetId) { linkedSetOf() }.add(edge.ownerId)
+        }
+
+        return PreparedFamilyGraph(
             campaignKey = campaignKey,
-            heroAId = heroAId,
-            heroBId = heroBId,
             cutoffDay = cutoffDay,
-            supportedPaths = sortedPaths,
-            quarantinedClaims = quarantined,
-            coverage = relevantCoverage,
+            parentClaims = parentClaims,
+            siblingClaims = siblingClaims,
+            quarantineReasons = quarantineReasons,
+            parentLinks = parentLinks,
+            childLinks = childLinks,
+            explicitSiblings = explicitSiblings,
+            coverageByOwner = coverageByOwner,
+            adjacency = adjacency,
         )
     }
+
+    /**
+     * Reusable prepared kinship graph built once per immutable evidence snapshot (F3).
+     * Shared by [FamilyKinshipResolver.resolve] and `ProposalEligibility` to avoid repeated
+     * conflict classification and graph construction across candidate pairs.
+     */
+    class PreparedFamilyGraph internal constructor(
+        val campaignKey: String,
+        val cutoffDay: Int,
+        private val parentClaims: List<ParentClaim>,
+        private val siblingClaims: List<CanonicalEdge>,
+        private val quarantineReasons: Map<CanonicalEdge, Set<FamilyQuarantineReason>>,
+        private val parentLinks: Map<String, Map<String, CleanParentLink>>,
+        private val childLinks: Map<String, Map<String, CleanParentLink>>,
+        private val explicitSiblings: Map<String, Map<String, List<CanonicalEdge>>>,
+        private val coverageByOwner: Map<String, List<FamilySlotCoverage>>,
+        private val adjacency: Map<String, Set<String>>,
+    ) {
+        internal data class RawParentLink(val childId: String, val parentId: String, val role: ParentalRole)
+
+        internal val cleanParentLinks: Set<RawParentLink> by lazy {
+            parentLinks.values.flatMapTo(linkedSetOf()) { map ->
+                map.values.map { RawParentLink(it.childId, it.parentId, it.parentalRole) }
+            }
+        }
+
+        internal val cleanSiblingPairs: Set<Pair<String, String>> by lazy {
+            explicitSiblings.entries.flatMapTo(linkedSetOf()) { (u, map) ->
+                map.keys.map { v -> if (u <= v) u to v else v to u }
+            }
+        }
+
+        internal val nonSelfParentClaims: List<RawParentLink> by lazy {
+            parentClaims.mapTo(linkedSetOf()) { RawParentLink(it.childId, it.parentId, it.parentalRole) }.toList()
+        }
+
+        internal val nonSelfSiblingPairs: List<Pair<String, String>> by lazy {
+            siblingClaims.mapTo(linkedSetOf()) { e ->
+                if (e.ownerId <= e.targetId) e.ownerId to e.targetId else e.targetId to e.ownerId
+            }.toList()
+        }
+
+        internal fun twoHopNeighborhood(heroA: String, heroB: String, maxHops: Int = 2): Set<String> {
+            val reached = hashSetOf<String>()
+            for (seed in listOf(heroA, heroB)) {
+                reached += seed
+                var frontier = setOf(seed)
+                repeat(maxHops) {
+                    val next = hashSetOf<String>()
+                    for (u in frontier) {
+                        for (v in adjacency[u].orEmpty()) {
+                            if (reached.add(v)) next += v
+                        }
+                    }
+                    frontier = next
+                }
+            }
+            return reached
+        }
+
+        fun resolve(heroAId: String, heroBId: String): FamilyKinshipExplanation =
+            resolveFromPrepared(this, heroAId, heroBId)
+
+        /** Confirmed biological children observed across all edges (including deceased, off-roster, and generated). */
+        fun childrenOf(heroId: String): Set<String> = childLinks[heroId]?.keys.orEmpty()
+
+        /**
+         * Determines whether two heroes share a biological child across all recorded family evidence
+         * (never filtered to the active roster). Returns `UNKNOWN` if either parent lacks confirmed
+         * `CHILDREN` slot coverage or has a quarantined claim touching a shared candidate child.
+         */
+        fun sharedChildStatus(
+            heroAId: String,
+            heroBId: String,
+            liveListsReadNow: Boolean = false,
+        ): SharedChildResult {
+            val cleanA = childrenOf(heroAId)
+            val cleanB = childrenOf(heroBId)
+            val shared = cleanA intersect cleanB
+            if (shared.isNotEmpty()) return SharedChildResult.PRESENT
+
+            val claimedChildrenA = parentClaims.asSequence()
+                .filter { it.parentId == heroAId }
+                .mapTo(hashSetOf()) { it.childId }
+            val claimedChildrenB = parentClaims.asSequence()
+                .filter { it.parentId == heroBId }
+                .mapTo(hashSetOf()) { it.childId }
+            if ((claimedChildrenA intersect claimedChildrenB).isNotEmpty()) {
+                return SharedChildResult.UNKNOWN
+            }
+
+            fun hasCompleteChildren(id: String): Boolean {
+                val liveChildrenCov = coverageByOwner[id].orEmpty()
+                    .filter { it.source == FamilyEvidenceSource.LIVE && it.slot == FamilyEvidenceSlot.CHILDREN }
+                if (liveChildrenCov.isEmpty()) return false
+                val latest = liveChildrenCov.maxByOrNull { it.observedDay } ?: return false
+                // Persistence records changes of coverage. A repeated live read can confirm an older transition.
+                if (!liveListsReadNow && latest.observedDay != cutoffDay) return false
+                return latest.status == FamilyCoverageStatus.PRESENT || latest.status == FamilyCoverageStatus.EMPTY
+            }
+
+            return if (hasCompleteChildren(heroAId) && hasCompleteChildren(heroBId)) {
+                SharedChildResult.ABSENT
+            } else {
+                SharedChildResult.UNKNOWN
+            }
+        }
+
+        /**
+         * Derives a direct blood [SpecialRelationType] for `(ownerId -> partnerId)` strictly from
+         * confirmed graph paths, using explicit parental/sibling role or explicit partner gender only.
+         * Never guesses an ambiguous role.
+         */
+        fun directBloodRole(
+            ownerId: String,
+            partnerId: String,
+            partnerGender: HeroGender = HeroGender.UNKNOWN,
+        ): SpecialRelationType? {
+            val paths = resolve(ownerId, partnerId).supportedPaths
+            for (path in paths) {
+                when (path.kind) {
+                    FamilyKinshipKind.PARENT -> return when (path.parentalRole) {
+                        ParentalRole.FATHER -> SpecialRelationType.FATHER
+                        ParentalRole.MOTHER -> SpecialRelationType.MOTHER
+                        ParentalRole.UNSPECIFIED, null -> when (partnerGender) {
+                            HeroGender.MALE -> SpecialRelationType.FATHER
+                            HeroGender.FEMALE -> SpecialRelationType.MOTHER
+                            HeroGender.UNKNOWN -> null
+                        }
+                    }
+                    FamilyKinshipKind.CHILD -> return SpecialRelationType.CHILD
+                    FamilyKinshipKind.SIBLING -> return when (path.explicitSiblingRole) {
+                        FamilyEdgeRole.BROTHER -> SpecialRelationType.BROTHER
+                        FamilyEdgeRole.SISTER -> SpecialRelationType.SISTER
+                        else -> when (partnerGender) {
+                            HeroGender.MALE -> SpecialRelationType.BROTHER
+                            HeroGender.FEMALE -> SpecialRelationType.SISTER
+                            HeroGender.UNKNOWN -> null
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            return null
+        }
+
+        enum class SharedChildResult { PRESENT, ABSENT, UNKNOWN }
+
+        internal fun resolveWithMaps(heroAId: String, heroBId: String): FamilyKinshipExplanation {
+            // Build supported paths from heroA to heroB.
+            val paths = mutableListOf<FamilyKinshipPath>()
+            if (heroAId != heroBId) {
+                // 1. Direct PARENT (heroB is parent of heroA)
+                parentLinks[heroAId]?.get(heroBId)?.let { link ->
+                    paths += FamilyKinshipPath(
+                        kind = FamilyKinshipKind.PARENT,
+                        fromHeroId = heroAId,
+                        toHeroId = heroBId,
+                        lineage = link.parentalRole.toLineage(),
+                        parentalRole = link.parentalRole,
+                        steps = listOf(link.toChildToParentStep()),
+                    )
+                }
+
+                // 2. Direct CHILD (heroB is child of heroA)
+                childLinks[heroAId]?.get(heroBId)?.let { link ->
+                    paths += FamilyKinshipPath(
+                        kind = FamilyKinshipKind.CHILD,
+                        fromHeroId = heroAId,
+                        toHeroId = heroBId,
+                        lineage = link.parentalRole.toLineage(),
+                        parentalRole = link.parentalRole,
+                        steps = listOf(link.toParentToChildStep()),
+                    )
+                }
+
+                // 3. SIBLING (derived via shared parent and/or explicit sibling report)
+                val siblings = assessSiblings(heroAId, heroBId, parentLinks)
+                val sharedParents = (parentLinks[heroAId]?.keys.orEmpty() intersect parentLinks[heroBId]?.keys.orEmpty())
+                    .sorted()
+                for (parentId in sharedParents) {
+                    val linkA = parentLinks.getValue(heroAId).getValue(parentId)
+                    val linkB = parentLinks.getValue(heroBId).getValue(parentId)
+                    val lineage = if (linkA.parentalRole == linkB.parentalRole) {
+                        linkA.parentalRole.toLineage()
+                    } else {
+                        KinshipLineage.UNSPECIFIED
+                    }
+                    paths += FamilyKinshipPath(
+                        kind = FamilyKinshipKind.SIBLING,
+                        fromHeroId = heroAId,
+                        toHeroId = heroBId,
+                        lineage = lineage,
+                        siblingCertainty = siblings.certainty,
+                        classificationEvidence = siblings.evidence,
+                        steps = listOf(linkA.toChildToParentStep(), linkB.toParentToChildStep()),
+                    )
+                }
+                explicitSiblings[heroAId]?.get(heroBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
+                    paths += FamilyKinshipPath(
+                        kind = FamilyKinshipKind.SIBLING,
+                        fromHeroId = heroAId,
+                        toHeroId = heroBId,
+                        lineage = KinshipLineage.UNSPECIFIED,
+                        siblingCertainty = siblings.certainty,
+                        classificationEvidence = siblings.evidence,
+                        explicitSiblingRole = resolveForwardSiblingRole(heroAId, sibEdges),
+                        steps = listOf(buildExplicitSiblingStep(heroAId, heroBId, sibEdges)),
+                    )
+                }
+
+                // 4. GRANDPARENT (heroB is grandparent of heroA)
+                for ((parentId, linkAP) in parentLinks[heroAId].orEmpty().toSortedMap()) {
+                    if (parentId == heroBId) continue
+                    val linkPGrand = parentLinks[parentId]?.get(heroBId) ?: continue
+                    paths += FamilyKinshipPath(
+                        kind = FamilyKinshipKind.GRANDPARENT,
+                        fromHeroId = heroAId,
+                        toHeroId = heroBId,
+                        lineage = linkAP.parentalRole.toLineage(),
+                        steps = listOf(linkAP.toChildToParentStep(), linkPGrand.toChildToParentStep()),
+                    )
+                }
+
+                // 5. GRANDCHILD (heroB is grandchild of heroA)
+                for ((childId, linkAC) in childLinks[heroAId].orEmpty().toSortedMap()) {
+                    if (childId == heroBId) continue
+                    val linkCGrand = childLinks[childId]?.get(heroBId) ?: continue
+                    paths += FamilyKinshipPath(
+                        kind = FamilyKinshipKind.GRANDCHILD,
+                        fromHeroId = heroAId,
+                        toHeroId = heroBId,
+                        lineage = linkCGrand.parentalRole.toLineage(),
+                        steps = listOf(linkAC.toParentToChildStep(), linkCGrand.toParentToChildStep()),
+                    )
+                }
+
+                // 6. PARENT_SIBLING (heroB is a sibling of a parent of heroA)
+                for ((parentId, linkAP) in parentLinks[heroAId].orEmpty().toSortedMap()) {
+                    if (parentId == heroBId) continue
+                    val sibs = assessSiblings(parentId, heroBId, parentLinks)
+                    val sharedGps = (parentLinks[parentId]?.keys.orEmpty() intersect parentLinks[heroBId]?.keys.orEmpty())
+                        .filter { it != heroAId && it != parentId && it != heroBId }
+                        .sorted()
+                    for (gpId in sharedGps) {
+                        val linkPGp = parentLinks.getValue(parentId).getValue(gpId)
+                        val linkGpB = parentLinks.getValue(heroBId).getValue(gpId)
+                        paths += FamilyKinshipPath(
+                            kind = FamilyKinshipKind.PARENT_SIBLING,
+                            fromHeroId = heroAId,
+                            toHeroId = heroBId,
+                            lineage = linkAP.parentalRole.toLineage(),
+                            siblingCertainty = sibs.certainty,
+                            classificationEvidence = sibs.evidence,
+                            steps = listOf(
+                                linkAP.toChildToParentStep(),
+                                linkPGp.toChildToParentStep(),
+                                linkGpB.toParentToChildStep(),
+                            ),
+                        )
+                    }
+                    explicitSiblings[parentId]?.get(heroBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
+                        paths += FamilyKinshipPath(
+                            kind = FamilyKinshipKind.PARENT_SIBLING,
+                            fromHeroId = heroAId,
+                            toHeroId = heroBId,
+                            lineage = linkAP.parentalRole.toLineage(),
+                            siblingCertainty = sibs.certainty,
+                            classificationEvidence = sibs.evidence,
+                            explicitSiblingRole = resolveForwardSiblingRole(parentId, sibEdges),
+                            steps = listOf(
+                                linkAP.toChildToParentStep(),
+                                buildExplicitSiblingStep(parentId, heroBId, sibEdges),
+                            ),
+                        )
+                    }
+                }
+
+                // 7. SIBLING_CHILD (heroA is a sibling of a parent of heroB)
+                for ((parentBId, linkPB) in parentLinks[heroBId].orEmpty().toSortedMap()) {
+                    if (parentBId == heroAId) continue
+                    val sibs = assessSiblings(heroAId, parentBId, parentLinks)
+                    val sharedGps = (parentLinks[heroAId]?.keys.orEmpty() intersect parentLinks[parentBId]?.keys.orEmpty())
+                        .filter { it != heroAId && it != heroBId && it != parentBId }
+                        .sorted()
+                    for (gpId in sharedGps) {
+                        val linkAGp = parentLinks.getValue(heroAId).getValue(gpId)
+                        val linkGpP = parentLinks.getValue(parentBId).getValue(gpId)
+                        paths += FamilyKinshipPath(
+                            kind = FamilyKinshipKind.SIBLING_CHILD,
+                            fromHeroId = heroAId,
+                            toHeroId = heroBId,
+                            lineage = linkPB.parentalRole.toLineage(),
+                            siblingCertainty = sibs.certainty,
+                            classificationEvidence = sibs.evidence,
+                            steps = listOf(
+                                linkAGp.toChildToParentStep(),
+                                linkGpP.toParentToChildStep(),
+                                linkPB.toParentToChildStep(),
+                            ),
+                        )
+                    }
+                    explicitSiblings[heroAId]?.get(parentBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
+                        paths += FamilyKinshipPath(
+                            kind = FamilyKinshipKind.SIBLING_CHILD,
+                            fromHeroId = heroAId,
+                            toHeroId = heroBId,
+                            lineage = linkPB.parentalRole.toLineage(),
+                            siblingCertainty = sibs.certainty,
+                            classificationEvidence = sibs.evidence,
+                            explicitSiblingRole = resolveForwardSiblingRole(heroAId, sibEdges),
+                            steps = listOf(
+                                buildExplicitSiblingStep(heroAId, parentBId, sibEdges),
+                                linkPB.toParentToChildStep(),
+                            ),
+                        )
+                    }
+                }
+
+                // 8. FIRST_COUSIN (distinct parents PA of heroA and PB of heroB are siblings)
+                for ((parentAId, linkAPA) in parentLinks[heroAId].orEmpty().toSortedMap()) {
+                    if (parentAId == heroBId) continue
+                    for ((parentBId, linkPBB) in parentLinks[heroBId].orEmpty().toSortedMap()) {
+                        if (parentBId == heroAId || parentBId == parentAId) continue
+                        val sibs = assessSiblings(parentAId, parentBId, parentLinks)
+                        val sharedGps = (parentLinks[parentAId]?.keys.orEmpty() intersect parentLinks[parentBId]?.keys.orEmpty())
+                            .filter { it != heroAId && it != heroBId && it != parentAId && it != parentBId }
+                            .sorted()
+                        for (gpId in sharedGps) {
+                            val linkPAGp = parentLinks.getValue(parentAId).getValue(gpId)
+                            val linkGpPB = parentLinks.getValue(parentBId).getValue(gpId)
+                            paths += FamilyKinshipPath(
+                                kind = FamilyKinshipKind.FIRST_COUSIN,
+                                fromHeroId = heroAId,
+                                toHeroId = heroBId,
+                                lineage = linkAPA.parentalRole.toLineage(),
+                                siblingCertainty = sibs.certainty,
+                                classificationEvidence = sibs.evidence,
+                                steps = listOf(
+                                    linkAPA.toChildToParentStep(),
+                                    linkPAGp.toChildToParentStep(),
+                                    linkGpPB.toParentToChildStep(),
+                                    linkPBB.toParentToChildStep(),
+                                ),
+                            )
+                        }
+                        explicitSiblings[parentAId]?.get(parentBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
+                            paths += FamilyKinshipPath(
+                                kind = FamilyKinshipKind.FIRST_COUSIN,
+                                fromHeroId = heroAId,
+                                toHeroId = heroBId,
+                                lineage = linkAPA.parentalRole.toLineage(),
+                                siblingCertainty = sibs.certainty,
+                                classificationEvidence = sibs.evidence,
+                                explicitSiblingRole = resolveForwardSiblingRole(parentAId, sibEdges),
+                                steps = listOf(
+                                    linkAPA.toChildToParentStep(),
+                                    buildExplicitSiblingStep(parentAId, parentBId, sibEdges),
+                                    linkPBB.toParentToChildStep(),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Scope quarantined claims to the connected component(s) touching heroA or heroB.
+            val relevantHeroes = linkedSetOf<String>()
+            val queue = ArrayDeque<String>()
+            for (seed in listOf(heroAId, heroBId)) {
+                if (relevantHeroes.add(seed)) queue.add(seed)
+            }
+            while (queue.isNotEmpty()) {
+                val current = queue.removeFirst()
+                for (next in adjacency[current].orEmpty()) {
+                    if (relevantHeroes.add(next)) queue.add(next)
+                }
+            }
+            val quarantined = quarantineReasons.entries
+                .filter { (edge, _) -> edge.ownerId in relevantHeroes || edge.targetId in relevantHeroes }
+                .sortedWith(compareBy { it.key })
+                .map { (edge, reasons) ->
+                    QuarantinedFamilyClaim(
+                        ownerId = edge.ownerId,
+                        targetId = edge.targetId,
+                        source = edge.source,
+                        slot = edge.slot,
+                        role = edge.role,
+                        observedDay = edge.observedDay,
+                        effectiveDay = null,
+                        reasons = reasons.toSortedSet().toSet(),
+                        unknownCode = edge.unknownCode,
+                    )
+                }
+
+            val sortedPaths = paths.sortedWith(kinshipPathOrder).map { path ->
+                if (path.classificationEvidence.isEmpty()) return@map path
+                val onPath = path.steps.flatMap { step ->
+                    step.evidence.map { it.copy(direction = FamilyEvidenceDirection.FORWARD) }
+                }.toSet()
+                path.copy(classificationEvidence = path.classificationEvidence.distinct().filterNot { it in onPath })
+            }
+
+            val coverageHeroes = buildSet {
+                add(heroAId)
+                add(heroBId)
+                for (path in sortedPaths) {
+                    for (step in path.steps) {
+                        add(step.fromHeroId)
+                        add(step.toHeroId)
+                    }
+                }
+                for (claim in quarantined) {
+                    add(claim.ownerId)
+                    add(claim.targetId)
+                }
+            }
+
+            val relevantCoverage = coverageHeroes
+                .flatMap { coverageByOwner[it].orEmpty() }
+                .sortedWith(compareBy({ it.ownerId }, { it.source.name }, { it.slot.name }, { it.observedDay }))
+
+            return FamilyKinshipExplanation(
+                campaignKey = campaignKey,
+                heroAId = heroAId,
+                heroBId = heroBId,
+                cutoffDay = cutoffDay,
+                supportedPaths = sortedPaths,
+                quarantinedClaims = quarantined,
+                coverage = relevantCoverage,
+            )
+        }
+    }
+
+    private fun resolveFromPrepared(
+        graph: PreparedFamilyGraph,
+        heroAId: String,
+        heroBId: String,
+    ): FamilyKinshipExplanation = graph.resolveWithMaps(heroAId, heroBId)
+
+    fun resolve(
+        campaignKey: String,
+        heroAId: String,
+        heroBId: String,
+        cutoffDay: Int,
+        edges: List<FamilyEvidenceEdgeEntity>,
+        coverage: List<FamilyEvidenceCoverageEntity> = emptyList(),
+    ): FamilyKinshipExplanation =
+        prepare(campaignKey, cutoffDay, edges, coverage).resolve(heroAId, heroBId)
 
     private data class SiblingAssessment(
         val certainty: SiblingCertainty,
@@ -628,14 +829,14 @@ object FamilyKinshipResolver {
 
     private data class ChildParentPair(val childId: String, val parentId: String)
 
-    private data class ParentClaim(
+    internal data class ParentClaim(
         val childId: String,
         val parentId: String,
         val parentalRole: ParentalRole,
         val edge: CanonicalEdge,
     )
 
-    private data class CleanParentLink(
+    internal data class CleanParentLink(
         val childId: String,
         val parentId: String,
         val parentalRole: ParentalRole,
@@ -692,7 +893,7 @@ object FamilyKinshipResolver {
         )
     }
 
-    private data class CanonicalEdge(
+    internal data class CanonicalEdge(
         val ownerId: String,
         val targetId: String,
         val source: FamilyEvidenceSource,

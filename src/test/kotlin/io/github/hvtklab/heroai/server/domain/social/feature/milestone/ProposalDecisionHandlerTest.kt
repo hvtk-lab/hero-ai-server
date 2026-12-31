@@ -3,15 +3,19 @@ package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.social.model.BondType
+import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -166,5 +170,40 @@ class ProposalDecisionHandlerTest {
         assertEquals(1200, marryResult.updatedRelationships.single().metrics.total)
         assertTrue(marryResult.commands.filterIsInstance<AdjustRelationMetricsCommand>().isEmpty())
         assertEquals(BondType.SPOUSE, marryResult.commands.filterIsInstance<SetRelationCommand>().single().relation)
+    }
+
+    @Test
+    fun withdrawsAcceptAndDeclineWithoutBondCooldownOrPointsWhenFamilyBlocksOrDefers() {
+        val processor = PlayerDecisionProcessor(random = Random(1), nextCommandId = { CommandId("cmd-w") })
+        val player = HeroId("p_hero")
+        val npc = HeroId("n_hero")
+        val pair = HeroPair.of(player, npc)
+        fun edge(o: String, t: String, d: Int = 1) = FamilyEvidenceEdgeEntity(
+            campaignKey = "c", ownerId = o, targetId = t,
+            source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS,
+            role = FamilyEdgeRole.FATHER, observedDay = d,
+        )
+        val disputedEvidence = PreparedFamilyEvidence.prepare(
+            "c", 50,
+            listOf(edge("p_hero", "pp"), edge("n_hero", "np"), edge("np", "gp"), edge("pp", "gp", 2), edge("pp", "gp2", 3)),
+        )
+        for (kind in ProposalKind.entries) {
+            val ctx = PendingChoiceContext.Proposal(CommandId("cmd-old-$kind"), kind, npc, "NPC", effectivePoints = 1200, totalCompat = 24)
+            for (choiceIndex in 0..1) {
+                val res = processor.process(
+                    context = ctx,
+                    choiceIndex = choiceIndex,
+                    playerHeroId = player,
+                    relationships = mapOf(pair to Relationship(pair, metrics = RelationMetrics(favor = 1200))),
+                    gameDay = 50,
+                    monthIndex = 200,
+                    familyEvidence = disputedEvidence,
+                )
+                assertTrue(res.withdrawn, "Expected withdrawal for $kind choice=$choiceIndex")
+                assertTrue(res.commands.isEmpty())
+                assertTrue(res.updatedRelationships.isEmpty())
+                assertTrue(res.memories.isEmpty())
+            }
+        }
     }
 }

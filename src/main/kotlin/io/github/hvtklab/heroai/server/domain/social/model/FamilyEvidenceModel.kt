@@ -1,10 +1,7 @@
 package io.github.hvtklab.heroai.server.domain.social.model
 
-/** Origin of a directed family observation on the wire. */
-enum class FamilyEvidenceSource {
-    SCENARIO,
-    LIVE,
-}
+/** Canonical origin provenance for directed family evidence, shared with `hero-ai-contract`. */
+typealias FamilyEvidenceSource = io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 
 /** Independent observation slot captured for one owner and source. */
 enum class FamilyEvidenceSlot {

@@ -6,12 +6,18 @@ import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
+import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemorySource
 import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File
 import java.nio.file.Files
@@ -139,6 +145,67 @@ class CampaignIsolationAndRewindTest {
             val liuActive = memoryDao.findActiveByCampaign(liuSync.campaignKey.value)
             assertEquals(1, liuActive.size)
             assertEquals(liuId, liuActive.single().id)
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rewindRestoresWithdrawnChoiceAndCommandTogetherAndIsolatesSameHeroIdsAcrossCampaigns() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-68-rewind").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val session = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                pendingChoiceDao = db.pendingChoiceDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+            )
+            val camp1 = CampaignRef(HeroId("WJ10001"), ScenarioId("S10102"), "Cao Cao", 155, branchId = "c1")
+            val camp2 = CampaignRef(HeroId("WJ10001"), ScenarioId("S10102"), "Cao Cao", 155, branchId = "c2")
+            val day100 = GameDate(200, 4, 1)
+            val day101 = GameDate(200, 4, 2)
+            val k1 = session.syncSession(BridgeSyncSessionRequest(campaign = camp1, currentDate = day100, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"))).campaignKey.value
+            val k2 = session.syncSession(BridgeSyncSessionRequest(campaign = camp2, currentDate = day100, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"))).campaignKey.value
+
+            db.pendingChoiceDao().upsertAll(
+                listOf(PendingChoiceEntity(k1, "cmd-100", day100.gameDay, """{"type":"proposal","commandId":"cmd-100","kind":"SWORN","npcId":"WJ10036","npcName":"Cao Ren","effectivePoints":1200,"totalCompat":24}""")),
+            )
+            db.pendingCommandDao().insertAll(
+                listOf(PendingCommandEntity(campaignKey = k1, commandId = "cmd-100", gameDay = day100.gameDay, payloadJson = "{}")),
+            )
+            db.pendingChoiceDao().upsertAll(
+                listOf(PendingChoiceEntity(k2, "cmd-k2", day100.gameDay, """{"type":"proposal","commandId":"cmd-k2","kind":"SWORN","npcId":"WJ10036","npcName":"Cao Ren","effectivePoints":1200,"totalCompat":24}""")),
+            )
+
+            // Advance camp1 to day101, withdraw cmd-100, and insert a future dispute edge.
+            session.syncSession(BridgeSyncSessionRequest(campaign = camp1, currentDate = day101, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao")))
+            db.familyEvidenceDao().insertEdges(
+                listOf(
+                    FamilyEvidenceEdgeEntity(
+                        campaignKey = k1, ownerId = "WJ10001", targetId = "WJ999",
+                        source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS,
+                        role = FamilyEdgeRole.FATHER, observedDay = day101.gameDay,
+                    ),
+                ),
+            )
+            db.pendingChoiceDao().markResolved(k1, "cmd-100", day101.gameDay)
+            db.pendingCommandDao().markAcked(k1, listOf("cmd-100"), day101.gameDay)
+
+            assertEquals(0, db.pendingChoiceDao().findActiveUnresolved(k1).size)
+            assertEquals(1, db.pendingChoiceDao().findActiveUnresolved(k2).size)
+
+            // Rewind camp1 to day100 -> choice and command reopen together; future edge reverted; camp2 unchanged.
+            session.syncSession(BridgeSyncSessionRequest(campaign = camp1, currentDate = day100, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao")))
+            assertEquals(listOf("cmd-100"), db.pendingChoiceDao().findActiveUnresolved(k1).map { it.commandId })
+            assertEquals(listOf("cmd-100"), db.pendingCommandDao().findUnacked(k1).map { it.commandId })
+            assertEquals(0, db.familyEvidenceDao().findActiveEdgesByCampaign(k1).size)
+            assertEquals(listOf("cmd-k2"), db.pendingChoiceDao().findActiveUnresolved(k2).map { it.commandId })
         } finally {
             db.close()
             tempDir.deleteRecursively()

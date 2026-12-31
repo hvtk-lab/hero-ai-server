@@ -7,6 +7,7 @@ import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
@@ -60,6 +61,13 @@ internal class SocialDayTickCoordinator(
         val needsAllBonds = monthly || scheduled.isNotEmpty() || (hasRoster && !clock.historicalSeeded)
         val needsChoices = monthly && hasRoster
 
+        fun seedIfNeeded(existing: Map<HeroPair, Relationship>): List<Relationship> =
+            if (hasRoster && !clock.historicalSeeded) {
+                seeder.seed(event.heroes, existing, day, event.deceasedHeroIds)
+            } else {
+                emptyList()
+            }
+
         fun process(
             player: HeroId,
             existing: Map<HeroPair, Relationship>,
@@ -68,12 +76,15 @@ internal class SocialDayTickCoordinator(
             markedCrushes: Set<HeroId> = emptySet(),
             pendingBondPairs: Set<HeroPair> = emptySet(),
             severedPairs: Set<HeroPair> = emptySet(),
+            familyEvidence: PreparedFamilyEvidence? = null,
+            alreadySeeded: Boolean = false,
+            pendingRepairs: Set<HeroPair> = emptySet(),
         ): SocialDayDiff {
             val bonds = existing.toMutableMap()
             val changes = mutableListOf<SocialChange>()
             if (hasRoster) {
                 val synced = linkedMapOf<HeroPair, Relationship>()
-                if (!clock.historicalSeeded) {
+                if (!clock.historicalSeeded && !alreadySeeded) {
                     seeder.seed(event.heroes, existing, day, event.deceasedHeroIds).associateByTo(synced) { it.pair }
                     bonds.putAll(synced)
                 }
@@ -91,6 +102,7 @@ internal class SocialDayTickCoordinator(
             for (step in scheduled) {
                 for (visit in rounds.process(event, bonds, player, step)) {
                     val pair = visit.updated.pair
+                    if (pair in pendingRepairs) continue
                     bonds[pair] = visit.updated
                     touched += pair
                     val memory = MajorEventMemory(
@@ -106,7 +118,11 @@ internal class SocialDayTickCoordinator(
                 }
             }
             if (touched.isNotEmpty()) changes += SocialChange.Bonds(touched.map(bonds::getValue))
-            if (monthly) processMonth(player, bonds, activeChoices, markedCrushes, severedPairs, changes)
+            if (monthly) {
+                // Freeze both directions until the result arrives, including decay and monthly milestones.
+                pendingRepairs.forEach(bonds::remove)
+                processMonth(player, bonds, activeChoices, markedCrushes, severedPairs + pendingRepairs, familyEvidence, changes)
+            }
             return SocialDayDiff(
                 changes = changes,
                 nextSocialGameDay = scheduled.lastOrNull() ?: clock.lastSocialGameDay,
@@ -121,6 +137,7 @@ internal class SocialDayTickCoordinator(
             activeChoices: List<PendingChoiceContext>,
             markedCrushes: Set<HeroId>,
             severedPairs: Set<HeroPair>,
+            familyEvidence: PreparedFamilyEvidence?,
             changes: MutableList<SocialChange>,
         ) {
             // Match findActiveByCampaign after weekly writes. Decay preserves this order for the shuffle.
@@ -148,6 +165,7 @@ internal class SocialDayTickCoordinator(
                 playerBondsSynced = true,
                 markedCrushes = markedCrushes,
                 severedPairs = severedPairs,
+                familyEvidence = familyEvidence,
             )
             if (result.updatedRelationships.isNotEmpty()) changes += SocialChange.Bonds(result.updatedRelationships)
             for (memory in result.memories) changes += SocialChange.Journal(day, memory)
