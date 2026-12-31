@@ -10,6 +10,7 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
+import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
@@ -19,6 +20,8 @@ import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryFtsEntity
@@ -35,6 +38,8 @@ import kotlinx.coroutines.Dispatchers
 @Database(
     entities = [
         CampaignEntity::class,
+        FamilyEvidenceEdgeEntity::class,
+        FamilyEvidenceCoverageEntity::class,
         MemoryEntity::class,
         MemoryParticipantEntity::class,
         MemoryFtsEntity::class,
@@ -46,18 +51,20 @@ import kotlinx.coroutines.Dispatchers
         SpecialRelationEntity::class,
         NativeOutgoingBaselineEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7),
         AutoMigration(from = 8, to = 9),
+        AutoMigration(from = 9, to = 10),
     ],
 )
 @ColumnTypeConverters(RelationTypeConverters::class)
 abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun campaignDao(): CampaignDao
+    abstract fun familyEvidenceDao(): FamilyEvidenceDao
     abstract fun memoryDao(): MemoryDao
     abstract fun relationshipDao(): RelationshipDao
     abstract fun pendingCommandDao(): PendingCommandDao
