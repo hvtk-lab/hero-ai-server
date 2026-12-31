@@ -205,7 +205,7 @@ class EventIngestionService(
                     }
 
                     is DayTickEvent -> {
-                        if (session != null && event.heroes.isNotEmpty()) {
+                        if (event.heroes.isNotEmpty()) {
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
                         batchScenarioProfile = event.scenarioProfile
@@ -218,7 +218,7 @@ class EventIngestionService(
 
                     is PlayerDecisionEvent -> {
                         event.date?.let { campaign = advanceTimeline(campaign, it) }
-                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event, batchScenarioProfile)
+                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event, batchScenarioProfile, latestRosterJson)
                     }
                 }
             }
@@ -680,6 +680,7 @@ class EventIngestionService(
         playerHeroId: HeroId,
         event: PlayerDecisionEvent,
         scenarioProfile: NativeScenarioProfileSnapshot? = null,
+        latestRosterJson: String? = null,
     ): Int {
         val dao = pendingChoiceDao ?: run {
             log.warn(
@@ -724,9 +725,9 @@ class EventIngestionService(
                 pair to row.toRelationship(pair)
             }
 
-        val liveHeroIds = bridgeSessionDao?.active()
+        val liveHeroIds = (latestRosterJson ?: bridgeSessionDao?.active()
             ?.takeIf { it.campaignKey == campaign.campaignKey }
-            ?.latestRosterJson
+            ?.latestRosterJson)
             ?.let { ContractJson.decodeFromString<Map<String, String>>(it).keys.mapTo(hashSetOf(), ::HeroId) }
 
         val familyEvidence = if (familyEvidenceDao != null) {

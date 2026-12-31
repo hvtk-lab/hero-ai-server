@@ -33,8 +33,12 @@ import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondPr
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
+import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
+import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
@@ -553,5 +557,108 @@ class EventToCommandFlowTest {
             db.close()
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun replyUsesInBatchRosterMatchingSplitBatchAndIgnoresLaterTickInReversedOrder() = runTest {
+        suspend fun runScenario(
+            initialRoster: List<HeroSnapshot>,
+            updatedRoster: List<HeroSnapshot>,
+            sameBatch: Boolean,
+            reverseOrder: Boolean,
+        ): SpecialRelationType? {
+            val tempDir = Files.createTempDirectory("hero-ai-f4").toFile()
+            val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+            try {
+                val tx = RoomTransactionRunner(db)
+                val session = SessionService(
+                    db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                    pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
+                    familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
+                )
+                var seq = 0
+                val ingestion = EventIngestionService(
+                    db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                    BattleBondProcessor(random = Random(3), nextCommandId = { CommandId("c-${++seq}") }),
+                    DailySocialProcessor(random = Random(3), nextCommandId = { CommandId("c-${++seq}") }),
+                    MonthlyDecayProcessor(nextCommandId = { CommandId("c-${++seq}") }),
+                    transactionRunner = tx,
+                    pendingChoiceDao = db.pendingChoiceDao(),
+                    bridgeSessionDao = db.bridgeSessionDao(),
+                    familyEvidenceDao = db.familyEvidenceDao(),
+                    organizationEvidenceDao = db.organizationEvidenceDao(),
+                    nextCommandId = { CommandId("c-${++seq}") },
+                )
+                val player = HeroId("player")
+                val npc = HeroId("npc")
+                val other = HeroId("other_spouse")
+                val day1 = GameDate(195, 6, 1)
+                val day2 = GameDate(195, 6, 2)
+                val camp = CampaignRef(player, ScenarioId("S10102"), "Player", 160)
+                val key = session.syncSession(
+                    BridgeSyncSessionRequest(campaign = camp, currentDate = day1, playerHero = HeroRef(player, "Player"), sessionEpoch = 1),
+                ).campaignKey
+
+                val playerNpc = HeroPair.of(player, npc)
+                val npcOther = HeroPair.of(npc, other)
+                db.relationshipDao().upsert(
+                    RelationshipEntity(key.value, playerNpc.heroA.value, playerNpc.heroB.value, day1.gameDay - 1, favor = 1200, favorBToA = 1200),
+                )
+                db.relationshipDao().upsert(
+                    RelationshipEntity(key.value, npcOther.heroA.value, npcOther.heroB.value, day1.gameDay - 1, favor = 1200, favorBToA = 1200, specialRole = SpecialRelationType.SPOUSE),
+                )
+                val cmdId = CommandId("cmd-marry-f4")
+                db.pendingChoiceDao().upsertAll(
+                    listOf(
+                        PendingChoiceEntity(
+                            campaignKey = key.value,
+                            commandId = cmdId.value,
+                            gameDay = day1.gameDay,
+                            payloadJson = ContractJson.encodeToString<PendingChoiceContext>(
+                                PendingChoiceContext.Proposal(cmdId, ProposalKind.MARRY, npc, "NPC", effectivePoints = 1200, totalCompat = 24),
+                            ),
+                        ),
+                    ),
+                )
+
+                // Batch 1 establishes the persisted initial roster.
+                ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(DayTickEvent(day1, initialRoster)), sessionEpoch = 1, batchSequence = 1))
+
+                val tickEvent = DayTickEvent(day2, updatedRoster)
+                val replyEvent = PlayerDecisionEvent(cmdId, choiceIndex = 0, date = day2)
+                if (sameBatch) {
+                    val ordered = if (reverseOrder) listOf(replyEvent, tickEvent) else listOf(tickEvent, replyEvent)
+                    val batch = BridgeSendEventsRequest(campaignKey = key, events = ordered, sessionEpoch = 1, batchSequence = 2)
+                    ingestion.ingest(batch)
+                    ingestion.ingest(batch) // duplicate reply is idempotent
+                } else {
+                    ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(tickEvent), sessionEpoch = 1, batchSequence = 2))
+                    ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(replyEvent), sessionEpoch = 1, batchSequence = 3))
+                    ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(replyEvent), sessionEpoch = 1, batchSequence = 4))
+                }
+                return db.relationshipDao().findActivePair(key.value, playerNpc.heroA.value, playerNpc.heroB.value)?.specialRole
+            } finally {
+                db.close()
+                tempDir.deleteRecursively()
+            }
+        }
+
+        val playerHero = HeroSnapshot(HeroId("player"), "Player")
+        val npcHero = HeroSnapshot(HeroId("npc"), "NPC")
+        val otherHero = HeroSnapshot(HeroId("other_spouse"), "Other")
+        val withOther = listOf(playerHero, npcHero, otherHero)
+        val withoutOther = listOf(playerHero, npcHero)
+
+        // Partner removal: same-batch and split-batch both accept MARRY.
+        assertEquals(SpecialRelationType.SPOUSE, runScenario(withOther, withoutOther, sameBatch = true, reverseOrder = false))
+        assertEquals(SpecialRelationType.SPOUSE, runScenario(withOther, withoutOther, sameBatch = false, reverseOrder = false))
+
+        // Partner addition: same-batch and split-batch both reject MARRY (other living spouse present).
+        assertEquals(null, runScenario(withoutOther, withOther, sameBatch = true, reverseOrder = false))
+        assertEquals(null, runScenario(withoutOther, withOther, sameBatch = false, reverseOrder = false))
+
+        // Reversed order: reply BEFORE later tick sees only the initial roster (other absent -> accepts).
+        assertEquals(SpecialRelationType.SPOUSE, runScenario(withoutOther, withOther, sameBatch = true, reverseOrder = true))
+        assertEquals(null, runScenario(withOther, withoutOther, sameBatch = true, reverseOrder = true))
     }
 }
