@@ -24,6 +24,10 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import kotlin.random.Random
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
@@ -692,6 +696,68 @@ class SocialOverviewServiceTest {
             )
             val remaining = overviewService.crushes(key, 1L).crushHeroIds
             assertEquals(listOf(friendId), remaining)
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun t11_t12_lookupCapsExtendedKinAtBestFriendWhileUnrelatedControlKeepsBonded() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-social-overview-cap-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+            )
+            val overviewService = SocialOverviewService(
+                sessionService = sessionService,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                relationshipDao = db.relationshipDao(),
+                memoryDao = db.memoryDao(),
+                transactionRunner = tx,
+                specialRelationDao = db.specialRelationDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+            )
+            val sync = sessionService.syncSession(
+                BridgeSyncSessionRequest(
+                    campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(playerId, "Player"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey.value
+            val heroA = HeroId("hero_a")
+            val cousin = HeroId("hero_cousin")
+            val unrelated = HeroId("hero_unrelated")
+
+            // Confirmed first-cousin path between hero_a and hero_cousin.
+            db.familyEvidenceDao().insertEdges(
+                listOf(
+                    FamilyEvidenceEdgeEntity(campaignKey = key, ownerId = heroA.value, targetId = "p1", source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+                    FamilyEvidenceEdgeEntity(campaignKey = key, ownerId = cousin.value, targetId = "p2", source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+                    FamilyEvidenceEdgeEntity(campaignKey = key, ownerId = "p1", targetId = "gp", source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+                    FamilyEvidenceEdgeEntity(campaignKey = key, ownerId = "p2", targetId = "gp", source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+                ),
+            )
+            db.relationshipDao().upsertAll(
+                listOf(
+                    RelationshipEntity(campaignKey = key, heroAId = heroA.value, heroBId = cousin.value, gameDay = 10, favor = 1500, favorBToA = 1500, stageAToB = RelationStage.BEST_FRIEND, stageBToA = RelationStage.BEST_FRIEND),
+                    RelationshipEntity(campaignKey = key, heroAId = heroA.value, heroBId = unrelated.value, gameDay = 10, favor = 1500, favorBToA = 1500, stageAToB = RelationStage.BEST_FRIEND, stageBToA = RelationStage.BEST_FRIEND),
+                ),
+            )
+            val byPartner = overviewService.journal(key, 1L, heroA).relationships.associateBy {
+                if (it.heroA.heroId == heroA) it.heroB.heroId else it.heroA.heroId
+            }
+            assertEquals(RelationLevel.BEST_FRIEND, byPartner.getValue(cousin).relationLevel)
+            assertEquals(RelationLevel.BONDED, byPartner.getValue(unrelated).relationLevel)
         } finally {
             db.close()
             tempDir.deleteRecursively()

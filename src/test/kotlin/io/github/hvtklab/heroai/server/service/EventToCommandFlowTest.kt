@@ -6,6 +6,13 @@ import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
 import io.github.hvtklab.heroai.contract.event.BattleSide
+import io.github.hvtklab.heroai.contract.command.BondRepairResult
+import io.github.hvtklab.heroai.contract.command.BondRepairStatus
+import io.github.hvtklab.heroai.contract.command.RevokeRelationCommand
+import io.github.hvtklab.heroai.contract.social.model.BondType
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
+import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
@@ -660,5 +667,110 @@ class EventToCommandFlowTest {
         // Reversed order: reply BEFORE later tick sees only the initial roster (other absent -> accepts).
         assertEquals(SpecialRelationType.SPOUSE, runScenario(withoutOther, withOther, sameBatch = true, reverseOrder = true))
         assertEquals(null, runScenario(withOther, withoutOther, sameBatch = true, reverseOrder = true))
+    }
+
+    @Test
+    fun t01_t02_t03_firstImportWithSwornSiblingsProducesSingleRevokedKinshipWithoutDivorce() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-r1-e2e").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            var seq = 0
+            val session = SessionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
+                specialRelationDao = db.specialRelationDao(),
+                familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
+            )
+            val ingestion = EventIngestionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                BattleBondProcessor(random = Random(1), nextCommandId = { CommandId("c-${++seq}") }),
+                DailySocialProcessor(random = Random(1), nextCommandId = { CommandId("c-${++seq}") }),
+                MonthlyDecayProcessor(nextCommandId = { CommandId("c-${++seq}") }),
+                transactionRunner = tx,
+                pendingChoiceDao = db.pendingChoiceDao(),
+                bridgeSessionDao = db.bridgeSessionDao(),
+                specialRelationDao = db.specialRelationDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                nextCommandId = { CommandId("c-${++seq}") },
+            )
+            val queue = CommandQueueService(db.pendingCommandDao(), tx, db.bridgeSessionDao(), db.campaignDao())
+            val player = HeroId("player")
+            val sibA = HeroId("sib_a")
+            val sibB = HeroId("sib_b")
+            val father = HeroId("p_shared_father")
+            val day1 = GameDate(195, 6, 1)
+            val day2 = GameDate(195, 6, 2)
+            val day3 = GameDate(195, 6, 3)
+            val camp = CampaignRef(player, ScenarioId("S10102"), "Player", 160)
+            val key = session.syncSession(BridgeSyncSessionRequest(campaign = camp, currentDate = day1, playerHero = HeroRef(player, "Player"), sessionEpoch = 1)).campaignKey
+
+            // Shared confirmed father with NO direct sibling label; concurrent SWORN_BOND in mutableBonds.
+            val swornRoster = listOf(
+                HeroSnapshot(player, "Player", gender = HeroGender.MALE),
+                HeroSnapshot(
+                    sibA, "Sib A", gender = HeroGender.MALE,
+                    historicalAffinity = mapOf(sibB to 6),
+                    nativeSocial = NativeSocialSnapshot(
+                        specialRelations = mapOf(sibB to SpecialRelationType.SWORN_BOND),
+                        mutableBonds = mapOf(sibB to setOf(BondType.SWORN_BOND)),
+                        liveFamily = NativeFamilySnapshot(fathers = setOf(father)),
+                    ),
+                ),
+                HeroSnapshot(
+                    sibB, "Sib B", gender = HeroGender.MALE,
+                    historicalAffinity = mapOf(sibA to 6),
+                    nativeSocial = NativeSocialSnapshot(
+                        specialRelations = mapOf(sibA to SpecialRelationType.SWORN_BOND),
+                        mutableBonds = mapOf(sibA to setOf(BondType.SWORN_BOND)),
+                        liveFamily = NativeFamilySnapshot(fathers = setOf(father)),
+                    ),
+                ),
+            )
+            // Tick 1: first import + seed + reconcile -> exactly 1 RevokeRelationCommand, both rows REVOKED_KINSHIP.
+            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(DayTickEvent(day1, swornRoster)), sessionEpoch = 1, batchSequence = 1))
+            // Tick 2 before ack: no duplicate command.
+            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(DayTickEvent(day2, swornRoster)), sessionEpoch = 1, batchSequence = 2))
+
+            val revokes = queue.poll(key, sessionEpoch = 1).commands.filterIsInstance<RevokeRelationCommand>()
+            assertEquals(1, revokes.size)
+            val rowsAfterTick2 = db.specialRelationDao().findAllByCampaign(key.value)
+            assertTrue(rowsAfterTick2.isNotEmpty())
+            assertTrue(rowsAfterTick2.all { it.status == SpecialRelationStatus.ENDED && it.endReason == SpecialRelationEndReason.REVOKED_KINSHIP })
+            assertTrue(rowsAfterTick2.none { it.endReason == SpecialRelationEndReason.DIVORCED })
+
+            val sibPair = HeroPair.of(sibA, sibB)
+            val relAfterTick2 = db.relationshipDao().findActivePair(key.value, sibPair.heroA.value, sibPair.heroB.value)!!
+            assertEquals(SpecialRelationType.BROTHER, relAfterTick2.specialRole)
+            assertEquals(RelationStage.SAME_BLOOD, relAfterTick2.stageAToB)
+            assertEquals(RelationStage.SAME_BLOOD, relAfterTick2.stageBToA)
+
+            // Ack the command with APPLIED, then deliver clean snapshot (mutableBonds empty).
+            queue.ack(
+                BridgeAckCommandsRequest(
+                    campaignKey = key,
+                    commandIds = listOf(revokes.single().commandId),
+                    sessionEpoch = 1,
+                    appliedGameDay = day2.gameDay,
+                    repairResults = listOf(BondRepairResult(revokes.single().commandId, sibPair, BondRepairStatus.APPLIED)),
+                ),
+            )
+            val cleanRoster = swornRoster.map { h ->
+                if (h.heroId == sibA || h.heroId == sibB) {
+                    h.copy(nativeSocial = h.nativeSocial!!.copy(specialRelations = emptyMap(), mutableBonds = emptyMap()))
+                } else h
+            }
+            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(DayTickEvent(day3, cleanRoster)), sessionEpoch = 1, batchSequence = 3))
+
+            // Still zero DIVORCED rows/memories and zero second command!
+            assertTrue(queue.poll(key, sessionEpoch = 1).commands.none { it is RevokeRelationCommand })
+            val finalRows = db.specialRelationDao().findAllByCampaign(key.value)
+            assertTrue(finalRows.none { it.endReason == SpecialRelationEndReason.DIVORCED })
+            assertTrue(db.memoryDao().findRecentSocial(key.value, 50).none { it.reasonDetailsJson?.contains("DIVORCED") == true })
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
     }
 }

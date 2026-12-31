@@ -50,6 +50,7 @@ internal object SpecialRelationReconciler {
         existingRows: List<SpecialRelationEntity>,
         pendingBondPairs: Set<HeroPair> = emptySet(),
         deceasedHeroIds: Set<HeroId>? = null,
+        protectedKinshipPairs: Set<HeroPair> = emptySet(),
     ): SpecialRelationSyncDiff {
         if (heroes.isEmpty()) return SpecialRelationSyncDiff()
 
@@ -263,9 +264,13 @@ internal object SpecialRelationReconciler {
                 if (active.role.isBloodRelative) continue
                 val partnerId = HeroId(active.partnerId)
                 if (partnerId in observed) continue
-                if (HeroPair.of(ownerId, partnerId) in pendingBondPairs) continue
+                val pair = HeroPair.of(ownerId, partnerId)
+                if (pair in pendingBondPairs) continue
 
-                if (isPartnerDeceased(partnerId)) {
+                if (pair in protectedKinshipPairs) {
+                    // Pair is owned by kinship repair: close stale row with REVOKED_KINSHIP (no DIVORCED memory).
+                    endRow(active, SpecialRelationEndReason.REVOKED_KINSHIP)
+                } else if (isPartnerDeceased(partnerId)) {
                     endRow(active, SpecialRelationEndReason.PARTNER_DIED)
                 } else if (active.source == SpecialRelationSource.NATIVE ||
                     ownerId == playerHeroId ||

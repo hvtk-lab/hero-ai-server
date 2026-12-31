@@ -61,6 +61,13 @@ internal class SocialDayTickCoordinator(
         val needsAllBonds = monthly || scheduled.isNotEmpty() || (hasRoster && !clock.historicalSeeded)
         val needsChoices = monthly && hasRoster
 
+        fun seedIfNeeded(existing: Map<HeroPair, Relationship>): List<Relationship> =
+            if (hasRoster && !clock.historicalSeeded) {
+                seeder.seed(event.heroes, existing, day, event.deceasedHeroIds)
+            } else {
+                emptyList()
+            }
+
         fun process(
             player: HeroId,
             existing: Map<HeroPair, Relationship>,
@@ -70,12 +77,13 @@ internal class SocialDayTickCoordinator(
             pendingBondPairs: Set<HeroPair> = emptySet(),
             severedPairs: Set<HeroPair> = emptySet(),
             familyEvidence: PreparedFamilyEvidence? = null,
+            alreadySeeded: Boolean = false,
         ): SocialDayDiff {
             val bonds = existing.toMutableMap()
             val changes = mutableListOf<SocialChange>()
             if (hasRoster) {
                 val synced = linkedMapOf<HeroPair, Relationship>()
-                if (!clock.historicalSeeded) {
+                if (!clock.historicalSeeded && !alreadySeeded) {
                     seeder.seed(event.heroes, existing, day, event.deceasedHeroIds).associateByTo(synced) { it.pair }
                     bonds.putAll(synced)
                 }

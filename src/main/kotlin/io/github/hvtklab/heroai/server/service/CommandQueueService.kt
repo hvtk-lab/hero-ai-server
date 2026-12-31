@@ -1,6 +1,7 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
+import io.github.hvtklab.heroai.contract.command.BondRepairStatus
 import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.ServerCommandBatchResponse
@@ -78,10 +79,29 @@ class CommandQueueService(
                     throw BridgeSessionConflict("missing_applied_game_day")
                 }
             }
-            if (request.commandIds.isEmpty()) return@inTransaction 0
+            val repairById = request.repairResults.orEmpty().associateBy { it.commandId.value }
+            for (result in request.repairResults.orEmpty()) {
+                log.info(
+                    DiagLog.line(
+                        "bond_repair_ack",
+                        "campaignKey" to request.campaignKey.value,
+                        "commandId" to result.commandId.value,
+                        "pair" to "${result.pair.heroA.value}:${result.pair.heroB.value}",
+                        "status" to result.status.name,
+                        "restoredLevelAToB" to (result.restoredLevelAToB?.name ?: "NONE"),
+                        "restoredLevelBToA" to (result.restoredLevelBToA?.name ?: "NONE"),
+                        "reason" to (result.reason ?: "ok"),
+                    ),
+                )
+            }
+            // Keep INCOMPLETE repair commands unacked so Bridge/Server retry safely (T07).
+            val ackableIds = request.commandIds.filter { id ->
+                repairById[id.value]?.status != BondRepairStatus.INCOMPLETE
+            }
+            if (ackableIds.isEmpty()) return@inTransaction 0
             val count = pendingCommandDao.markAcked(
                 campaignKey = request.campaignKey.value,
-                commandIds = request.commandIds.map { it.value },
+                commandIds = ackableIds.map { it.value },
                 appliedGameDay = request.appliedGameDay,
             )
             if (count < request.commandIds.size) {

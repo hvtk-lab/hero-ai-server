@@ -1,5 +1,8 @@
 package io.github.hvtklab.heroai.server.domain.social
 
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceDirection
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
@@ -278,6 +281,85 @@ object FamilyKinshipResolver {
 
         fun resolve(heroAId: String, heroBId: String): FamilyKinshipExplanation =
             resolveFromPrepared(this, heroAId, heroBId)
+
+        /** Confirmed biological children observed across all edges (including deceased, off-roster, and generated). */
+        fun childrenOf(heroId: String): Set<String> = childLinks[heroId]?.keys.orEmpty()
+
+        /**
+         * Determines whether two heroes share a biological child across all recorded family evidence
+         * (never filtered to the active roster). Returns `UNKNOWN` if either parent lacks confirmed
+         * `CHILDREN` slot coverage or has a quarantined claim touching a shared candidate child.
+         */
+        fun sharedChildStatus(heroAId: String, heroBId: String): SharedChildResult {
+            val cleanA = childrenOf(heroAId)
+            val cleanB = childrenOf(heroBId)
+            val shared = cleanA intersect cleanB
+            if (shared.isNotEmpty()) return SharedChildResult.PRESENT
+
+            val claimedChildrenA = parentClaims.asSequence()
+                .filter { it.parentId == heroAId }
+                .mapTo(hashSetOf()) { it.childId }
+            val claimedChildrenB = parentClaims.asSequence()
+                .filter { it.parentId == heroBId }
+                .mapTo(hashSetOf()) { it.childId }
+            if ((claimedChildrenA intersect claimedChildrenB).isNotEmpty()) {
+                return SharedChildResult.UNKNOWN
+            }
+
+            fun hasCompleteChildren(id: String): Boolean {
+                val liveChildrenCov = coverageByOwner[id].orEmpty()
+                    .filter { it.source == FamilyEvidenceSource.LIVE && it.slot == FamilyEvidenceSlot.CHILDREN }
+                if (liveChildrenCov.isEmpty()) return false
+                val latest = liveChildrenCov.maxByOrNull { it.observedDay } ?: return false
+                return latest.status == FamilyCoverageStatus.PRESENT || latest.status == FamilyCoverageStatus.EMPTY
+            }
+
+            return if (hasCompleteChildren(heroAId) && hasCompleteChildren(heroBId)) {
+                SharedChildResult.ABSENT
+            } else {
+                SharedChildResult.UNKNOWN
+            }
+        }
+
+        /**
+         * Derives a direct blood [SpecialRelationType] for `(ownerId -> partnerId)` strictly from
+         * confirmed graph paths, using explicit parental/sibling role or explicit partner gender only.
+         * Never guesses an ambiguous role.
+         */
+        fun directBloodRole(
+            ownerId: String,
+            partnerId: String,
+            partnerGender: HeroGender = HeroGender.UNKNOWN,
+        ): SpecialRelationType? {
+            val paths = resolve(ownerId, partnerId).supportedPaths
+            for (path in paths) {
+                when (path.kind) {
+                    FamilyKinshipKind.PARENT -> return when (path.parentalRole) {
+                        ParentalRole.FATHER -> SpecialRelationType.FATHER
+                        ParentalRole.MOTHER -> SpecialRelationType.MOTHER
+                        ParentalRole.UNSPECIFIED, null -> when (partnerGender) {
+                            HeroGender.MALE -> SpecialRelationType.FATHER
+                            HeroGender.FEMALE -> SpecialRelationType.MOTHER
+                            HeroGender.UNKNOWN -> null
+                        }
+                    }
+                    FamilyKinshipKind.CHILD -> return SpecialRelationType.CHILD
+                    FamilyKinshipKind.SIBLING -> return when (path.explicitSiblingRole) {
+                        FamilyEdgeRole.BROTHER -> SpecialRelationType.BROTHER
+                        FamilyEdgeRole.SISTER -> SpecialRelationType.SISTER
+                        else -> when (partnerGender) {
+                            HeroGender.MALE -> SpecialRelationType.BROTHER
+                            HeroGender.FEMALE -> SpecialRelationType.SISTER
+                            HeroGender.UNKNOWN -> null
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            return null
+        }
+
+        enum class SharedChildResult { PRESENT, ABSENT, UNKNOWN }
 
         internal fun resolveWithMaps(heroAId: String, heroBId: String): FamilyKinshipExplanation {
             // Build supported paths from heroA to heroB.

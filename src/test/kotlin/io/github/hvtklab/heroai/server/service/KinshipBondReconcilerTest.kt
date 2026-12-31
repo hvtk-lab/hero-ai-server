@@ -21,12 +21,14 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGe
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
 import kotlin.test.Test
@@ -208,5 +210,216 @@ class KinshipBondReconcilerTest {
             nextCommandId = { CommandId("cmd-never") },
         )
         assertTrue(diff.isEmpty)
+    }
+
+    @Test
+    fun t09_t10_graphOnlyFatherChildRestoresSameBloodAndNullLevels() {
+        val child = HeroId("a_child")
+        val father = HeroId("b_father")
+        val pair = HeroPair.of(child, father)
+        val evidence = PreparedFamilyEvidence.prepare(
+            campaign, 100,
+            listOf(
+                FamilyEvidenceEdgeEntity(
+                    campaignKey = campaign,
+                    ownerId = child.value,
+                    targetId = father.value,
+                    source = FamilyEvidenceSource.LIVE,
+                    slot = FamilyEvidenceSlot.FATHERS,
+                    role = FamilyEdgeRole.FATHER,
+                    observedDay = 1,
+                ),
+            ),
+        )
+        // Blood role in specialRelations hides concurrent SWORN_BOND unless mutableBonds is scanned (R4).
+        val heroes = listOf(
+            HeroSnapshot(
+                child, "Child", gender = HeroGender.MALE,
+                nativeSocial = NativeSocialSnapshot(
+                    specialRelations = mapOf(father to SpecialRelationType.FATHER),
+                    mutableBonds = mapOf(father to setOf(BondType.SWORN_BOND)),
+                ),
+            ),
+            HeroSnapshot(
+                father, "Father", gender = HeroGender.MALE,
+                nativeSocial = NativeSocialSnapshot(
+                    specialRelations = mapOf(child to SpecialRelationType.CHILD),
+                    mutableBonds = mapOf(child to setOf(BondType.SWORN_BOND)),
+                ),
+            ),
+        )
+        val diff = KinshipBondReconciler.reconcile(
+            playerHeroId = player,
+            gameDay = 100,
+            heroes = heroes,
+            relationships = mapOf(
+                pair to Relationship(
+                    pair = pair,
+                    specialRole = SpecialRelationType.SWORN_BOND,
+                    aToB = DirectionalStance(RelationMetrics(favor = 750), RelationStage.BROTHER),
+                    bToA = DirectionalStance(RelationMetrics(favor = 750), RelationStage.BROTHER),
+                ),
+            ),
+            activeSpecialRows = listOf(
+                SpecialRelationEntity(id = 10, campaignKey = campaign, ownerId = child.value, partnerId = father.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1),
+            ),
+            familyEvidence = evidence,
+            pendingBondPairs = emptySet(),
+            nextCommandId = { CommandId("rev-fc") },
+        )
+        val updated = diff.updatedRelationships.single()
+        assertEquals(SpecialRelationType.FATHER, updated.specialRole)
+        assertEquals(RelationStage.SAME_BLOOD, updated.aToB.stage)
+        assertEquals(RelationStage.SAME_BLOOD, updated.bToA.stage)
+        val cmd = diff.commands.filterIsInstance<RevokeRelationCommand>().single()
+        assertNull(cmd.restoredLevelAToB)
+        assertNull(cmd.restoredLevelBToA)
+    }
+
+    @Test
+    fun t11_t12_extendedKinCapsAtBestFriendAndStaleLocalRowsCloseWithoutCommand() {
+        val evidence = caoFamilyEvidence()
+        val pair = HeroPair.of(caoCao, caoRen)
+        val heroes = listOf(
+            HeroSnapshot(
+                caoCao, "Cao Cao", gender = HeroGender.MALE,
+                nativeSocial = NativeSocialSnapshot(
+                    specialRelations = emptyMap(),
+                    mutableBonds = mapOf(caoRen to setOf(BondType.SWORN_BOND)),
+                ),
+            ),
+            HeroSnapshot(
+                caoRen, "Cao Ren", gender = HeroGender.MALE,
+                nativeSocial = NativeSocialSnapshot(
+                    specialRelations = emptyMap(),
+                    mutableBonds = mapOf(caoCao to setOf(BondType.SWORN_BOND)),
+                ),
+            ),
+        )
+        val diff = KinshipBondReconciler.reconcile(
+            playerHeroId = player,
+            gameDay = 100,
+            heroes = heroes,
+            relationships = mapOf(
+                pair to Relationship(
+                    pair = pair,
+                    specialRole = SpecialRelationType.SWORN_BOND,
+                    aToB = DirectionalStance(RelationMetrics(favor = 1500), RelationStage.BROTHER),
+                    bToA = DirectionalStance(RelationMetrics(favor = 750), RelationStage.BROTHER),
+                ),
+            ),
+            activeSpecialRows = listOf(
+                SpecialRelationEntity(id = 20, campaignKey = campaign, ownerId = pair.heroA.value, partnerId = pair.heroB.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1),
+            ),
+            familyEvidence = evidence,
+            pendingBondPairs = emptySet(),
+            nextCommandId = { CommandId("rev-ext") },
+        )
+        val cmd = diff.commands.filterIsInstance<RevokeRelationCommand>().single()
+        // 1500 caps at BEST_FRIEND (never BONDED); 750 maps to GOOD_FRIEND; totals preserved.
+        assertEquals(RelationLevel.BEST_FRIEND, cmd.restoredLevelAToB)
+        assertEquals(RelationLevel.GOOD_FRIEND, cmd.restoredLevelBToA)
+        val updated = diff.updatedRelationships.single()
+        assertEquals(1500, updated.aToB.total)
+        assertEquals(750, updated.bToA.total)
+
+        // Complete empty mutableBonds -> closes stale rows locally with REVOKED_KINSHIP and NO native command.
+        val cleanHeroes = heroes.map { it.copy(nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap(), mutableBonds = emptyMap())) }
+        val staleDiff = KinshipBondReconciler.reconcile(
+            playerHeroId = player,
+            gameDay = 101,
+            heroes = cleanHeroes,
+            relationships = mapOf(
+                pair to Relationship(
+                    pair = pair,
+                    specialRole = SpecialRelationType.SWORN_BOND,
+                    aToB = DirectionalStance(RelationMetrics(favor = 1500), RelationStage.BROTHER),
+                    bToA = DirectionalStance(RelationMetrics(favor = 750), RelationStage.BROTHER),
+                ),
+            ),
+            activeSpecialRows = listOf(
+                SpecialRelationEntity(id = 21, campaignKey = campaign, ownerId = pair.heroA.value, partnerId = pair.heroB.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1),
+            ),
+            familyEvidence = evidence,
+            pendingBondPairs = emptySet(),
+            nextCommandId = { CommandId("rev-never") },
+        )
+        assertEquals(listOf(21L), staleDiff.endings.map { it.id })
+        assertEquals(SpecialRelationEndReason.REVOKED_KINSHIP, staleDiff.endings.single().endReason)
+        assertTrue(staleDiff.commands.isEmpty())
+    }
+
+    @Test
+    fun t15_t16_t17_sharedChildPolicyProtectsOrDefersRomanceAndPreservesSpouse() {
+        val a = HeroId("a")
+        val b = HeroId("b")
+        val shared = HeroId("p_shared")
+        val deadChild = HeroId("c_deceased_off_roster")
+        val pair = HeroPair.of(a, b)
+
+        val baseSiblingEdges = listOf(
+            FamilyEvidenceEdgeEntity(campaignKey = campaign, ownerId = a.value, targetId = shared.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = campaign, ownerId = b.value, targetId = shared.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+        )
+        val loverHeroes = listOf(
+            HeroSnapshot(a, "A", gender = HeroGender.MALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(b to setOf(BondType.LOVER)))),
+            HeroSnapshot(b, "B", gender = HeroGender.FEMALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(a to setOf(BondType.LOVER)))),
+        )
+        val loverRel = mapOf(pair to Relationship(pair, specialRole = SpecialRelationType.LOVER, metrics = RelationMetrics(favor = 900)))
+        val loverRow = listOf(SpecialRelationEntity(id = 30, campaignKey = campaign, ownerId = a.value, partnerId = b.value, role = SpecialRelationType.LOVER, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1))
+
+        // T15: shared deceased/off-roster child PRESENT -> LOVER preserved, SWORN_BOND still revoked.
+        val withChild = PreparedFamilyEvidence.prepare(
+            campaign, 100,
+            baseSiblingEdges + listOf(
+                FamilyEvidenceEdgeEntity(campaignKey = campaign, ownerId = deadChild.value, targetId = a.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+                FamilyEvidenceEdgeEntity(campaignKey = campaign, ownerId = deadChild.value, targetId = b.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.MOTHERS, role = FamilyEdgeRole.MOTHER, observedDay = 1),
+            ),
+        )
+        val preservedLover = KinshipBondReconciler.reconcile(player, 100, loverHeroes, loverRel, loverRow, withChild, emptySet(), nextCommandId = { CommandId("c-never") })
+        assertTrue(preservedLover.isEmpty)
+
+        val swornHeroes = listOf(
+            HeroSnapshot(a, "A", gender = HeroGender.MALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(b to setOf(BondType.SWORN_BOND)))),
+            HeroSnapshot(b, "B", gender = HeroGender.FEMALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(a to setOf(BondType.SWORN_BOND)))),
+        )
+        val swornRevoked = KinshipBondReconciler.reconcile(
+            player, 100, swornHeroes,
+            mapOf(pair to Relationship(pair, specialRole = SpecialRelationType.SWORN_BOND, metrics = RelationMetrics(favor = 900))),
+            listOf(SpecialRelationEntity(id = 31, campaignKey = campaign, ownerId = a.value, partnerId = b.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1)),
+            withChild, emptySet(),
+            nextCommandId = { CommandId("c-sworn") },
+        )
+        assertEquals(1, swornRevoked.commands.size)
+
+        // T16: missing CHILDREN coverage -> UNKNOWN -> deferred.
+        val unknownChild = PreparedFamilyEvidence.prepare(campaign, 100, baseSiblingEdges)
+        val deferred = KinshipBondReconciler.reconcile(player, 100, loverHeroes, loverRel, loverRow, unknownChild, emptySet(), nextCommandId = { CommandId("c-never") })
+        assertTrue(deferred.isEmpty)
+
+        // T17: confirmed empty CHILDREN coverage on both parents -> ABSENT -> LOVER repaired; SPOUSE stays protected.
+        val absentChild = PreparedFamilyEvidence.prepare(
+            campaign, 100, baseSiblingEdges,
+            coverage = listOf(
+                FamilyEvidenceCoverageEntity(campaignKey = campaign, ownerId = a.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN, status = FamilyCoverageStatus.EMPTY, observedDay = 100),
+                FamilyEvidenceCoverageEntity(campaignKey = campaign, ownerId = b.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN, status = FamilyCoverageStatus.EMPTY, observedDay = 100),
+            ),
+        )
+        val repairedLover = KinshipBondReconciler.reconcile(player, 100, loverHeroes, loverRel, loverRow, absentChild, emptySet(), nextCommandId = { CommandId("c-lover") })
+        assertEquals(1, repairedLover.commands.size)
+        assertEquals(BondType.LOVER, (repairedLover.commands.single() as RevokeRelationCommand).relation)
+
+        val spouseHeroes = listOf(
+            HeroSnapshot(a, "A", gender = HeroGender.MALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(b to setOf(BondType.SPOUSE)))),
+            HeroSnapshot(b, "B", gender = HeroGender.FEMALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(a to setOf(BondType.SPOUSE)))),
+        )
+        val preservedSpouse = KinshipBondReconciler.reconcile(
+            player, 100, spouseHeroes,
+            mapOf(pair to Relationship(pair, specialRole = SpecialRelationType.SPOUSE, metrics = RelationMetrics(favor = 900))),
+            listOf(SpecialRelationEntity(id = 32, campaignKey = campaign, ownerId = a.value, partnerId = b.value, role = SpecialRelationType.SPOUSE, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1)),
+            absentChild, emptySet(),
+            nextCommandId = { CommandId("c-never") },
+        )
+        assertTrue(preservedSpouse.isEmpty)
     }
 }

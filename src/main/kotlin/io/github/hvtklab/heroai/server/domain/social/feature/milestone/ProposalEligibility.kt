@@ -68,6 +68,14 @@ class PreparedFamilyEvidence private constructor(
     fun explain(heroAId: String, heroBId: String): FamilyKinshipExplanation =
         graph.resolve(heroAId, heroBId)
 
+    /** True if a confirmed `#66` or verified curated kinship path connects the pair. */
+    fun hasConfirmedKinship(heroAId: String, heroBId: String): Boolean =
+        graph.resolve(heroAId, heroBId).supportedPaths.isNotEmpty()
+
+    /** Checks shared-child evidence across all family evidence edges (including deceased/off-roster/generated). */
+    fun sharedChildStatus(heroAId: String, heroBId: String): FamilyKinshipResolver.PreparedFamilyGraph.SharedChildResult =
+        graph.sharedChildStatus(heroAId, heroBId)
+
     /**
      * Checks whether [action] between [heroAId] and [heroBId] is allowed, blocked by a confirmed `#66` path
      * (or direct blood role), or deferred by a consistent disputed path within 2 hops of either hero.

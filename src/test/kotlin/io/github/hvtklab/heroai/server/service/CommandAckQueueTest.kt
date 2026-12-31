@@ -1,8 +1,13 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.BondRepairResult
+import io.github.hvtklab.heroai.contract.command.BondRepairStatus
 import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
+import io.github.hvtklab.heroai.contract.command.RevokeRelationCommand
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -56,6 +61,39 @@ class CommandAckQueueTest {
 
             assertEquals(1, queue.ack(BridgeAckCommandsRequest(campaignKey = key, commandIds = listOf(CommandId("cmd-2")))))
             assertTrue(queue.poll(key).commands.isEmpty())
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun t07_t08_repairResultsKeepIncompletePendingAndAckTerminalOutcomes() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-ack-repair-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+        try {
+            val queue = CommandQueueService(db.pendingCommandDao(), RoomTransactionRunner(db))
+            val key = CampaignKey("camp_repair")
+            val pair = HeroPair.of(HeroId("a"), HeroId("b"))
+            val cmdInc = RevokeRelationCommand(CommandId("rev-inc"), pair, BondType.SWORN_BOND, RelationLevel.BEST_FRIEND, RelationLevel.GOOD_FRIEND)
+            val cmdApp = RevokeRelationCommand(CommandId("rev-app"), pair, BondType.SWORN_BOND)
+            val cmdSkip = RevokeRelationCommand(CommandId("rev-skip"), pair, BondType.LOVER)
+            queue.enqueue(key, 100, listOf(cmdInc, cmdApp, cmdSkip))
+
+            val acked = queue.ack(
+                BridgeAckCommandsRequest(
+                    campaignKey = key,
+                    commandIds = listOf(cmdInc.commandId, cmdApp.commandId, cmdSkip.commandId),
+                    appliedGameDay = 100,
+                    repairResults = listOf(
+                        BondRepairResult(cmdInc.commandId, pair, BondRepairStatus.INCOMPLETE, reason = "bond_still_present"),
+                        BondRepairResult(cmdApp.commandId, pair, BondRepairStatus.APPLIED),
+                        BondRepairResult(cmdSkip.commandId, pair, BondRepairStatus.SKIPPED_PROTECTED, reason = "shared_child_protected"),
+                    ),
+                ),
+            )
+            assertEquals(2, acked)
+            assertEquals(listOf(cmdInc.commandId), queue.poll(key).commands.map { it.commandId })
         } finally {
             db.close()
             tempDir.deleteRecursively()

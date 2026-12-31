@@ -40,6 +40,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
@@ -135,6 +136,10 @@ class EventIngestionService(
     fun invalidateCampaign(campaignKey: String) {
         retainedProfiles.remove(campaignKey)
     }
+
+    /** Returns verified runtime scenario proof retained for [campaignKey], if any. */
+    internal fun retainedProfileFor(campaignKey: String): NativeScenarioProfileSnapshot? =
+        retainedProfiles[campaignKey]?.profile
 
     private val socialDays = SocialDayTickCoordinator(
         historicalRelationSeeder, dailySocialProcessor, monthlyDecayProcessor, monthlyMajorEventsProcessor,
@@ -415,6 +420,13 @@ class EventIngestionService(
             )
         }
 
+        val pendingRevokePairs = unackedCommands.mapNotNullTo(hashSetOf()) {
+            (it as? RevokeRelationCommand)?.pair
+        }
+        val priorRevokedKinshipPairs = existingSpecialRows.asSequence()
+            .filter { !it.isReverted && it.endReason == SpecialRelationEndReason.REVOKED_KINSHIP }
+            .mapTo(hashSetOf()) { HeroPair.of(HeroId(it.ownerId), HeroId(it.partnerId)) }
+        val protectedKinshipPairs = pendingRevokePairs + priorRevokedKinshipPairs
         val specialDiff = if (tick.hasRoster && specialRelationDao != null) {
             SpecialRelationReconciler.reconcile(
                 campaignKey = key,
@@ -424,6 +436,7 @@ class EventIngestionService(
                 existingRows = existingSpecialRows,
                 pendingBondPairs = pendingBondPairs,
                 deceasedHeroIds = rawEvent.deceasedHeroIds,
+                protectedKinshipPairs = protectedKinshipPairs,
             ).also { diff ->
                 applySpecialRelationDiff(diff)
                 for (memory in diff.memories) {
@@ -443,6 +456,12 @@ class EventIngestionService(
             }
         } else {
             SpecialRelationSyncDiff()
+        }
+        // Reload after applySpecialRelationDiff so newly inserted rows carry positive SQLite ids (R1).
+        val persistedSpecialRows = if (tick.hasRoster && specialRelationDao != null) {
+            if (specialDiff.isEmpty) existingSpecialRows else specialRelationDao.findAllByCampaign(key)
+        } else {
+            emptyList()
         }
         val severedPairs = if (tick.hasRoster && specialRelationDao != null) {
             SpecialRelationReconciler.severedPairs(existingSpecialRows, specialDiff)
@@ -561,15 +580,23 @@ class EventIngestionService(
             null
         }
 
-        // Reconcile legacy NPC-to-NPC non-spouse bonds against confirmed #66 / verified cao-v1 kinship (F6).
+        // Run historical seeding before KinshipBondReconciler so seeding cannot reintroduce a repaired bond (R1).
+        val seededRelationships = if (tick.hasRoster) tick.seedIfNeeded(workingExisting) else emptyList()
+        val seededExisting = if (seededRelationships.isEmpty()) {
+            workingExisting
+        } else {
+            relationshipDao.upsertAll(seededRelationships.map { it.toEntity(key, gameDay) })
+            workingExisting + seededRelationships.associateBy { it.pair }
+        }
+
+        // Reconcile legacy NPC-to-NPC bonds against confirmed #66 / verified cao-v1 kinship (R1/R4/R5).
         val kinshipEffectiveBonds = if (tick.hasRoster && familyEvidence != null && specialRelationDao != null) {
-            val endedIds = specialDiff.endings.mapTo(hashSetOf()) { it.id }
-            val activeRowsNow = existingSpecialRows.filter { !it.isReverted && it.id !in endedIds } + specialDiff.inserts
+            val activeRowsNow = persistedSpecialRows.filter { !it.isReverted && it.status == SpecialRelationStatus.ACTIVE }
             val kinshipDiff = KinshipBondReconciler.reconcile(
                 playerHeroId = playerHeroId,
                 gameDay = gameDay,
                 heroes = rawEvent.heroes,
-                relationships = workingExisting,
+                relationships = seededExisting,
                 activeSpecialRows = activeRowsNow,
                 familyEvidence = familyEvidence,
                 pendingBondPairs = pendingBondPairs,
@@ -589,11 +616,11 @@ class EventIngestionService(
             }
             audits.addAll(kinshipDiff.auditLines)
             Pair(
-                if (kinshipDiff.updatedRelationships.isEmpty()) workingExisting else workingExisting + kinshipDiff.updatedRelationships.associateBy { it.pair },
+                if (kinshipDiff.updatedRelationships.isEmpty()) seededExisting else seededExisting + kinshipDiff.updatedRelationships.associateBy { it.pair },
                 kinshipQueued,
             )
         } else {
-            Pair(workingExisting, 0)
+            Pair(seededExisting, 0)
         }
         val reconciledBonds = kinshipEffectiveBonds.first
         val kinshipQueuedCommands = kinshipEffectiveBonds.second
@@ -660,6 +687,7 @@ class EventIngestionService(
             pendingBondPairs = pendingBondPairs,
             severedPairs = severedPairs,
             familyEvidence = familyEvidence,
+            alreadySeeded = true,
         )
         val afterEvalNs = nanoTime()
         val queued = kinshipQueuedCommands + persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
