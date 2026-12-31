@@ -1,0 +1,234 @@
+{
+    "schemaVersion": 1,
+    "campaignKey": "example-org",
+    "events": [
+        {
+            "type": "day_tick",
+            "date": {
+                "year": 0,
+                "month": 4,
+                "day": 7
+            },
+            "heroes": [
+                {
+                    "heroId": "principal-P",
+                    "name": "P",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false
+                },
+                {
+                    "heroId": "retainer-R",
+                    "name": "R",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false
+                }
+            ],
+            "scenarioClans": {
+                "GI1001": {
+                    "memberHeroIds": [
+                        "head-H",
+                        "borrowed-B"
+                    ]
+                },
+                "GI1002": {
+                    "memberHeroIds": [
+                        "departed-D"
+                    ]
+                }
+            },
+            "liveClans": {
+                "GI1001": {
+                    "headHeroId": "head-H",
+                    "memberHeroIds": [
+                        "head-H",
+                        "borrowed-B"
+                    ]
+                }
+            },
+            "playerHousehold": {
+                "principalHeroId": "principal-P",
+                "retainerHeroIds": [
+                    "retainer-R",
+                    "departed-D",
+                    "borrowed-B"
+                ],
+                "borrowedRetainerHeroIds": [
+                    "borrowed-B"
+                ]
+            }
+        },
+        {
+            "type": "day_tick",
+            "date": {
+                "year": 0,
+                "month": 4,
+                "day": 8
+            },
+            "heroes": [
+                {
+                    "heroId": "principal-P",
+                    "name": "P",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false
+                },
+                {
+                    "heroId": "retainer-R",
+                    "name": "R",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false
+                }
+            ],
+            "playerHousehold": {
+                "principalHeroId": "principal-P"
+            }
+        },
+        {
+            "type": "day_tick",
+            "date": {
+                "year": 0,
+                "month": 4,
+                "day": 9
+            },
+            "heroes": [
+                {
+                    "heroId": "principal-P",
+                    "name": "P",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false
+                },
+                {
+                    "heroId": "retainer-R",
+                    "name": "R",
+                    "nativePlayerMetrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "gender": "UNKNOWN",
+                    "traits": [],
+                    "stats": {
+                        "leadership": 50,
+                        "valor": 50,
+                        "intelligence": 50,
+                        "politics": 50,
+                        "charm": 50,
+                        "will": 50
+                    },
+                    "isCivil": false,
+                    "merit": 0,
+                    "historicalAffinity": {},
+                    "isPlayerCrush": false
+                }
+            ],
+            "liveClans": {
+                "GI1001": {
+                    "headHeroId": "head-H",
+                    "memberHeroIds": [
+                        "head-H",
+                        "borrowed-B"
+                    ]
+                }
+            },
+            "playerHousehold": {
+                "principalHeroId": "principal-P",
+                "retainerHeroIds": [
+                    "retainer-R"
+                ],
+                "borrowedRetainerHeroIds": []
+            }
+        }
+    ],
+    "sessionEpoch": 1,
+    "batchSequence": 1
+}

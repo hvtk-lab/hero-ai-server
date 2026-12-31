@@ -14,6 +14,7 @@ import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
+import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
@@ -27,6 +28,8 @@ import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryFtsEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.NativeOutgoingBaselineEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceCoverageEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
@@ -50,8 +53,10 @@ import kotlinx.coroutines.Dispatchers
         PlayerCrushEntity::class,
         SpecialRelationEntity::class,
         NativeOutgoingBaselineEntity::class,
+        OrganizationEvidenceEdgeEntity::class,
+        OrganizationEvidenceCoverageEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 4, to = 5),
@@ -59,12 +64,14 @@ import kotlinx.coroutines.Dispatchers
         AutoMigration(from = 6, to = 7),
         AutoMigration(from = 8, to = 9),
         AutoMigration(from = 9, to = 10),
+        AutoMigration(from = 10, to = 11),
     ],
 )
 @ColumnTypeConverters(RelationTypeConverters::class)
 abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun campaignDao(): CampaignDao
     abstract fun familyEvidenceDao(): FamilyEvidenceDao
+    abstract fun organizationEvidenceDao(): OrganizationEvidenceDao
     abstract fun memoryDao(): MemoryDao
     abstract fun relationshipDao(): RelationshipDao
     abstract fun pendingCommandDao(): PendingCommandDao
