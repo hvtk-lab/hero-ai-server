@@ -22,6 +22,7 @@ import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.model.BondType
+import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
@@ -37,10 +38,18 @@ import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalFamilyDecision
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
@@ -534,6 +543,68 @@ class BridgeTimelineTest {
             }
         } finally {
             directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun scenarioMatrixEnablesCuratedCaoPairsOnlyOnAll23VerifiedProfiles() {
+        val anchors = listOf(
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_CAO_ID, targetId = CuratedGenealogyCatalogue.CAO_SONG_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_DE_ID, targetId = CuratedGenealogyCatalogue.CAO_SONG_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_CAO_ID, targetId = CuratedGenealogyCatalogue.CAO_DE_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.SIBLINGS, role = FamilyEdgeRole.BROTHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_REN_ID, targetId = CuratedGenealogyCatalogue.CAO_CHUN_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.SIBLINGS, role = FamilyEdgeRole.BROTHER, observedDay = 1),
+        )
+        val sixNewPairs = listOf(
+            CuratedGenealogyCatalogue.CAO_CAO_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
+            CuratedGenealogyCatalogue.CAO_CAO_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
+            CuratedGenealogyCatalogue.CAO_DE_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
+            CuratedGenealogyCatalogue.CAO_DE_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
+            CuratedGenealogyCatalogue.CAO_SONG_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
+            CuratedGenealogyCatalogue.CAO_SONG_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
+        )
+        val nativeBaseline = PreparedFamilyEvidence.prepare("k", 10, anchors, scenarioId = null)
+        for ((a, b) in sixNewPairs) {
+            assertEquals(
+                ProposalFamilyDecision.ALLOWED,
+                ProposalEligibility.checkByIds(HeroId(a), HeroId(b), ProposalKind.SWORN, false, nativeBaseline).decision,
+            )
+        }
+
+        // All 23 verified vanilla scenarios block all 6 new Cao pairs for all 3 actions.
+        assertEquals(23, VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS.size)
+        for (scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS) {
+            val prepared = PreparedFamilyEvidence.prepare("k", 10, anchors, scenarioId = scenarioId)
+            assertTrue(prepared.verification?.verified == true, "Scenario $scenarioId must verify")
+            for ((a, b) in sixNewPairs) {
+                for (action in ProposalKind.entries) {
+                    assertEquals(
+                        ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP,
+                        ProposalEligibility.checkByIds(HeroId(a), HeroId(b), action, false, prepared).decision,
+                        "Expected $scenarioId to block $a <-> $b for $action",
+                    )
+                }
+            }
+        }
+
+        // Unknown scenario and modified copy reusing S10102 fall back to native-only baseline.
+        val unknownPrepared = PreparedFamilyEvidence.prepare("k", 10, anchors, scenarioId = "S_MOD_999")
+        assertFalse(unknownPrepared.verification?.verified == true)
+        val modifiedAnchors = anchors + FamilyEvidenceEdgeEntity(
+            campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_REN_ID, targetId = "WJ_MOD_DAD",
+            source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS,
+            role = FamilyEdgeRole.FATHER, observedDay = 1,
+        )
+        val modifiedPrepared = PreparedFamilyEvidence.prepare("k", 10, modifiedAnchors, scenarioId = "S10102")
+        assertFalse(modifiedPrepared.verification?.verified == true)
+        for ((a, b) in sixNewPairs) {
+            assertEquals(
+                ProposalEligibility.checkByIds(HeroId(a), HeroId(b), ProposalKind.CONFESS, false, nativeBaseline).decision,
+                ProposalEligibility.checkByIds(HeroId(a), HeroId(b), ProposalKind.CONFESS, false, unknownPrepared).decision,
+            )
+            assertEquals(
+                ProposalEligibility.checkByIds(HeroId(a), HeroId(b), ProposalKind.CONFESS, false, nativeBaseline).decision,
+                ProposalEligibility.checkByIds(HeroId(a), HeroId(b), ProposalKind.CONFESS, false, modifiedPrepared).decision,
+            )
         }
     }
 

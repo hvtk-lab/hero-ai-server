@@ -2,26 +2,39 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
 import io.github.hvtklab.heroai.contract.event.BattleSide
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
+import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.session.ServerSyncSessionResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
+import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
+import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.CommandId
+import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
+import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompatibility
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
@@ -320,6 +333,222 @@ class EventToCommandFlowTest {
                 ),
             )
             Jump(db, sessionService, eventService, campaignRef, sync, heroes).verify()
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun withdrawsOnDisputeInSameBatchIgnoresReplayAllowsFreshOfferAndRewindsCleanly() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-68-flow").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                pendingChoiceDao = db.pendingChoiceDao(),
+                bridgeSessionDao = db.bridgeSessionDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+            )
+            var cmdSeq = 0
+            val eventService = EventIngestionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                battleBondProcessor = BattleBondProcessor(random = Random(7), nextCommandId = { CommandId("cmd-${++cmdSeq}") }),
+                dailySocialProcessor = DailySocialProcessor(random = Random(7), nextCommandId = { CommandId("cmd-${++cmdSeq}") }),
+                monthlyDecayProcessor = MonthlyDecayProcessor(nextCommandId = { CommandId("cmd-${++cmdSeq}") }),
+                monthlyMajorEventsProcessor = MonthlyMajorEventsProcessor(random = Random(7), nextCommandId = { CommandId("cmd-${++cmdSeq}") }),
+                transactionRunner = tx,
+                pendingChoiceDao = db.pendingChoiceDao(),
+                bridgeSessionDao = db.bridgeSessionDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                nextCommandId = { CommandId("cmd-${++cmdSeq}") },
+            )
+
+            val player = HeroId("h_player")
+            val partner = HeroId("h_partner")
+            val spouse = HeroId("h_spouse")
+            val faction = FactionId("f_wei")
+            val day100 = GameDate(195, 5, 1)
+            val day101 = GameDate(195, 5, 2)
+            val day102 = GameDate(195, 5, 3)
+            val laterMonth = GameDate(195, 12, 1)
+
+            val campA = CampaignRef(player, ScenarioId("S10102"), "Player", 160, branchId = "A")
+            val campB = CampaignRef(player, ScenarioId("S10102"), "Player", 160, branchId = "B")
+            val keyA = sessionService.syncSession(BridgeSyncSessionRequest(campaign = campA, currentDate = day100, playerHero = HeroRef(player, "Player"), sessionEpoch = 1)).campaignKey
+
+            // Seed high mutual points for partner proposal and an existing marriage that must survive every step.
+            val partnerPair = HeroPair.of(player, partner)
+            val spousePair = HeroPair.of(player, spouse)
+            db.relationshipDao().upsert(
+                RelationshipEntity(
+                    campaignKey = keyA.value,
+                    heroAId = partnerPair.heroA.value,
+                    heroBId = partnerPair.heroB.value,
+                    gameDay = day100.gameDay - 1,
+                    favor = 1300,
+                    favorBToA = 1300,
+                    battleCompat = 9,
+                    socialCompat = 9,
+                ),
+            )
+            db.relationshipDao().upsert(
+                RelationshipEntity(
+                    campaignKey = keyA.value,
+                    heroAId = spousePair.heroA.value,
+                    heroBId = spousePair.heroB.value,
+                    gameDay = day100.gameDay - 1,
+                    favor = 1200,
+                    favorBToA = 1200,
+                    specialRole = SpecialRelationType.SPOUSE,
+                ),
+            )
+            // Make sure day100 triggers monthly processing.
+            db.campaignDao().upsert(
+                db.campaignDao().findByKey(keyA.value)!!.copy(lastDecayMonthIndex = day100.inWholeMonths - 1),
+            )
+
+            val baseHeroes = listOf(
+                HeroSnapshot(player, "Player", factionId = faction, gender = HeroGender.MALE, age = 25, stats = HeroStats(charm = 90), traits = listOf("LikeWine")),
+                HeroSnapshot(
+                    partner, "Partner", factionId = faction, gender = HeroGender.MALE, age = 25,
+                    stats = HeroStats(charm = 90), traits = listOf("LikeWine"),
+                    nativePlayerMetrics = RelationMetrics(favor = 1300),
+                    nativeSocial = NativeSocialSnapshot(
+                        scenarioFamily = NativeFamilySnapshot(fathers = setOf(HeroId("p_partner"))),
+                    ),
+                ),
+                HeroSnapshot(spouse, "Spouse", factionId = faction, gender = HeroGender.FEMALE, age = 24, stats = HeroStats(charm = 90)),
+            )
+
+            // Day 100: issue proposal with choice open.
+            eventService.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = keyA,
+                    events = listOf(DayTickEvent(day100, baseHeroes)),
+                    sessionEpoch = 1,
+                    batchSequence = 1,
+                ),
+            )
+            val day100Choice = db.pendingChoiceDao().findActiveUnresolved(keyA.value).single()
+            val originalCmdId = day100Choice.commandId
+            assertEquals(1, db.pendingCommandDao().findUnacked(keyA.value).count { it.commandId == originalCmdId })
+
+            // Day 101: deliver disputed grandparent link followed by acceptance in the SAME batch.
+            val disputedHeroes = listOf(
+                HeroSnapshot(
+                    player, "Player", factionId = faction, gender = HeroGender.MALE, age = 25,
+                    stats = HeroStats(charm = 90), traits = listOf("LikeWine"),
+                    nativeSocial = NativeSocialSnapshot(
+                        liveFamily = NativeFamilySnapshot(fathers = setOf(HeroId("p_player"))),
+                    ),
+                ),
+                HeroSnapshot(
+                    partner, "Partner", factionId = faction, gender = HeroGender.MALE, age = 25,
+                    stats = HeroStats(charm = 90), traits = listOf("LikeWine"),
+                    nativePlayerMetrics = RelationMetrics(favor = 1300),
+                    nativeSocial = NativeSocialSnapshot(
+                        scenarioFamily = NativeFamilySnapshot(fathers = setOf(HeroId("p_partner"))),
+                        liveFamily = NativeFamilySnapshot(fathers = setOf(HeroId("p_player"), HeroId("p_partner_alt"))),
+                    ),
+                ),
+                HeroSnapshot(spouse, "Spouse", factionId = faction, gender = HeroGender.FEMALE, age = 24, stats = HeroStats(charm = 90)),
+            )
+            val day101Batch = BridgeSendEventsRequest(
+                campaignKey = keyA,
+                events = listOf(
+                    DayTickEvent(day101, disputedHeroes),
+                    PlayerDecisionEvent(CommandId(originalCmdId), choiceIndex = 0, date = day101),
+                ),
+                sessionEpoch = 1,
+                batchSequence = 2,
+            )
+            eventService.ingest(day101Batch)
+            // Repeat delivery -> idempotent.
+            eventService.ingest(day101Batch)
+
+            assertTrue(db.pendingChoiceDao().findActiveUnresolved(keyA.value).isEmpty())
+            assertTrue(db.pendingCommandDao().findUnacked(keyA.value).none { it.commandId == originalCmdId })
+            val partnerAfter101 = db.relationshipDao().findActivePair(keyA.value, partnerPair.heroA.value, partnerPair.heroB.value)!!
+            assertEquals(null, partnerAfter101.specialRole)
+            // Existing marriage survives.
+            assertEquals(
+                SpecialRelationType.SPOUSE,
+                db.relationshipDao().findActivePair(keyA.value, spousePair.heroA.value, spousePair.heroB.value)!!.specialRole,
+            )
+
+            // Day 102: clear the dispute via complete LIVE read omitting the disputed father.
+            val clearedHeroes = listOf(
+                baseHeroes[0].copy(
+                    nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(HeroId("p_player")))),
+                ),
+                baseHeroes[1].copy(
+                    nativeSocial = NativeSocialSnapshot(
+                        scenarioFamily = NativeFamilySnapshot(fathers = setOf(HeroId("p_partner"))),
+                        liveFamily = NativeFamilySnapshot(fathers = emptySet()),
+                    ),
+                ),
+                baseHeroes[2],
+            )
+            eventService.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = keyA,
+                    events = listOf(DayTickEvent(day102, clearedHeroes)),
+                    sessionEpoch = 1,
+                    batchSequence = 3,
+                ),
+            )
+            // Later eligible month may issue a FRESH command ID.
+            eventService.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = keyA,
+                    events = listOf(DayTickEvent(laterMonth, clearedHeroes)),
+                    sessionEpoch = 1,
+                    batchSequence = 4,
+                ),
+            )
+            val freshChoices = db.pendingChoiceDao().findActiveUnresolved(keyA.value)
+            assertEquals(1, freshChoices.size)
+            assertTrue(freshChoices.single().commandId != originalCmdId, "Fresh offer must use a new command ID")
+
+            // Old reply cannot accept the new offer.
+            eventService.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = keyA,
+                    events = listOf(PlayerDecisionEvent(CommandId(originalCmdId), choiceIndex = 0, date = laterMonth)),
+                    sessionEpoch = 1,
+                    batchSequence = 5,
+                ),
+            )
+            assertEquals(
+                null,
+                db.relationshipDao().findActivePair(keyA.value, partnerPair.heroA.value, partnerPair.heroB.value)!!.specialRole,
+            )
+
+            // Switch to campB (same hero IDs) -> completely isolated and untouched.
+            val keyB = sessionService.syncSession(BridgeSyncSessionRequest(campaign = campB, currentDate = day100, playerHero = HeroRef(player, "Player"), sessionEpoch = 2)).campaignKey
+            assertTrue(db.pendingChoiceDao().findActiveUnresolved(keyB.value).isEmpty())
+            assertTrue(db.familyEvidenceDao().findActiveEdgesByCampaign(keyB.value).isEmpty())
+
+            // Rewind campA back to day100 -> original open choice and pending command return together; marriage survives.
+            sessionService.syncSession(BridgeSyncSessionRequest(campaign = campA, currentDate = day100, playerHero = HeroRef(player, "Player"), sessionEpoch = 3))
+            assertEquals(listOf(originalCmdId), db.pendingChoiceDao().findActiveUnresolved(keyA.value).map { it.commandId })
+            assertEquals(1, db.pendingCommandDao().findUnacked(keyA.value).count { it.commandId == originalCmdId })
+            assertTrue(db.familyEvidenceDao().findEdgesAt(keyA.value, day100.gameDay).none { it.observedDay > day100.gameDay })
+            assertEquals(
+                SpecialRelationType.SPOUSE,
+                db.relationshipDao().findActivePair(keyA.value, spousePair.heroA.value, spousePair.heroB.value)!!.specialRole,
+            )
         } finally {
             db.close()
             tempDir.deleteRecursively()
