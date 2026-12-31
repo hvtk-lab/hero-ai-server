@@ -263,25 +263,12 @@ object FamilyKinshipResolver {
                     kind = FamilyKinshipKind.GRANDCHILD,
                     fromHeroId = heroAId,
                     toHeroId = heroBId,
-                    lineage = linkAC.parentalRole.toLineage(),
+                    lineage = linkCGrand.parentalRole.toLineage(),
                     steps = listOf(linkAC.toParentToChildStep(), linkCGrand.toParentToChildStep()),
                 )
             }
 
-            // 6. AUNT / UNCLE / PARENT_SIBLING (heroB is a sibling of a parent of heroA)
-            val signals = activeEdges.filter {
-                it.targetId == heroBId && it !in quarantineReasons && when (it.role) {
-                    FamilyEdgeRole.FATHER, FamilyEdgeRole.MOTHER, FamilyEdgeRole.BROTHER, FamilyEdgeRole.SISTER -> true
-                    else -> false
-                }
-            }
-            val sex = inferEvidenceSex(signals)
-            val labelEvidence = signals.map { it.asObservation() }
-            val parentSiblingKind = when (sex) {
-                EvidenceSex.MALE -> FamilyKinshipKind.UNCLE
-                EvidenceSex.FEMALE -> FamilyKinshipKind.AUNT
-                EvidenceSex.UNSPECIFIED -> FamilyKinshipKind.PARENT_SIBLING
-            }
+            // 6. PARENT_SIBLING (heroB is a sibling of a parent of heroA)
             for ((parentId, linkAP) in parentLinks[heroAId].orEmpty().toSortedMap()) {
                 if (parentId == heroBId) continue
                 val siblings = assessSiblings(parentId, heroBId, parentLinks)
@@ -292,12 +279,12 @@ object FamilyKinshipResolver {
                     val linkPGp = parentLinks.getValue(parentId).getValue(gpId)
                     val linkGpB = parentLinks.getValue(heroBId).getValue(gpId)
                     paths += FamilyKinshipPath(
-                        kind = parentSiblingKind,
+                        kind = FamilyKinshipKind.PARENT_SIBLING,
                         fromHeroId = heroAId,
                         toHeroId = heroBId,
                         lineage = linkAP.parentalRole.toLineage(),
                         siblingCertainty = siblings.certainty,
-                        classificationEvidence = siblings.evidence + labelEvidence,
+                        classificationEvidence = siblings.evidence,
                         steps = listOf(
                             linkAP.toChildToParentStep(),
                             linkPGp.toChildToParentStep(),
@@ -307,12 +294,12 @@ object FamilyKinshipResolver {
                 }
                 explicitSiblings[parentId]?.get(heroBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
                     paths += FamilyKinshipPath(
-                        kind = parentSiblingKind,
+                        kind = FamilyKinshipKind.PARENT_SIBLING,
                         fromHeroId = heroAId,
                         toHeroId = heroBId,
                         lineage = linkAP.parentalRole.toLineage(),
                         siblingCertainty = siblings.certainty,
-                        classificationEvidence = siblings.evidence + labelEvidence,
+                        classificationEvidence = siblings.evidence,
                         explicitSiblingRole = resolveForwardSiblingRole(parentId, sibEdges),
                         steps = listOf(
                             linkAP.toChildToParentStep(),
@@ -322,12 +309,7 @@ object FamilyKinshipResolver {
                 }
             }
 
-            // 7. NIECE / NEPHEW / SIBLING_CHILD (heroA is a sibling of a parent of heroB)
-            val siblingChildKind = when (sex) {
-                EvidenceSex.MALE -> FamilyKinshipKind.NEPHEW
-                EvidenceSex.FEMALE -> FamilyKinshipKind.NIECE
-                EvidenceSex.UNSPECIFIED -> FamilyKinshipKind.SIBLING_CHILD
-            }
+            // 7. SIBLING_CHILD (heroA is a sibling of a parent of heroB)
             for ((parentBId, linkPB) in parentLinks[heroBId].orEmpty().toSortedMap()) {
                 if (parentBId == heroAId) continue
                 val siblings = assessSiblings(heroAId, parentBId, parentLinks)
@@ -338,12 +320,12 @@ object FamilyKinshipResolver {
                     val linkAGp = parentLinks.getValue(heroAId).getValue(gpId)
                     val linkGpP = parentLinks.getValue(parentBId).getValue(gpId)
                     paths += FamilyKinshipPath(
-                        kind = siblingChildKind,
+                        kind = FamilyKinshipKind.SIBLING_CHILD,
                         fromHeroId = heroAId,
                         toHeroId = heroBId,
                         lineage = linkPB.parentalRole.toLineage(),
                         siblingCertainty = siblings.certainty,
-                        classificationEvidence = siblings.evidence + labelEvidence,
+                        classificationEvidence = siblings.evidence,
                         steps = listOf(
                             linkAGp.toChildToParentStep(),
                             linkGpP.toParentToChildStep(),
@@ -353,12 +335,12 @@ object FamilyKinshipResolver {
                 }
                 explicitSiblings[heroAId]?.get(parentBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
                     paths += FamilyKinshipPath(
-                        kind = siblingChildKind,
+                        kind = FamilyKinshipKind.SIBLING_CHILD,
                         fromHeroId = heroAId,
                         toHeroId = heroBId,
                         lineage = linkPB.parentalRole.toLineage(),
                         siblingCertainty = siblings.certainty,
-                        classificationEvidence = siblings.evidence + labelEvidence,
+                        classificationEvidence = siblings.evidence,
                         explicitSiblingRole = resolveForwardSiblingRole(heroAId, sibEdges),
                         steps = listOf(
                             buildExplicitSiblingStep(heroAId, parentBId, sibEdges),
@@ -484,22 +466,6 @@ object FamilyKinshipResolver {
             quarantinedClaims = quarantined,
             coverage = relevantCoverage,
         )
-    }
-
-    private fun inferEvidenceSex(signals: List<CanonicalEdge>): EvidenceSex {
-        val male = signals.any { it.role == FamilyEdgeRole.FATHER || it.role == FamilyEdgeRole.BROTHER }
-        val female = signals.any { it.role == FamilyEdgeRole.MOTHER || it.role == FamilyEdgeRole.SISTER }
-        return when {
-            male && !female -> EvidenceSex.MALE
-            female && !male -> EvidenceSex.FEMALE
-            else -> EvidenceSex.UNSPECIFIED
-        }
-    }
-
-    private enum class EvidenceSex {
-        MALE,
-        FEMALE,
-        UNSPECIFIED,
     }
 
     private data class SiblingAssessment(

@@ -20,18 +20,14 @@ enum class KinshipLineage {
     UNSPECIFIED,
 }
 
-/** Relationship kind resolved from `heroA` to `heroB`. */
+/** Structural kinship kind resolved from `heroA` to `heroB`. */
 enum class FamilyKinshipKind {
     PARENT,
     CHILD,
     SIBLING,
     GRANDPARENT,
     GRANDCHILD,
-    AUNT,
-    UNCLE,
     PARENT_SIBLING,
-    NIECE,
-    NEPHEW,
     SIBLING_CHILD,
     FIRST_COUSIN,
 }
