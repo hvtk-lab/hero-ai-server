@@ -330,7 +330,7 @@ class EventIngestionService(
         val key = campaign.campaignKey
         val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && nativeOutgoingBaselineDao != null)
         familyEvidenceDao?.recordFamilyEvidence(key, rawEvent)
-        organizationEvidenceDao?.recordOrganizationEvidence(key, rawEvent)
+        organizationEvidenceDao?.recordOrganizationEvidence(key, playerHeroId.value, rawEvent)
         val existing = if (loadAllBonds || tick.hasRoster) {
             relationshipDao.findActiveByCampaign(key, participant = if (loadAllBonds) null else playerHeroId.value)
                 .associate { entity ->

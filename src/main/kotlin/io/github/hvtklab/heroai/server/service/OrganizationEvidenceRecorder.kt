@@ -10,6 +10,9 @@ import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceEdgeEntity
+import org.slf4j.LoggerFactory
+
+private val organizationRecorderLogger = LoggerFactory.getLogger("OrganizationEvidenceRecorder")
 
 private data class OrgSlotKey(
     val scope: OrganizationScope,
@@ -30,7 +33,11 @@ internal fun playerHouseholdOrgId(principalHeroId: String): String = "player:$pr
  * A failed/unavailable read (`null`) records an `UNAVAILABLE` coverage transition without ending prior edges.
  * Only a complete read of the same (scope, organizationId, source, slot) can close omitted edges.
  */
-internal suspend fun OrganizationEvidenceDao.recordOrganizationEvidence(campaignKey: String, tick: DayTickEvent) {
+internal suspend fun OrganizationEvidenceDao.recordOrganizationEvidence(
+    campaignKey: String,
+    expectedPlayerHeroId: String,
+    tick: DayTickEvent,
+) {
     val day = tick.date.gameDay
 
     val activeEdgesBySlot = findActiveEdgesByCampaign(campaignKey)
@@ -150,24 +157,28 @@ internal suspend fun OrganizationEvidenceDao.recordOrganizationEvidence(campaign
     applyClanSource(OrganizationEvidenceSource.LIVE, tick.liveClans)
 
     val household = tick.playerHousehold
+    val expectedHouseholdOrgId = playerHouseholdOrgId(expectedPlayerHeroId)
     if (household == null) {
-        val knownHouseholdIds = (activeEdgesBySlot.keys + latestCoverageBySlot.keys)
-            .filter { it.scope == OrganizationScope.PLAYER_HOUSEHOLD && it.source == OrganizationEvidenceSource.LIVE }
-            .map { it.organizationId }
-            .distinct()
-            .sorted()
-        for (orgId in knownHouseholdIds) {
-            applySlot(OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, orgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS), null)
-            applySlot(OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, orgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.BORROWED_RETAINERS), null)
-        }
+        applySlot(OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS), null)
+        applySlot(OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.BORROWED_RETAINERS), null)
+    } else if (household.principalHeroId.value != expectedPlayerHeroId) {
+        // Never attribute service to an unexpected principal; mark expected player's household UNAVAILABLE and preserve prior edges.
+        organizationRecorderLogger.warn(
+            "Ignoring playerHousehold with mismatched principal={} for campaign={} (expected player={}) on day={}",
+            household.principalHeroId.value,
+            campaignKey,
+            expectedPlayerHeroId,
+            day,
+        )
+        applySlot(OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS), null)
+        applySlot(OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.BORROWED_RETAINERS), null)
     } else {
-        val orgId = playerHouseholdOrgId(household.principalHeroId.value)
         applySlot(
-            OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, orgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS),
+            OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS),
             household.retainerHeroIds?.mapTo(linkedSetOf()) { OrgHeroRoleKey(it.value, OrganizationEdgeRole.HOUSEHOLD_RETAINER) },
         )
         applySlot(
-            OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, orgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.BORROWED_RETAINERS),
+            OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.BORROWED_RETAINERS),
             household.borrowedRetainerHeroIds?.mapTo(linkedSetOf()) { OrgHeroRoleKey(it.value, OrganizationEdgeRole.BORROWED_RETAINER) },
         )
     }

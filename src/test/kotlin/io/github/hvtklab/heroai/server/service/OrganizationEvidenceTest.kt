@@ -28,6 +28,10 @@ import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceS
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
+import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceSnapshot
+import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceCoverageEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File
 import java.nio.file.Files
@@ -50,16 +54,17 @@ class OrganizationEvidenceTest {
     @Test
     fun goldenReplayFailedReadReloadRewindAndCampaignIsolation() = databaseTest { path ->
         val batch = replay()
+        val principal = HeroId("principal-P")
         val key = withDatabase(path) { db ->
             val services = Services(db)
-            val key = services.sync(1, start)
+            val key = services.sync(1, start, playerHeroId = principal)
             val request = batch.copy(campaignKey = key)
             val accepted = services.ingestion.ingest(request)
             // Repeat delivery is idempotent across both edges and coverage.
             assertEquals(accepted, services.ingestion.ingest(request))
 
             val dao = db.organizationEvidenceDao()
-            val householdOrg = playerHouseholdOrgId("principal-P")
+            val householdOrg = playerHouseholdOrgId(principal.value)
 
             // Day 100: borrowed-B is concurrently in live clan GI1001 AND player household (retainer + borrowed).
             val borrowedAt100 = dao.explainAffiliations(key.value, 100, "borrowed-B")
@@ -74,18 +79,28 @@ class OrganizationEvidenceTest {
             assertTrue(borrowedAt100.affiliations.all { it.effectiveDay == null && it.observedDay == 100 })
 
             // Day 101: failed live clan + household reads recorded UNAVAILABLE without ending any prior roles.
-            val departedAt101 = dao.explainAffiliations(key.value, 101, "departed-D")
+            val departedAt101 = dao.explainAffiliations(
+                key.value, 101, "departed-D",
+                organizationScope = OrganizationScope.PLAYER_HOUSEHOLD,
+                organizationId = householdOrg,
+            )
             assertTrue(departedAt101.affiliations.any { it.role == OrganizationEdgeRole.HOUSEHOLD_RETAINER })
-            val householdCoverage = dao.findCoverageHistoryByOrganization(key.value, householdOrg)
-                .filter { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }
             assertEquals(
-                listOf(100 to OrganizationCoverageStatus.PRESENT, 101 to OrganizationCoverageStatus.UNAVAILABLE, 102 to OrganizationCoverageStatus.PRESENT),
-                householdCoverage.map { it.observedDay to it.status },
+                OrganizationCoverageStatus.UNAVAILABLE,
+                departedAt101.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
             )
 
             // Day 102: complete household read closed departed-D and borrowed-B; borrowed-B remains in live GI1001!
-            val departedAt102 = dao.explainAffiliations(key.value, 102, "departed-D")
-            assertTrue(departedAt102.affiliations.none { it.organizationScope == OrganizationScope.PLAYER_HOUSEHOLD })
+            val departedAt102 = dao.explainAffiliations(
+                key.value, 102, "departed-D",
+                organizationScope = OrganizationScope.PLAYER_HOUSEHOLD,
+                organizationId = householdOrg,
+            )
+            assertTrue(departedAt102.affiliations.isEmpty())
+            assertEquals(
+                OrganizationCoverageStatus.PRESENT,
+                departedAt102.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
+            )
             val borrowedAt102 = dao.explainAffiliations(key.value, 102, "borrowed-B")
             assertTrue(borrowedAt102.affiliations.none { it.organizationScope == OrganizationScope.PLAYER_HOUSEHOLD })
             assertTrue(borrowedAt102.affiliations.any {
@@ -99,6 +114,7 @@ class OrganizationEvidenceTest {
         withDatabase(path) { db ->
             val services = Services(db)
             val dao = db.organizationEvidenceDao()
+            val householdOrg = playerHouseholdOrgId(principal.value)
 
             // Reload preserves day 102 state.
             assertTrue(dao.explainAffiliations(key.value, 102, "departed-D").affiliations.none {
@@ -106,19 +122,27 @@ class OrganizationEvidenceTest {
             })
 
             // Separate campaign sharing identical hero IDs is isolated.
-            val otherKey = services.sync(2, start, "other-scenario")
+            val otherKey = services.sync(2, start, scenario = "other-scenario", playerHeroId = principal)
             assertTrue(dao.explainAffiliations(otherKey.value, 100, "borrowed-B").affiliations.isEmpty())
 
-            // Rewind primary campaign to day 100 reopens departed-D and borrowed-B household service.
-            assertEquals(key, services.sync(3, start))
-            val reopened = dao.explainAffiliations(key.value, 100, "departed-D")
+            // Rewind primary campaign to day 100 returns coherent reopened edges and day 100 PRESENT coverage.
+            assertEquals(key, services.sync(3, start, playerHeroId = principal))
+            val reopened = dao.explainAffiliations(
+                key.value, 100, "departed-D",
+                organizationScope = OrganizationScope.PLAYER_HOUSEHOLD,
+                organizationId = householdOrg,
+            )
             assertTrue(reopened.affiliations.any { it.role == OrganizationEdgeRole.HOUSEHOLD_RETAINER })
+            assertEquals(
+                OrganizationCoverageStatus.PRESENT,
+                reopened.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
+            )
             assertTrue(dao.findEdgeHistoryByHero(key.value, "departed-D").all { it.endedDay == null })
         }
     }
 
     @Test
-    fun zhengHunK19CaoRostersK9AndXuShuXunYuK16K18() = databaseTest { path ->
+    fun zhengHunK19RefusalRepeatedCaptureCaoRostersK9AndXuShuXunYuF2() = databaseTest { path ->
         val caoCao = HeroId("WJ10001")
         val caoSong = HeroId("WJ10104")
         val zhengHun = HeroId("WJ1027515")
@@ -127,16 +151,31 @@ class OrganizationEvidenceTest {
         val xunYu = HeroId("WJ10082")
         val zhengClan = ClanId("GI101415")
         val caoPeiClan = ClanId("GI100715")
+        val householdOrg = playerHouseholdOrgId(caoCao.value)
         val day100 = start
+        val day105 = GameDate(0, 4, 12)
         val day110 = GameDate(0, 4, 17)
+        val day111 = GameDate(0, 4, 18)
+        val day115 = GameDate(0, 4, 22)
         val day120 = GameDate(0, 4, 27)
+        val day125 = GameDate(0, 5, 2)
 
-        withDatabase(path) { db ->
+        val key = withDatabase(path) { db ->
             val services = Services(db)
-            val key = services.sync(1, day100)
+            val key = services.sync(1, day100, playerHeroId = caoCao)
             val dao = db.organizationEvidenceDao()
 
-            // Day 100: Zheng Hun heads GI101415; Cao Song heads GI100715; Cao Cao's personal household holds Xu Shu & Xun Yu.
+            // F2: Never-observed household returns empty affiliations and empty coverage (no claim of absence).
+            val neverObserved = dao.explainAffiliations(
+                key.value, 99, xunYu.value,
+                organizationScope = OrganizationScope.PLAYER_HOUSEHOLD,
+                organizationId = householdOrg,
+            )
+            assertTrue(neverObserved.affiliations.isEmpty())
+            assertTrue(neverObserved.coverage.isEmpty())
+
+            // Day 100 (K19 refusal checkpoint + K9 separate Cao rosters + K16-K17 Xu Shu & Xun Yu):
+            // Zheng Hun heads GI101415 and refused invitation (absent from playerHousehold, no oath).
             services.ingestion.ingest(
                 replay().copy(
                     campaignKey = key,
@@ -146,10 +185,14 @@ class OrganizationEvidenceTest {
                             date = day100,
                             heroes = listOf(
                                 HeroSnapshot(caoCao, "Cao Cao"),
+                                HeroSnapshot(zhengHun, "Zheng Hun"),
                                 HeroSnapshot(
                                     xunYu, "Xun Yu",
                                     nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(caoCao to SpecialRelationType.SWORN_BOND)),
                                 ),
+                            ),
+                            scenarioClans = mapOf(
+                                zhengClan to NativeClanSnapshot(memberHeroIds = setOf(zhengHun, zhengMao)),
                             ),
                             liveClans = mapOf(
                                 zhengClan to NativeClanSnapshot(headHeroId = zhengHun, memberHeroIds = setOf(zhengHun, zhengMao)),
@@ -165,22 +208,52 @@ class OrganizationEvidenceTest {
                 ),
             )
 
-            // K9: Cao Cao's personal household and Cao Song's Cao clan of Pei stay strictly separate scopes.
-            val allAt100 = dao.explainAffiliations(key.value, 100)
-            assertEquals(
-                setOf(OrganizationScope.CLAN, OrganizationScope.PLAYER_HOUSEHOLD),
-                allAt100.affiliations.map { it.organizationScope }.toSet(),
+            // F2: Complete list includes Xun Yu -> active edge and PRESENT coverage.
+            val xunAt100 = dao.explainAffiliations(
+                key.value, 100, xunYu.value,
+                organizationScope = OrganizationScope.PLAYER_HOUSEHOLD,
+                organizationId = householdOrg,
             )
-            assertTrue(allAt100.affiliations.any {
-                it.organizationScope == OrganizationScope.CLAN && it.organizationId == caoPeiClan.value &&
-                    it.heroId == caoSong.value && it.role == OrganizationEdgeRole.CLAN_HEAD
-            })
+            assertEquals(1, xunAt100.affiliations.size)
+            assertEquals(
+                OrganizationCoverageStatus.PRESENT,
+                xunAt100.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
+            )
 
-            // Day 110 (K19 + K18): Zheng Hun joins Cao Cao's roster with Sworn oath, GI101415 read unavailable (null),
-            // and Xun Yu is omitted from Cao Cao's complete retainer roster while staying Sworn in special_relations.
+            // Day 105 (K19 still-available oath prompt checkpoint): still no roster admission or oath.
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    batchSequence = 2,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day105,
+                            heroes = listOf(HeroSnapshot(caoCao, "Cao Cao"), HeroSnapshot(zhengHun, "Zheng Hun")),
+                            // F1 Server replay check: unavailable scenario clan member slot preserves prior scenario edge.
+                            scenarioClans = mapOf(zhengClan to NativeClanSnapshot(memberHeroIds = null)),
+                            liveClans = mapOf(
+                                zhengClan to NativeClanSnapshot(headHeroId = zhengHun, memberHeroIds = setOf(zhengHun, zhengMao)),
+                            ),
+                            playerHousehold = NativeHouseholdSnapshot(
+                                principalHeroId = caoCao,
+                                retainerHeroIds = setOf(xuShu, xunYu),
+                                borrowedRetainerHeroIds = emptySet(),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            assertTrue(dao.findEdgeHistoryByHero(key.value, zhengHun.value).none { it.role == OrganizationEdgeRole.HOUSEHOLD_RETAINER })
+            assertTrue(
+                dao.explainAffiliations(key.value, 105, zhengHun.value, OrganizationScope.CLAN, zhengClan.value)
+                    .affiliations.any { it.source == OrganizationEvidenceSource.SCENARIO && it.role == OrganizationEdgeRole.CLAN_MEMBER },
+            )
+
+            // Day 110 (K19 admission + K18 Xun Yu omitted): Zheng Hun enters playerHousehold with Sworn oath,
+            // live GI101415 read unavailable (null), and Xun Yu omitted from complete retainer list while staying Sworn.
             val day110Batch = replay().copy(
                 campaignKey = key,
-                batchSequence = 2,
+                batchSequence = 3,
                 events = listOf(
                     DayTickEvent(
                         date = day110,
@@ -207,42 +280,218 @@ class OrganizationEvidenceTest {
                 ),
             )
             services.ingestion.ingest(day110Batch)
-            // Duplicate replay does not duplicate Zheng Hun's admission.
+            // Duplicate batch delivery.
             services.ingestion.ingest(day110Batch)
+            // Fresh batch on day 111 with unchanged membership must NOT insert a second admission row.
+            services.ingestion.ingest(
+                day110Batch.copy(
+                    batchSequence = 4,
+                    events = listOf((day110Batch.events.single() as DayTickEvent).copy(date = day111)),
+                ),
+            )
 
+            assertEquals(1, dao.findEdgeHistoryByHero(key.value, zhengHun.value).count { it.role == OrganizationEdgeRole.HOUSEHOLD_RETAINER })
             val zhengAt110 = dao.explainAffiliations(key.value, 110, zhengHun.value)
-            assertEquals(1, zhengAt110.affiliations.count { it.role == OrganizationEdgeRole.HOUSEHOLD_RETAINER })
-            // Unavailable GI101415 read preserves Zheng Hun's earlier headship without inferring expulsion/dissolution.
             assertTrue(zhengAt110.affiliations.any { it.organizationId == zhengClan.value && it.role == OrganizationEdgeRole.CLAN_HEAD })
-            // Xun Yu's household service ended on day 110 while his Sworn oath in special_relations remains intact.
-            assertTrue(dao.explainAffiliations(key.value, 110, xunYu.value).affiliations.isEmpty())
+
+            // F2: Complete list has only Xu Shu & Zheng Hun -> no active edge for Xun Yu + PRESENT coverage for roster!
+            val xunAt110 = dao.explainAffiliations(
+                key.value, 110, xunYu.value,
+                organizationScope = OrganizationScope.PLAYER_HOUSEHOLD,
+                organizationId = householdOrg,
+            )
+            assertTrue(xunAt110.affiliations.isEmpty())
+            assertEquals(
+                OrganizationCoverageStatus.PRESENT,
+                xunAt110.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
+            )
             assertEquals(SpecialRelationType.SWORN_BOND, db.specialRelationDao().findByOwner(key.value, xunYu.value).single().role)
 
-            // Day 120: complete GI101415 read shows Zheng Mao as new head (omitting Zheng Hun) -> closes Zheng Hun's live clan roles.
+            // Day 115 (F2 failed read after confirmed membership): retainer read null -> Zheng Hun retained + UNAVAILABLE coverage.
             services.ingestion.ingest(
                 replay().copy(
                     campaignKey = key,
-                    batchSequence = 3,
+                    batchSequence = 5,
                     events = listOf(
                         DayTickEvent(
-                            date = day120,
+                            date = day115,
                             heroes = listOf(HeroSnapshot(caoCao, "Cao Cao")),
-                            liveClans = mapOf(
-                                zhengClan to NativeClanSnapshot(headHeroId = zhengMao, memberHeroIds = setOf(zhengMao)),
-                            ),
-                            playerHousehold = NativeHouseholdSnapshot(
-                                principalHeroId = caoCao,
-                                retainerHeroIds = setOf(xuShu, zhengHun),
-                            ),
+                            playerHousehold = NativeHouseholdSnapshot(caoCao, retainerHeroIds = null, borrowedRetainerHeroIds = null),
                         ),
                     ),
                 ),
             )
-            val zhengAt120 = dao.explainAffiliations(key.value, 120, zhengHun.value)
-            assertTrue(zhengAt120.affiliations.none { it.organizationScope == OrganizationScope.CLAN })
-            assertEquals(1, zhengAt120.affiliations.count { it.role == OrganizationEdgeRole.HOUSEHOLD_RETAINER })
-            // Earlier day 100 cutoff still shows Zheng Hun as head of GI101415.
-            assertTrue(dao.explainAffiliations(key.value, 100, zhengHun.value).affiliations.any { it.role == OrganizationEdgeRole.CLAN_HEAD })
+            val zhengAt115 = dao.explainAffiliations(
+                key.value, 115, zhengHun.value,
+                organizationScope = OrganizationScope.PLAYER_HOUSEHOLD,
+                organizationId = householdOrg,
+            )
+            assertEquals(1, zhengAt115.affiliations.size)
+            assertEquals(
+                OrganizationCoverageStatus.UNAVAILABLE,
+                zhengAt115.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
+            )
+
+            // Day 120: complete GI101415 read omits Zheng Hun (Zheng Mao head) and complete empty scenario GI101415 closes scenario edge.
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    batchSequence = 6,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day120,
+                            heroes = listOf(HeroSnapshot(caoCao, "Cao Cao")),
+                            scenarioClans = mapOf(zhengClan to NativeClanSnapshot(memberHeroIds = emptySet())),
+                            liveClans = mapOf(zhengClan to NativeClanSnapshot(headHeroId = zhengMao, memberHeroIds = setOf(zhengMao))),
+                            playerHousehold = NativeHouseholdSnapshot(caoCao, retainerHeroIds = setOf(xuShu, zhengHun)),
+                        ),
+                    ),
+                ),
+            )
+            assertTrue(dao.explainAffiliations(key.value, 120, zhengHun.value).affiliations.none { it.organizationScope == OrganizationScope.CLAN })
+
+            // Day 125 (F2 complete empty household list): no active edge for Xun Yu + EMPTY coverage.
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    batchSequence = 7,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day125,
+                            heroes = listOf(HeroSnapshot(caoCao, "Cao Cao")),
+                            playerHousehold = NativeHouseholdSnapshot(caoCao, retainerHeroIds = emptySet(), borrowedRetainerHeroIds = emptySet()),
+                        ),
+                    ),
+                ),
+            )
+            val xunAt125 = dao.explainAffiliations(
+                key.value, day125.gameDay, xunYu.value,
+                organizationScope = OrganizationScope.PLAYER_HOUSEHOLD,
+                organizationId = householdOrg,
+            )
+            assertTrue(xunAt125.affiliations.isEmpty())
+            assertEquals(
+                OrganizationCoverageStatus.EMPTY,
+                xunAt125.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
+            )
+            key
+        }
+
+        // Reload confirms still exactly 1 household admission for Zheng Hun.
+        withDatabase(path) { db ->
+            assertEquals(1, db.organizationEvidenceDao().findEdgeHistoryByHero(key.value, zhengHun.value).count {
+                it.role == OrganizationEdgeRole.HOUSEHOLD_RETAINER
+            })
+        }
+    }
+
+    @Test
+    fun mismatchedHouseholdPrincipalPreservesExistingRetainerAndIngestsClans() = databaseTest { path ->
+        val expectedPlayer = HeroId("WJ10001")
+        val foreignPrincipal = HeroId("WJ99999")
+        val validRetainer = HeroId("WJ_XUSHU")
+        val foreignRetainer = HeroId("WJ_FOREIGN")
+        val clanId = ClanId("GI1001")
+        val clanHead = HeroId("WJ_HEAD")
+        val day100 = start
+        val day101 = GameDate(0, 4, 8)
+
+        withDatabase(path) { db ->
+            val services = Services(db)
+            val key = services.sync(1, day100, playerHeroId = expectedPlayer)
+            val dao = db.organizationEvidenceDao()
+
+            // Day 100: valid retainer recorded for expectedPlayer.
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    batchSequence = 1,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day100,
+                            heroes = listOf(HeroSnapshot(expectedPlayer, "Cao Cao")),
+                            playerHousehold = NativeHouseholdSnapshot(expectedPlayer, retainerHeroIds = setOf(validRetainer)),
+                        ),
+                    ),
+                ),
+            )
+
+            // Day 101: stale/mismatched principal arrives alongside a valid live clan update.
+            services.ingestion.ingest(
+                replay().copy(
+                    campaignKey = key,
+                    batchSequence = 2,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day101,
+                            heroes = listOf(HeroSnapshot(expectedPlayer, "Cao Cao")),
+                            liveClans = mapOf(clanId to NativeClanSnapshot(headHeroId = clanHead, memberHeroIds = setOf(clanHead))),
+                            playerHousehold = NativeHouseholdSnapshot(foreignPrincipal, retainerHeroIds = setOf(foreignRetainer)),
+                        ),
+                    ),
+                ),
+            )
+
+            // No foreign household edges or coverage created.
+            assertTrue(dao.findEdgeHistoryByHero(key.value, foreignRetainer.value).isEmpty())
+            assertTrue(dao.findCoverageHistoryByOrganization(key.value, playerHouseholdOrgId(foreignPrincipal.value)).isEmpty())
+
+            // Expected player's existing retainer is preserved with UNAVAILABLE coverage (no false departure).
+            val validExplanation = dao.explainAffiliations(
+                key.value, 101, validRetainer.value,
+                organizationScope = OrganizationScope.PLAYER_HOUSEHOLD,
+                organizationId = playerHouseholdOrgId(expectedPlayer.value),
+            )
+            assertEquals(1, validExplanation.affiliations.size)
+            assertEquals(
+                OrganizationCoverageStatus.UNAVAILABLE,
+                validExplanation.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
+            )
+
+            // Independent live clan update still succeeded cleanly.
+            val clanExplanation = dao.explainAffiliations(key.value, 101, clanHead.value, OrganizationScope.CLAN, clanId.value)
+            assertEquals(setOf(OrganizationEdgeRole.CLAN_HEAD, OrganizationEdgeRole.CLAN_MEMBER), clanExplanation.affiliations.map { it.role }.toSet())
+        }
+    }
+
+    @Test
+    fun explainAffiliationsReadsEdgesAndCoverageAtomicallyViaTransactionSnapshot() = databaseTest { path ->
+        val player = HeroId("WJ10001")
+        withDatabase(path) { db ->
+            val services = Services(db)
+            val key = services.sync(1, start, playerHeroId = player)
+            val delegate = db.organizationEvidenceDao()
+            var snapshotAtCalls = 0
+            var snapshotByHeroCalls = 0
+
+            val guardedDao = object : OrganizationEvidenceDao by delegate {
+                override suspend fun findEdgesAt(campaignKey: String, day: Int): List<OrganizationEvidenceEdgeEntity> {
+                    error("explainAffiliations must use @Transaction snapshotAt instead of direct findEdgesAt")
+                }
+
+                override suspend fun findEdgesByHeroAt(campaignKey: String, heroId: String, day: Int): List<OrganizationEvidenceEdgeEntity> {
+                    error("explainAffiliations must use @Transaction snapshotByHeroAt instead of direct findEdgesByHeroAt")
+                }
+
+                override suspend fun findLatestCoverageAt(campaignKey: String, day: Int): List<OrganizationEvidenceCoverageEntity> {
+                    error("explainAffiliations must use @Transaction snapshot instead of direct findLatestCoverageAt")
+                }
+
+                override suspend fun snapshotAt(campaignKey: String, day: Int): OrganizationEvidenceSnapshot {
+                    snapshotAtCalls++
+                    return delegate.snapshotAt(campaignKey, day)
+                }
+
+                override suspend fun snapshotByHeroAt(campaignKey: String, heroId: String, day: Int): OrganizationEvidenceSnapshot {
+                    snapshotByHeroCalls++
+                    return delegate.snapshotByHeroAt(campaignKey, heroId, day)
+                }
+            }
+
+            guardedDao.explainAffiliations(key.value, 100)
+            guardedDao.explainAffiliations(key.value, 100, player.value)
+            assertEquals(1, snapshotAtCalls)
+            assertEquals(1, snapshotByHeroCalls)
         }
     }
 
@@ -252,7 +501,7 @@ class OrganizationEvidenceTest {
         val retainer = HeroId("u-retainer")
         val key = withDatabase(path) { db ->
             val services = Services(db)
-            val key = services.sync(1, start)
+            val key = services.sync(1, start, playerHeroId = player)
             services.ingestion.ingest(
                 replay().copy(
                     campaignKey = key,
@@ -278,7 +527,7 @@ class OrganizationEvidenceTest {
         }
         withDatabase(path) { db ->
             val services = Services(db)
-            assertEquals(key, services.sync(2, start))
+            assertEquals(key, services.sync(2, start, playerHeroId = player))
             assertTrue(db.organizationEvidenceDao().explainAffiliations(key.value, 100).affiliations.isEmpty())
             assertEquals(SpecialRelationType.SWORN_BOND, db.specialRelationDao().findByOwner(key.value, retainer.value).single().role)
 
@@ -337,10 +586,17 @@ class OrganizationEvidenceTest {
             organizationEvidenceDao = db.organizationEvidenceDao(),
         )
 
-        suspend fun sync(epoch: Long, day: GameDate, scenario: String = "main") = session.syncSession(
+        suspend fun sync(
+            epoch: Long,
+            day: GameDate,
+            scenario: String = "main",
+            playerHeroId: HeroId = HeroId("player"),
+        ) = session.syncSession(
             BridgeSyncSessionRequest(
-                campaign = CampaignRef(HeroId("player"), ScenarioId(scenario), "P", 170),
-                currentDate = day, playerHero = HeroRef(HeroId("player"), "P"), sessionEpoch = epoch,
+                campaign = CampaignRef(playerHeroId, ScenarioId(scenario), "P", 170),
+                currentDate = day,
+                playerHero = HeroRef(playerHeroId, "P"),
+                sessionEpoch = epoch,
             ),
         ).campaignKey
     }

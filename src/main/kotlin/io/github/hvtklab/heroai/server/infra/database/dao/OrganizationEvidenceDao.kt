@@ -3,8 +3,15 @@ package io.github.hvtklab.heroai.server.infra.database.dao
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.Query
+import androidx.room3.Transaction
 import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceEdgeEntity
+
+/** Atomic cutoff snapshot of non-reverted organization edges and latest coverage. */
+data class OrganizationEvidenceSnapshot(
+    val edges: List<OrganizationEvidenceEdgeEntity>,
+    val coverage: List<OrganizationEvidenceCoverageEntity>,
+)
 
 @Dao
 interface OrganizationEvidenceDao {
@@ -88,6 +95,20 @@ interface OrganizationEvidenceDao {
             WHERE campaign_key = :campaignKey AND is_reverted = 0 AND observed_day > :day""",
     )
     suspend fun markCoverageRevertedAfter(campaignKey: String, day: Int)
+
+    @Transaction
+    suspend fun snapshotAt(campaignKey: String, day: Int): OrganizationEvidenceSnapshot =
+        OrganizationEvidenceSnapshot(
+            edges = findEdgesAt(campaignKey, day),
+            coverage = findLatestCoverageAt(campaignKey, day),
+        )
+
+    @Transaction
+    suspend fun snapshotByHeroAt(campaignKey: String, heroId: String, day: Int): OrganizationEvidenceSnapshot =
+        OrganizationEvidenceSnapshot(
+            edges = findEdgesByHeroAt(campaignKey, heroId, day),
+            coverage = findLatestCoverageAt(campaignKey, day),
+        )
 
     suspend fun markRevertedAfter(campaignKey: String, day: Int) {
         markEdgesRevertedAfter(campaignKey, day)

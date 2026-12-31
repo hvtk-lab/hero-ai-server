@@ -2,6 +2,7 @@ package io.github.hvtklab.heroai.server.domain.social
 
 import io.github.hvtklab.heroai.server.domain.social.model.DatedOrganizationAffiliation
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationAffiliationExplanation
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationSlotCoverage
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceCoverageEntity
@@ -19,12 +20,21 @@ object OrganizationAffiliationResolver {
         edges: List<OrganizationEvidenceEdgeEntity>,
         coverage: List<OrganizationEvidenceCoverageEntity> = emptyList(),
         heroId: String? = null,
+        organizationScope: OrganizationScope? = null,
+        organizationId: String? = null,
     ): OrganizationAffiliationExplanation {
+        require((organizationScope == null) == (organizationId == null)) {
+            "Provide both organizationScope and organizationId, or neither."
+        }
         val affiliations = edges
             .asSequence()
             .filter { it.campaignKey == campaignKey && !it.isReverted }
             .filter { it.observedDay <= cutoffDay && (it.endedDay == null || it.endedDay > cutoffDay) }
             .filter { heroId == null || it.heroId == heroId }
+            .filter {
+                organizationScope == null ||
+                    (it.organizationScope == organizationScope && it.organizationId == organizationId)
+            }
             .map {
                 DatedOrganizationAffiliation(
                     organizationScope = it.organizationScope,
@@ -51,11 +61,24 @@ object OrganizationAffiliationResolver {
             )
             .toList()
 
-        val relevantOrgs = if (heroId == null) null else affiliations.map { it.organizationId }.toSet()
+        val activeOrgKeys = if (heroId == null || organizationScope != null) {
+            null
+        } else {
+            affiliations.map { it.organizationScope to it.organizationId }.toSet()
+        }
+
         val slots = coverage
             .asSequence()
             .filter { it.campaignKey == campaignKey && !it.isReverted && it.observedDay <= cutoffDay }
-            .filter { relevantOrgs == null || it.organizationId in relevantOrgs }
+            .filter { row ->
+                when {
+                    organizationScope != null ->
+                        row.organizationScope == organizationScope && row.organizationId == organizationId
+                    activeOrgKeys != null ->
+                        (row.organizationScope to row.organizationId) in activeOrgKeys
+                    else -> true
+                }
+            }
             .map {
                 OrganizationSlotCoverage(
                     organizationScope = it.organizationScope,
@@ -87,15 +110,29 @@ object OrganizationAffiliationResolver {
     }
 }
 
-/** Loads non-reverted organization edges and latest coverage at [day] for one hero or the whole campaign. */
+/**
+ * Atomically loads non-reverted organization edges and latest coverage at [day] in a single Room `@Transaction`
+ * and resolves dated affiliations for the whole campaign, a single hero, or a specific `(organizationScope, organizationId)`.
+ */
 suspend fun OrganizationEvidenceDao.explainAffiliations(
     campaignKey: String,
     day: Int,
     heroId: String? = null,
-): OrganizationAffiliationExplanation = OrganizationAffiliationResolver.resolve(
-    campaignKey = campaignKey,
-    cutoffDay = day,
-    edges = if (heroId == null) findEdgesAt(campaignKey, day) else findEdgesByHeroAt(campaignKey, heroId, day),
-    coverage = findLatestCoverageAt(campaignKey, day),
-    heroId = heroId,
-)
+    organizationScope: OrganizationScope? = null,
+    organizationId: String? = null,
+): OrganizationAffiliationExplanation {
+    val snapshot = if (heroId == null) {
+        snapshotAt(campaignKey, day)
+    } else {
+        snapshotByHeroAt(campaignKey, heroId, day)
+    }
+    return OrganizationAffiliationResolver.resolve(
+        campaignKey = campaignKey,
+        cutoffDay = day,
+        edges = snapshot.edges,
+        coverage = snapshot.coverage,
+        heroId = heroId,
+        organizationScope = organizationScope,
+        organizationId = organizationId,
+    )
+}
