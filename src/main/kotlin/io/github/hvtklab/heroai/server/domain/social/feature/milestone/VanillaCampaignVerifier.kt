@@ -118,7 +118,6 @@ object VanillaCampaignVerifier {
 
         // 1. Loaded runtime anchor snapshots must INDEPENDENTLY satisfy every required link and role (R2).
         // Stored DB SCENARIO rows are checked only for contradictions and never manufacture proof.
-        val runtimeParentPairs = linkedSetOf<Pair<String, String>>() // child -> parent
         val runtimeFathersByChild = linkedMapOf<String, MutableSet<String>>()
         val runtimeMothersByChild = linkedMapOf<String, MutableSet<String>>()
         val runtimeSiblingPairs = linkedSetOf<Set<String>>()
@@ -135,17 +134,14 @@ object VanillaCampaignVerifier {
             }
             for (f in fathers) {
                 if (f.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
-                runtimeParentPairs += owner to f.value
                 runtimeFathersByChild.getOrPut(owner) { linkedSetOf() }.add(f.value)
             }
             for (m in mothers) {
                 if (m.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
-                runtimeParentPairs += owner to m.value
                 runtimeMothersByChild.getOrPut(owner) { linkedSetOf() }.add(m.value)
             }
             for (c in children) {
                 if (c.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
-                runtimeParentPairs += c.value to owner
             }
             for (s in siblings.keys) {
                 if (s.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
@@ -160,10 +156,10 @@ object VanillaCampaignVerifier {
         val caoRen = CuratedGenealogyCatalogue.CAO_REN_ID
         val caoChun = CuratedGenealogyCatalogue.CAO_CHUN_ID
 
-        if ((caoCao to caoSong) !in runtimeParentPairs) {
+        if (runtimeFathersByChild[caoCao] != setOf(caoSong)) {
             return VanillaVerificationResult(false, "missing_runtime_anchor_link:cao_cao_father")
         }
-        if ((caoDe to caoSong) !in runtimeParentPairs) {
+        if (runtimeFathersByChild[caoDe] != setOf(caoSong)) {
             return VanillaVerificationResult(false, "missing_runtime_anchor_link:cao_de_father")
         }
         if (setOf(caoCao, caoDe) !in runtimeSiblingPairs) {

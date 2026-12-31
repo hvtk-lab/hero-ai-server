@@ -771,6 +771,20 @@ class BridgeTimelineTest {
                 )
                 assertEquals(listOf(freshCmd.value), db.pendingChoiceDao().findActiveUnresolved(key.value).map { it.commandId })
                 assertNull(db.relationshipDao().findActivePair(key.value, "WJ10001", "WJ10036")?.specialRole)
+                val modified = profile.copy(heroCatalogueSha256 = "modified")
+                val next = GameDate(200, 3, 2)
+                ingestion.ingest(BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1, batchSequence = 4,
+                    events = listOf(DayTickEvent(next, showHeroes, scenarioProfile = modified),
+                        PlayerDecisionEvent(freshCmd, choiceIndex = 0, date = date)),
+                ))
+                // The earlier reply must not consume the future mismatch.
+                assertEquals(listOf(freshCmd.value), db.pendingChoiceDao().findActiveUnresolved(key.value).map { it.commandId })
+                ingestion.ingest(BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1, batchSequence = 5,
+                    events = listOf(PlayerDecisionEvent(freshCmd, choiceIndex = 0, date = next)),
+                ))
+                assertTrue(db.pendingChoiceDao().findActiveUnresolved(key.value).isEmpty())
             }
         } finally {
             dir.deleteRecursively()

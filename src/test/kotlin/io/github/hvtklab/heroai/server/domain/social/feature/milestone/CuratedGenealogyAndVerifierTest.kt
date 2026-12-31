@@ -273,6 +273,18 @@ class CuratedGenealogyAndVerifierTest {
             ).verified,
         )
 
+        val de = HeroId(CuratedGenealogyCatalogue.CAO_DE_ID)
+        val song = HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)
+        for (mother in listOf(emptySet(), setOf(song))) {
+            val loaded = profile.anchorFamilies!!.toMutableMap()
+            loaded[de] = loaded.getValue(de).copy(fathers = emptySet(), mothers = mother)
+            for (stored in listOf(emptyList(), anchors)) {
+                assertFalse(VanillaCampaignVerifier.verify(
+                    campaign, "S10102", 1, stored, scenarioProfile = verifiedCaoProfile(overrideAnchors = loaded),
+                ).verified, "A reverse child entry cannot prove a directed father slot")
+            }
+        }
+
         // Mod reusing S10102 and hero IDs but giving Cao Ren an alternate scenario father.
         val modified = anchors + edge(CuratedGenealogyCatalogue.CAO_REN_ID, "WJ99999", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS)
         val modResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, modified, scenarioProfile = profile)

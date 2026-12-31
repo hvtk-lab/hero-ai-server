@@ -137,7 +137,7 @@ class EventIngestionService(
         retainedProfiles.remove(campaignKey)
     }
 
-    /** Returns verified runtime scenario proof retained for [campaignKey], if any. */
+    /** Returns the last runtime observation for fresh verification retained for [campaignKey], if any. */
     internal fun retainedProfileFor(campaignKey: String): NativeScenarioProfileSnapshot? =
         retainedProfiles[campaignKey]?.profile
 
@@ -218,7 +218,8 @@ class EventIngestionService(
             val playerHeroId = HeroId(campaign.playerId)
             var latestRosterJson = session?.latestRosterJson
             var batchScenarioProfile: NativeScenarioProfileSnapshot? = null
-            var batchScenarioProfileSeen = false
+            var batchTickDay: Int? = null
+            val previousProfile = retainedProfiles[campaign.campaignKey]
 
             for (event in request.events) {
                 when (event) {
@@ -232,7 +233,7 @@ class EventIngestionService(
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
                         batchScenarioProfile = event.scenarioProfile
-                        batchScenarioProfileSeen = true
+                        batchTickDay = event.date.gameDay
                         val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
                         val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits, request.sessionEpoch)
                         campaign = outcome.campaign
@@ -243,10 +244,10 @@ class EventIngestionService(
                     is PlayerDecisionEvent -> {
                         event.date?.let { campaign = advanceTimeline(campaign, it) }
                         val replyDate = event.date ?: GameDate(campaign.lastSeenYear, campaign.lastSeenMonth, campaign.lastSeenDay)
-                        val profileForReply = if (batchScenarioProfileSeen) {
+                        val profileForReply = if (batchTickDay?.let { it <= replyDate.gameDay } == true) {
                             batchScenarioProfile
                         } else {
-                            retainedProfiles[campaign.campaignKey]
+                            previousProfile
                                 ?.takeIf { it.sessionEpoch == request.sessionEpoch && it.gameDay <= replyDate.gameDay }
                                 ?.profile
                         }
@@ -565,9 +566,9 @@ class EventIngestionService(
                 organizationEdges = orgSnap?.edges.orEmpty(),
                 organizationCoverage = orgSnap?.coverage.orEmpty(),
                 scenarioProfile = rawEvent.scenarioProfile,
-            ).also { prepared ->
+            ).also {
                 val incomingProfile = rawEvent.scenarioProfile
-                if (incomingProfile != null && prepared.verification?.verified == true) {
+                if (incomingProfile != null) {
                     retainedProfiles[key] = RetainedScenarioProfile(sessionEpoch, gameDay, incomingProfile)
                 } else {
                     retainedProfiles.remove(key)
@@ -863,7 +864,7 @@ class EventIngestionService(
             checkB.value in CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS
         if (touchesCaoAnchors &&
             campaign.scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS &&
-            familyEvidence?.verification?.verified != true &&
+            scenarioProfile == null &&
             (context is PendingChoiceContext.LoveRival || event.choiceIndex == 0)
         ) {
             log.info(
