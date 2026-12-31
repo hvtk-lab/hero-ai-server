@@ -47,6 +47,19 @@ class SocialDayTickCoordinatorTest {
     }
 
     @Test
+    fun pendingRepairFreezesBothDirectionsThroughCatchUp() {
+        val other = HeroId("other")
+        val target = HeroPair.of(npc, other)
+        val heroes = listOf(npc, other).map { HeroSnapshot(it, it.value, provinceId = ProvinceId("p")) }
+        val clock = SocialClock(date.gameDay - 7, date.inWholeMonths - 1, historicalSeeded = true)
+        val tick = coordinator.plan(DayTickEvent(date, heroes), clock, SocialSettings(socialIntervalDays = 3))
+        val bonds = mapOf(target to Relationship(target, metrics = RelationMetrics(favor = 900)))
+        val waiting = tick.process(player, bonds, emptySet(), emptyList(), pendingRepairs = setOf(target))
+        assertTrue(waiting.changes.isEmpty())
+        assertTrue(tick.process(player, bonds, emptySet(), emptyList()).changes.isNotEmpty())
+    }
+
+    @Test
     fun catchUpUsesPlannedIntervalAndReportsJournalBeforeCommandsAndFinalBonds() {
         val heroes = listOf(player, npc).map {
             HeroSnapshot(heroId = it, name = it.value, provinceId = ProvinceId("p"))

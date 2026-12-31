@@ -62,6 +62,7 @@ fun main(args: Array<String>) {
     )
     onCampaignReset = eventIngestionService::invalidateCampaign
     val commandQueueService = CommandQueueService(
+        specialRelations = database.specialRelationDao(), relationships = database.relationshipDao(),
         pendingCommandDao = database.pendingCommandDao(),
         transactionRunner = transactionRunner,
         bridgeSessionDao = database.bridgeSessionDao(),

@@ -198,7 +198,10 @@ internal object SpecialRelationReconciler {
             val observed = linkedMapOf<HeroId, SpecialRelationType>()
             for ((partnerId, role) in observedSpecial) {
                 if (partnerId != ownerId) {
-                    observed[partnerId] = normalizeUnmarriedNpcLover(ownerId, partnerId, role)
+                    // An explicit observed role must match the command and its stored completion rows.
+                    observed[partnerId] = if (role.toBondTypeOrNull() in social.mutableBonds?.get(partnerId).orEmpty()) {
+                        role
+                    } else normalizeUnmarriedNpcLover(ownerId, partnerId, role)
                 }
             }
             if (ownerId != playerHeroId && playerStageRole != null) {
@@ -209,6 +212,8 @@ internal object SpecialRelationReconciler {
             // 1. Reconcile all observed roles for this owner.
             for ((partnerId, role) in observed) {
                 if (!role.isBloodRelative && HeroPair.of(ownerId, partnerId) in pendingBondPairs) continue
+                if (role != SpecialRelationType.SPOUSE && !role.isBloodRelative &&
+                    HeroPair.of(ownerId, partnerId) in protectedKinshipPairs && !isPartnerDeceased(partnerId)) continue
                 val edgeRows = allByEdge[ownerId.value to partnerId.value].orEmpty()
                 val activeOnEdge = edgeRows.filter { it.status == SpecialRelationStatus.ACTIVE }
 
@@ -267,10 +272,9 @@ internal object SpecialRelationReconciler {
                 val pair = HeroPair.of(ownerId, partnerId)
                 if (pair in pendingBondPairs) continue
 
-                if (pair in protectedKinshipPairs) {
-                    // Pair is owned by kinship repair: close stale row with REVOKED_KINSHIP (no DIVORCED memory).
-                    endRow(active, SpecialRelationEndReason.REVOKED_KINSHIP)
-                } else if (isPartnerDeceased(partnerId)) {
+                if (active.role != SpecialRelationType.SPOUSE && pair in protectedKinshipPairs &&
+                    !isPartnerDeceased(partnerId)) continue
+                if (isPartnerDeceased(partnerId)) {
                     endRow(active, SpecialRelationEndReason.PARTNER_DIED)
                 } else if (active.source == SpecialRelationSource.NATIVE ||
                     ownerId == playerHeroId ||

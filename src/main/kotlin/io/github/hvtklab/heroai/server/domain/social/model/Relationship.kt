@@ -16,12 +16,13 @@ import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 data class DirectionalStance(
     val metrics: RelationMetrics = RelationMetrics(),
     val stage: RelationStage = RelationStage.NONE,
+    val capAtBestFriend: Boolean = false,
 ) {
     val total: Int
         get() = metrics.total
 
     val level: RelationLevel
-        get() = FriendshipStages.levelForPoints(total, stage)
+        get() = FriendshipStages.levelForPoints(total, stage, capAtBestFriend = capAtBestFriend)
 
     val isHostile: Boolean
         get() = level.tier < 0
@@ -81,7 +82,7 @@ data class Relationship(
 
     /** Discrete relationship level (`-6..7`) derived from [aToB] and [specialRole]. */
     val level: Int
-        get() = FriendshipStages.levelForPoints(aToB.total, aToB.stage, specialRole).tier
+        get() = FriendshipStages.levelForPoints(aToB.total, aToB.stage, specialRole, aToB.capAtBestFriend).tier
 
     val isHostile: Boolean
         get() = aToB.isHostile || bToA.isHostile
@@ -113,8 +114,8 @@ data class Relationship(
         val nextStageA = stage ?: aToB.stage
         val nextStageB = stage ?: bToA.stage
         return copy(
-            aToB = DirectionalStance(metrics = metrics, stage = nextStageA),
-            bToA = DirectionalStance(metrics = metrics, stage = nextStageB),
+            aToB = aToB.copy(metrics = metrics, stage = nextStageA),
+            bToA = bToA.copy(metrics = metrics, stage = nextStageB),
         )
     }
 }
@@ -179,13 +180,8 @@ internal object FriendshipStages {
     }
 
     /** Restored positive directional friendship tier for repaired/extended kin (caps at `BEST_FRIEND`). */
-    fun restoredFriendshipLevel(points: Int): RelationLevel? = when {
-        points >= DEEP_BOND_THRESHOLD -> RelationLevel.BEST_FRIEND
-        points >= CLOSE_FRIEND_THRESHOLD -> RelationLevel.GOOD_FRIEND
-        points >= FRIEND_THRESHOLD -> RelationLevel.FRIEND
-        points >= ACQUAINTANCE_THRESHOLD -> RelationLevel.ACQUAINTED
-        else -> null
-    }
+    fun restoredFriendshipLevel(points: Int): RelationLevel? =
+        levelForPoints(points, capAtBestFriend = true).takeIf { it.tier > 0 }
 
     /** Stateless baseline friendship stage from points alone (used when no prior stage/hero traits are supplied). */
     fun stageForPoints(points: Int, oppositeSex: Boolean = false): RelationStage = when {

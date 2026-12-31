@@ -80,6 +80,14 @@ class CommandAckQueueTest {
             val cmdSkip = RevokeRelationCommand(CommandId("rev-skip"), pair, BondType.LOVER)
             queue.enqueue(key, 100, listOf(cmdInc, cmdApp, cmdSkip))
 
+            val wrong = BondRepairResult(cmdInc.commandId, pair, BondRepairStatus.APPLIED,
+                restoredLevelAToB = RelationLevel.GOOD_FRIEND, restoredLevelBToA = RelationLevel.BEST_FRIEND)
+            for (results in listOf(emptyList(), listOf(wrong), listOf(wrong, wrong))) {
+                assertEquals(0, queue.ack(BridgeAckCommandsRequest(
+                    campaignKey = key, commandIds = listOf(cmdInc.commandId), appliedGameDay = 100,
+                    repairResults = results,
+                )))
+            }
             val acked = queue.ack(
                 BridgeAckCommandsRequest(
                     campaignKey = key,

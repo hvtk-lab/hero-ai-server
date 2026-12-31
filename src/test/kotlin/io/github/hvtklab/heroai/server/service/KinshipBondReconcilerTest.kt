@@ -1,6 +1,5 @@
 package io.github.hvtklab.heroai.server.service
 
-import io.github.hvtklab.heroai.contract.command.RevokeRelationCommand
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -88,6 +87,7 @@ class KinshipBondReconcilerTest {
                         caoRen to SpecialRelationType.SWORN_BOND,
                         caoDe to SpecialRelationType.BROTHER,
                     ),
+                    mutableBonds = mapOf(caoDe to setOf(BondType.SWORN_BOND)),
                 ),
             ),
             HeroSnapshot(
@@ -159,7 +159,7 @@ class KinshipBondReconcilerTest {
         assertEquals(750, updatedCousin.bToA.total)
         assertEquals(RelationStage.BEST_FRIEND, updatedCousin.aToB.stage)
         assertEquals(RelationStage.GOOD_FRIEND, updatedCousin.bToA.stage)
-        val cousinCmd = diff.commands.filterIsInstance<RevokeRelationCommand>().single { it.pair == cousinPair }
+        val cousinCmd = diff.commands.single { it.pair == cousinPair }
         assertEquals(BondType.SWORN_BOND, cousinCmd.relation)
         assertEquals(RelationLevel.BEST_FRIEND, cousinCmd.restoredLevelAToB)
         assertEquals(RelationLevel.GOOD_FRIEND, cousinCmd.restoredLevelBToA)
@@ -168,7 +168,7 @@ class KinshipBondReconcilerTest {
         val updatedSibling = diff.updatedRelationships.single { it.pair == siblingPair }
         assertEquals(SpecialRelationType.BROTHER, updatedSibling.specialRole)
         assertEquals(RelationStage.SAME_BLOOD, updatedSibling.aToB.stage)
-        val siblingCmd = diff.commands.filterIsInstance<RevokeRelationCommand>().single { it.pair == siblingPair }
+        val siblingCmd = diff.commands.single { it.pair == siblingPair }
         assertNull(siblingCmd.restoredLevelAToB)
         assertNull(siblingCmd.restoredLevelBToA)
 
@@ -231,19 +231,19 @@ class KinshipBondReconcilerTest {
                 ),
             ),
         )
-        // Blood role in specialRelations hides concurrent SWORN_BOND unless mutableBonds is scanned (R4).
+        // Only the graph identifies the father. Neither direction supplies a scalar role.
         val heroes = listOf(
             HeroSnapshot(
                 child, "Child", gender = HeroGender.MALE,
                 nativeSocial = NativeSocialSnapshot(
-                    specialRelations = mapOf(father to SpecialRelationType.FATHER),
+                    specialRelations = emptyMap(),
                     mutableBonds = mapOf(father to setOf(BondType.SWORN_BOND)),
                 ),
             ),
             HeroSnapshot(
                 father, "Father", gender = HeroGender.MALE,
                 nativeSocial = NativeSocialSnapshot(
-                    specialRelations = mapOf(child to SpecialRelationType.CHILD),
+                    specialRelations = emptyMap(),
                     mutableBonds = mapOf(child to setOf(BondType.SWORN_BOND)),
                 ),
             ),
@@ -269,9 +269,10 @@ class KinshipBondReconcilerTest {
         )
         val updated = diff.updatedRelationships.single()
         assertEquals(SpecialRelationType.FATHER, updated.specialRole)
+        assertEquals(SpecialRelationType.CHILD, diff.repairs.getValue(pair).reverse)
         assertEquals(RelationStage.SAME_BLOOD, updated.aToB.stage)
         assertEquals(RelationStage.SAME_BLOOD, updated.bToA.stage)
-        val cmd = diff.commands.filterIsInstance<RevokeRelationCommand>().single()
+        val cmd = diff.commands.single()
         assertNull(cmd.restoredLevelAToB)
         assertNull(cmd.restoredLevelBToA)
     }
@@ -315,11 +316,14 @@ class KinshipBondReconcilerTest {
             pendingBondPairs = emptySet(),
             nextCommandId = { CommandId("rev-ext") },
         )
-        val cmd = diff.commands.filterIsInstance<RevokeRelationCommand>().single()
+        val cmd = diff.commands.single()
         // 1500 caps at BEST_FRIEND (never BONDED); 750 maps to GOOD_FRIEND; totals preserved.
         assertEquals(RelationLevel.BEST_FRIEND, cmd.restoredLevelAToB)
         assertEquals(RelationLevel.GOOD_FRIEND, cmd.restoredLevelBToA)
         val updated = diff.updatedRelationships.single()
+        assertEquals(RelationLevel.BEST_FRIEND, updated.aToB.level)
+        assertEquals(4, updated.level)
+        assertEquals(RelationLevel.GOOD_FRIEND, updated.bToA.level)
         assertEquals(1500, updated.aToB.total)
         assertEquals(750, updated.bToA.total)
 
@@ -347,6 +351,17 @@ class KinshipBondReconcilerTest {
         assertEquals(listOf(21L), staleDiff.endings.map { it.id })
         assertEquals(SpecialRelationEndReason.REVOKED_KINSHIP, staleDiff.endings.single().endReason)
         assertTrue(staleDiff.commands.isEmpty())
+    }
+
+    @Test
+    fun friendshipBoundaryPreservesScoresAndUnrelatedLevels() {
+        for (points in listOf(-50, 0, 99, 100, 299, 300, 599, 600, 999, 1000, 1299, 1300, 1301)) {
+            val ordinary = DirectionalStance(RelationMetrics(favor = points))
+            val repaired = ordinary.copy(capAtBestFriend = true)
+            assertEquals(minOf(4, ordinary.level.tier), repaired.level.tier)
+            assertEquals(points, repaired.total)
+            if (points >= 1300) assertEquals(RelationLevel.BONDED, ordinary.level)
+        }
     }
 
     @Test
@@ -405,9 +420,41 @@ class KinshipBondReconcilerTest {
                 FamilyEvidenceCoverageEntity(campaignKey = campaign, ownerId = b.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN, status = FamilyCoverageStatus.EMPTY, observedDay = 100),
             ),
         )
-        val repairedLover = KinshipBondReconciler.reconcile(player, 100, loverHeroes, loverRel, loverRow, absentChild, emptySet(), nextCommandId = { CommandId("c-lover") })
+        val sharedRoles = loverHeroes.map { h ->
+            val other = if (h.heroId == a) b else a
+            h.copy(nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(other to setOf(BondType.LOVER, BondType.SWORN_BOND))))
+        }
+        val oath = loverRow.single().copy(id = 31, role = SpecialRelationType.SWORN_BOND)
+        for (rows in listOf(loverRow + oath, listOf(oath) + loverRow)) {
+            val mixed = KinshipBondReconciler.reconcile(player, 100, sharedRoles, loverRel, rows, withChild,
+                emptySet(), nextCommandId = { CommandId("only-oath") })
+            assertEquals(listOf(31L), mixed.endings.map { it.id })
+            val cmd = mixed.commands.single()
+            assertEquals(BondType.SWORN_BOND, cmd.relation)
+            assertNull(cmd.restoredLevelAToB)
+            assertTrue(mixed.updatedRelationships.isEmpty())
+        }
+        val partial = listOf(swornHeroes.first().copy(nativeSocial = NativeSocialSnapshot(mutableBonds = emptyMap())),
+            swornHeroes.last().copy(nativeSocial = null))
+        assertTrue(KinshipBondReconciler.reconcile(player, 100, partial, emptyMap(), listOf(oath), withChild,
+            emptySet(), nextCommandId = { error("incomplete absence") }).isEmpty)
+        val old = PreparedFamilyEvidence.prepare(
+            campaign, 100, baseSiblingEdges, coverage = listOf(a, b).map {
+                FamilyEvidenceCoverageEntity(campaignKey = campaign, ownerId = it.value,
+                    source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN,
+                    status = FamilyCoverageStatus.EMPTY, observedDay = 1)
+            },
+        )
+        assertEquals("UNKNOWN", old.sharedChildStatus(a.value, b.value).name)
+        // Old coverage transitions alone are insufficient if today's live lists are missing.
+        assertTrue(KinshipBondReconciler.reconcile(player, 101, loverHeroes, loverRel, loverRow, absentChild,
+            emptySet(), nextCommandId = { error("stale evidence") }).isEmpty)
+        val complete = loverHeroes.map { it.copy(nativeSocial = it.nativeSocial!!.copy(
+            liveFamily = NativeFamilySnapshot(children = emptySet()),
+        )) }
+        val repairedLover = KinshipBondReconciler.reconcile(player, 100, complete, loverRel, loverRow, old, emptySet(), nextCommandId = { CommandId("c-lover") })
         assertEquals(1, repairedLover.commands.size)
-        assertEquals(BondType.LOVER, (repairedLover.commands.single() as RevokeRelationCommand).relation)
+        assertEquals(BondType.LOVER, repairedLover.commands.single().relation)
 
         val spouseHeroes = listOf(
             HeroSnapshot(a, "A", gender = HeroGender.MALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(b to setOf(BondType.SPOUSE)))),

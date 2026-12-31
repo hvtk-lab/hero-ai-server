@@ -290,7 +290,11 @@ object FamilyKinshipResolver {
          * (never filtered to the active roster). Returns `UNKNOWN` if either parent lacks confirmed
          * `CHILDREN` slot coverage or has a quarantined claim touching a shared candidate child.
          */
-        fun sharedChildStatus(heroAId: String, heroBId: String): SharedChildResult {
+        fun sharedChildStatus(
+            heroAId: String,
+            heroBId: String,
+            liveListsReadNow: Boolean = false,
+        ): SharedChildResult {
             val cleanA = childrenOf(heroAId)
             val cleanB = childrenOf(heroBId)
             val shared = cleanA intersect cleanB
@@ -311,6 +315,8 @@ object FamilyKinshipResolver {
                     .filter { it.source == FamilyEvidenceSource.LIVE && it.slot == FamilyEvidenceSlot.CHILDREN }
                 if (liveChildrenCov.isEmpty()) return false
                 val latest = liveChildrenCov.maxByOrNull { it.observedDay } ?: return false
+                // Persistence records changes of coverage. A repeated live read can confirm an older transition.
+                if (!liveListsReadNow && latest.observedDay != cutoffDay) return false
                 return latest.status == FamilyCoverageStatus.PRESENT || latest.status == FamilyCoverageStatus.EMPTY
             }
 

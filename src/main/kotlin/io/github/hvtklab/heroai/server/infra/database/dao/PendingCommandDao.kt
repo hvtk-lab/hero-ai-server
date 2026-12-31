@@ -7,6 +7,13 @@ import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntit
 
 @Dao
 interface PendingCommandDao {
+    @Query("UPDATE pending_commands SET payload_json = :payload WHERE id = :id AND campaign_key = :key AND is_reverted = 0")
+    suspend fun recordRefusal(key: String, id: Long, payload: String)
+
+    @Query("SELECT * FROM pending_commands WHERE campaign_key = :key AND acked = 1 AND is_reverted = 0 " +
+        "AND payload_json LIKE '%_refused%'")
+    suspend fun refusedRepairs(key: String): List<PendingCommandEntity>
+
     @Insert
     suspend fun insertAll(commands: List<PendingCommandEntity>)
 

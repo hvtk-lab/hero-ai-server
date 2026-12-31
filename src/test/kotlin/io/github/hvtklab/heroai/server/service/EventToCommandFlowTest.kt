@@ -25,6 +25,7 @@ import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
@@ -670,7 +671,19 @@ class EventToCommandFlowTest {
     }
 
     @Test
-    fun t01_t02_t03_firstImportWithSwornSiblingsProducesSingleRevokedKinshipWithoutDivorce() = runTest {
+    fun t01_t02_t03_firstImportWithSwornSiblingsProducesSingleRevokedKinshipWithoutDivorce() =
+        checkKinshipRepair(BondRepairStatus.APPLIED)
+
+    @Test
+    fun refusedRepairLeavesRowsActiveAndDoesNotLoop() = checkKinshipRepair(BondRepairStatus.SKIPPED_PROTECTED)
+
+    @Test
+    fun newKinshipProofAndCompleteAbsenceCloseLocallyWithoutDivorce() = checkKinshipRepair(null)
+
+    @Test
+    fun legacyCaptureCannotAuthorizeRemoval() = checkKinshipRepair(BondRepairStatus.APPLIED, legacy = true)
+
+    private fun checkKinshipRepair(outcome: BondRepairStatus?, legacy: Boolean = false) = runTest {
         val tempDir = Files.createTempDirectory("hero-ai-r1-e2e").toFile()
         val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
         try {
@@ -695,7 +708,10 @@ class EventToCommandFlowTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 nextCommandId = { CommandId("c-${++seq}") },
             )
-            val queue = CommandQueueService(db.pendingCommandDao(), tx, db.bridgeSessionDao(), db.campaignDao())
+            val queue = CommandQueueService(
+                db.pendingCommandDao(), tx, db.bridgeSessionDao(), db.campaignDao(),
+                specialRelations = db.specialRelationDao(), relationships = db.relationshipDao(),
+            )
             val player = HeroId("player")
             val sibA = HeroId("sib_a")
             val sibB = HeroId("sib_b")
@@ -719,7 +735,7 @@ class EventToCommandFlowTest {
                     ),
                 ),
                 HeroSnapshot(
-                    sibB, "Sib B", gender = HeroGender.MALE,
+                    sibB, "Sib B", gender = HeroGender.FEMALE,
                     historicalAffinity = mapOf(sibA to 6),
                     nativeSocial = NativeSocialSnapshot(
                         specialRelations = mapOf(sibA to SpecialRelationType.SWORN_BOND),
@@ -728,45 +744,82 @@ class EventToCommandFlowTest {
                     ),
                 ),
             )
-            // Tick 1: first import + seed + reconcile -> exactly 1 RevokeRelationCommand, both rows REVOKED_KINSHIP.
-            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(DayTickEvent(day1, swornRoster)), sessionEpoch = 1, batchSequence = 1))
-            // Tick 2 before ack: no duplicate command.
-            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(DayTickEvent(day2, swornRoster)), sessionEpoch = 1, batchSequence = 2))
-
-            val revokes = queue.poll(key, sessionEpoch = 1).commands.filterIsInstance<RevokeRelationCommand>()
-            assertEquals(1, revokes.size)
-            val rowsAfterTick2 = db.specialRelationDao().findAllByCampaign(key.value)
-            assertTrue(rowsAfterTick2.isNotEmpty())
-            assertTrue(rowsAfterTick2.all { it.status == SpecialRelationStatus.ENDED && it.endReason == SpecialRelationEndReason.REVOKED_KINSHIP })
-            assertTrue(rowsAfterTick2.none { it.endReason == SpecialRelationEndReason.DIVORCED })
-
-            val sibPair = HeroPair.of(sibA, sibB)
-            val relAfterTick2 = db.relationshipDao().findActivePair(key.value, sibPair.heroA.value, sibPair.heroB.value)!!
-            assertEquals(SpecialRelationType.BROTHER, relAfterTick2.specialRole)
-            assertEquals(RelationStage.SAME_BLOOD, relAfterTick2.stageAToB)
-            assertEquals(RelationStage.SAME_BLOOD, relAfterTick2.stageBToA)
-
-            // Ack the command with APPLIED, then deliver clean snapshot (mutableBonds empty).
-            queue.ack(
-                BridgeAckCommandsRequest(
-                    campaignKey = key,
-                    commandIds = listOf(revokes.single().commandId),
-                    sessionEpoch = 1,
-                    appliedGameDay = day2.gameDay,
-                    repairResults = listOf(BondRepairResult(revokes.single().commandId, sibPair, BondRepairStatus.APPLIED)),
-                ),
-            )
-            val cleanRoster = swornRoster.map { h ->
-                if (h.heroId == sibA || h.heroId == sibB) {
-                    h.copy(nativeSocial = h.nativeSocial!!.copy(specialRelations = emptyMap(), mutableBonds = emptyMap()))
-                } else h
+            val clean = swornRoster.map { hero ->
+                hero.copy(nativeSocial = hero.nativeSocial?.copy(specialRelations = emptyMap(), mutableBonds = emptyMap()))
             }
-            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(DayTickEvent(day3, cleanRoster)), sessionEpoch = 1, batchSequence = 3))
-
-            // Still zero DIVORCED rows/memories and zero second command!
-            assertTrue(queue.poll(key, sessionEpoch = 1).commands.none { it is RevokeRelationCommand })
-            val finalRows = db.specialRelationDao().findAllByCampaign(key.value)
-            assertTrue(finalRows.none { it.endReason == SpecialRelationEndReason.DIVORCED })
+            suspend fun tick(date: GameDate, batch: Long, roster: List<HeroSnapshot>) {
+                ingestion.ingest(BridgeSendEventsRequest(
+                    campaignKey = key, events = listOf(DayTickEvent(date, roster, repairSnapshotId = if (legacy) null else "capture-$batch")), sessionEpoch = 1, batchSequence = batch,
+                ))
+            }
+            val first = if (outcome == null) swornRoster.map { h ->
+                h.copy(nativeSocial = h.nativeSocial?.copy(liveFamily = null))
+            } else swornRoster
+            tick(day1, 1, first)
+            tick(day2, 2, if (outcome == null) clean else swornRoster)
+            val pair = HeroPair.of(sibA, sibB)
+            suspend fun pending() = queue.poll(key, sessionEpoch = 1).commands.filterIsInstance<RevokeRelationCommand>()
+            suspend fun oathRows() = db.specialRelationDao().findAllByCampaign(key.value)
+                .filter { it.role == SpecialRelationType.SWORN_BOND }
+            if (legacy) {
+                assertTrue(pending().isEmpty())
+                assertTrue(oathRows().all { it.status == SpecialRelationStatus.ACTIVE })
+                return@runTest
+            }
+            if (outcome != null) {
+                val command = pending().single()
+                assertEquals("capture-1", command.repairSnapshotId)
+                suspend fun ack(proof: BondRepairResult?) = queue.ack(BridgeAckCommandsRequest(
+                    campaignKey = key, commandIds = listOf(command.commandId), sessionEpoch = 1,
+                    appliedGameDay = day2.gameDay, repairResults = listOfNotNull(proof),
+                ))
+                val result = BondRepairResult(command.commandId, pair, outcome)
+                assertEquals(0, ack(null))
+                assertEquals(0, ack(result.copy(pair = HeroPair.of(player, sibB))))
+                assertEquals(0, ack(result.copy(status = BondRepairStatus.INCOMPLETE)))
+                assertEquals(0, ack(result.copy(status = BondRepairStatus.APPLIED, restoredLevelAToB = RelationLevel.FRIEND)))
+                assertEquals(1, pending().size)
+                assertEquals(2, oathRows().size)
+                assertTrue(oathRows().all { it.status == SpecialRelationStatus.ACTIVE })
+                assertEquals(1, ack(result))
+                assertEquals(0, ack(result))
+            }
+            tick(day3, 3, if (outcome == BondRepairStatus.SKIPPED_PROTECTED) swornRoster else clean)
+            assertTrue(pending().isEmpty())
+            assertEquals(2, oathRows().size)
+            if (outcome == BondRepairStatus.SKIPPED_PROTECTED) {
+                assertTrue(oathRows().all { it.status == SpecialRelationStatus.ACTIVE && it.endReason == null })
+            } else {
+                assertTrue(oathRows().all { it.endReason == SpecialRelationEndReason.REVOKED_KINSHIP })
+                val overview = SocialOverviewService(
+                    session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
+                    specialRelationDao = db.specialRelationDao(), familyEvidenceDao = db.familyEvidenceDao(),
+                )
+                val fromA = overview.journal(key.value, 1L, sibA).relationships.single()
+                val fromB = overview.journal(key.value, 1L, sibB).relationships.single()
+                assertEquals(SpecialRelationType.SISTER, fromA.specialRole)
+                assertEquals(SpecialRelationType.BROTHER, fromB.specialRole)
+                assertEquals(RelationStage.SAME_BLOOD, fromA.relationStage)
+                assertEquals(RelationStage.SAME_BLOOD, fromB.relationStage)
+                if (outcome == BondRepairStatus.APPLIED) {
+                    session.syncSession(BridgeSyncSessionRequest(
+                        campaign = camp, currentDate = day1, playerHero = HeroRef(player, "Player"), sessionEpoch = 2,
+                    ))
+                    assertTrue(oathRows().all { it.status == SpecialRelationStatus.ACTIVE && it.endReason == null })
+                    val reopened = queue.poll(key, sessionEpoch = 2).commands.filterIsInstance<RevokeRelationCommand>().single()
+                    assertEquals("capture-1", reopened.repairSnapshotId)
+                    val restarted = CommandQueueService(
+                        db.pendingCommandDao(), tx, db.bridgeSessionDao(), db.campaignDao(),
+                        specialRelations = db.specialRelationDao(), relationships = db.relationshipDao(),
+                    )
+                    assertEquals(1, restarted.ack(BridgeAckCommandsRequest(
+                        campaignKey = key, sessionEpoch = 2, commandIds = listOf(reopened.commandId),
+                        appliedGameDay = day1.gameDay,
+                        repairResults = listOf(BondRepairResult(reopened.commandId, pair, BondRepairStatus.SUPERSEDED)),
+                    )))
+                    assertTrue(oathRows().all { it.status == SpecialRelationStatus.ACTIVE })
+                }
+            }
             assertTrue(db.memoryDao().findRecentSocial(key.value, 50).none { it.reasonDetailsJson?.contains("DIVORCED") == true })
         } finally {
             db.close()

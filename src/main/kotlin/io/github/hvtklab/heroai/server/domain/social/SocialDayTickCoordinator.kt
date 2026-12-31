@@ -78,6 +78,7 @@ internal class SocialDayTickCoordinator(
             severedPairs: Set<HeroPair> = emptySet(),
             familyEvidence: PreparedFamilyEvidence? = null,
             alreadySeeded: Boolean = false,
+            pendingRepairs: Set<HeroPair> = emptySet(),
         ): SocialDayDiff {
             val bonds = existing.toMutableMap()
             val changes = mutableListOf<SocialChange>()
@@ -101,6 +102,7 @@ internal class SocialDayTickCoordinator(
             for (step in scheduled) {
                 for (visit in rounds.process(event, bonds, player, step)) {
                     val pair = visit.updated.pair
+                    if (pair in pendingRepairs) continue
                     bonds[pair] = visit.updated
                     touched += pair
                     val memory = MajorEventMemory(
@@ -116,7 +118,11 @@ internal class SocialDayTickCoordinator(
                 }
             }
             if (touched.isNotEmpty()) changes += SocialChange.Bonds(touched.map(bonds::getValue))
-            if (monthly) processMonth(player, bonds, activeChoices, markedCrushes, severedPairs, familyEvidence, changes)
+            if (monthly) {
+                // Freeze both directions until the result arrives, including decay and monthly milestones.
+                pendingRepairs.forEach(bonds::remove)
+                processMonth(player, bonds, activeChoices, markedCrushes, severedPairs + pendingRepairs, familyEvidence, changes)
+            }
             return SocialDayDiff(
                 changes = changes,
                 nextSocialGameDay = scheduled.lastOrNull() ?: clock.lastSocialGameDay,

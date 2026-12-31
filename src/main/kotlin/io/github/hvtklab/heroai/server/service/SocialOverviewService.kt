@@ -262,7 +262,10 @@ class SocialOverviewService(
     ): SocialRelationshipDto {
         val useBToA = viewerHeroId != null && viewerHeroId == heroBId
         val partnerId = if (useBToA) heroAId else heroBId
-        val resolvedRole = if (viewerHeroId != null) directedRoles[partnerId] ?: specialRole else specialRole
+        val resolvedRole = if (viewerHeroId != null) {
+            // A canonical blood label describes B from A. Never mirror it onto A.
+            directedRoles[partnerId] ?: specialRole?.takeUnless { useBToA && it.isBloodRelative }
+        } else specialRole
         val selectedMetrics = if (useBToA) {
             RelationMetrics(favorBToA, respectBToA, gratitudeBToA, approvalBToA)
         } else {

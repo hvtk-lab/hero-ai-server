@@ -6,7 +6,6 @@ import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
-import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.seeding.deriveSpecialRole
 import io.github.hvtklab.heroai.server.logging.DiagLog
@@ -189,7 +188,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             )
         }
         nativePlayer.level.level?.let { nativeLevel ->
-            val dbLevel = FriendshipStages.pointsToLevel(current.metrics.total, current.aToB.stage, current.specialRole)
+            val dbLevel = current.level
             if (dbLevel != nativeLevel.tier) {
                 playerLevelDiffs++
                 detail(

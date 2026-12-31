@@ -251,7 +251,7 @@ object NativeSocialRules {
 
         var sincereApplied = false
         if (stageResult.promoted && "sincere" in ownerTraits) {
-            val postPromoLevel = FriendshipStages.levelForPoints(workingMetrics.total, stageResult.stage, specialRole)
+            val postPromoLevel = FriendshipStages.levelForPoints(workingMetrics.total, stageResult.stage, specialRole, stance.capAtBestFriend)
             val postPromoCap = favorCap(postPromoLevel, specialRole)
             val boostedFavor = clampPositiveMetric(
                 current = workingMetrics.favor,
@@ -265,7 +265,7 @@ object NativeSocialRules {
             }
         }
 
-        val updated = DirectionalStance(
+        val updated = stance.copy(
             metrics = workingMetrics,
             stage = stageResult.stage,
         )
