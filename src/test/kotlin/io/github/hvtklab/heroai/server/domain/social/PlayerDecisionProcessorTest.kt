@@ -2,17 +2,22 @@ package io.github.hvtklab.heroai.server.domain.social
 
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
+import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.PlayerDecisionResult
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.RivalContestMode
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -170,5 +175,50 @@ class PlayerDecisionProcessorTest {
             monthIndex = 2000,
         )
         assertEquals(SpecialRelationType.SPOUSE, acceptedSecondSpouse.updatedRelationships.single().specialRole)
+    }
+
+    @Test
+    fun replyRechecksCurrentEvidenceAndAllowsOnlyFreshOfferAfterClearance() {
+        val processor = PlayerDecisionProcessor(random = Random(1), nextCommandId = { CommandId("cmd-ok") })
+        val player = HeroId("player")
+        val npc = HeroId("npc")
+        val pair = HeroPair.of(player, npc)
+        val ctx = PendingChoiceContext.Proposal(CommandId("cmd-offer-1"), ProposalKind.MARRY, npc, "NPC", effectivePoints = 1200, totalCompat = 24)
+        val rels = mapOf(pair to Relationship(pair, metrics = RelationMetrics(favor = 1200)))
+
+        val directBloodWithdrawn = processor.process(
+            context = ctx,
+            choiceIndex = 0,
+            playerHeroId = player,
+            relationships = rels,
+            gameDay = 101,
+            monthIndex = 200,
+            directBloodRelative = true,
+        )
+        assertTrue(directBloodWithdrawn.withdrawn)
+        assertTrue(directBloodWithdrawn.commands.isEmpty())
+
+        val clearedEvidence = PreparedFamilyEvidence.prepare(
+            "c", 102,
+            listOf(
+                FamilyEvidenceEdgeEntity(
+                    campaignKey = "c", ownerId = player.value, targetId = "p1",
+                    source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS,
+                    role = FamilyEdgeRole.FATHER, observedDay = 101, endedDay = 102,
+                ),
+            ),
+        )
+        val freshCtx = ctx.copy(commandId = CommandId("cmd-offer-2"))
+        val accepted = processor.process(
+            context = freshCtx,
+            choiceIndex = 0,
+            playerHeroId = player,
+            relationships = rels,
+            gameDay = 102,
+            monthIndex = 200,
+            familyEvidence = clearedEvidence,
+        )
+        assertEquals(false, accepted.withdrawn)
+        assertEquals(SpecialRelationType.SPOUSE, accepted.updatedRelationships.single().specialRole)
     }
 }

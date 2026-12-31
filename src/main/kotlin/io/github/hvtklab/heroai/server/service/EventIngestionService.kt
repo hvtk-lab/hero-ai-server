@@ -30,8 +30,10 @@ import io.github.hvtklab.heroai.server.domain.social.feature.friendship.Friendsh
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
+import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
@@ -356,7 +358,7 @@ class EventIngestionService(
                 null
             }
         }
-        val activeChoices = if (tick.needsChoices && pendingChoiceDao != null) {
+        val loadedActiveChoices = if (pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
         } else emptyList()
         val markedCrushes = if ((tick.needsChoices || tick.hasRoster) && playerCrushDao != null) {
@@ -497,7 +499,7 @@ class EventIngestionService(
             markedCrushes
         }
 
-        val familyEvidence = if (tick.needsChoices && familyEvidenceDao != null) {
+        val familyEvidence = if (familyEvidenceDao != null && (tick.needsChoices || loadedActiveChoices.isNotEmpty())) {
             val snap = familyEvidenceDao.snapshotAt(key, gameDay)
             val orgSnap = organizationEvidenceDao?.snapshotAt(key, gameDay)
             PreparedFamilyEvidence.prepare(
@@ -511,6 +513,59 @@ class EventIngestionService(
             )
         } else {
             null
+        }
+
+        // Withdraw any open proposal or love-rival offer affected by current evidence, even between monthly runs.
+        val activeChoices = if (loadedActiveChoices.isNotEmpty() && pendingChoiceDao != null) {
+            val specialRowsForWithdrawal = if (tick.hasRoster && specialRelationDao != null) {
+                val endedIds = specialDiff.endings.mapTo(hashSetOf()) { it.id }
+                existingSpecialRows.filter { !it.isReverted && it.id !in endedIds } + specialDiff.inserts
+            } else {
+                specialRelationDao?.findAllByCampaign(key)?.filter { !it.isReverted && it.endedDay == null }.orEmpty()
+            }
+            val heroById = rawEvent.heroes.associateBy { it.heroId }
+            val remaining = mutableListOf<PendingChoiceContext>()
+            for (choice in loadedActiveChoices) {
+                val (a, b, action) = when (choice) {
+                    is PendingChoiceContext.Proposal -> Triple(playerHeroId, choice.npcId, choice.kind)
+                    is PendingChoiceContext.LoveRival -> Triple(
+                        choice.suitorId,
+                        choice.crushId,
+                        if (choice.isMarriage) ProposalKind.MARRY else ProposalKind.CONFESS,
+                    )
+                }
+                val pair = HeroPair.of(a, b)
+                val directBlood = workingExisting[pair]?.specialRole?.isBloodRelative == true ||
+                    heroById[a]?.nativeSocial?.specialRelations?.get(b)?.isBloodRelative == true ||
+                    heroById[b]?.nativeSocial?.specialRelations?.get(a)?.isBloodRelative == true ||
+                    specialRowsForWithdrawal.any { row ->
+                        row.role.isBloodRelative &&
+                            ((row.ownerId == a.value && row.partnerId == b.value) ||
+                                (row.ownerId == b.value && row.partnerId == a.value))
+                    }
+                val check = ProposalEligibility.checkByIds(a, b, action, directBlood, familyEvidence)
+                if (!check.isAllowed) {
+                    pendingChoiceDao.markResolved(key, choice.commandId.value, gameDay)
+                    pendingCommandDao.markAcked(key, listOf(choice.commandId.value), gameDay)
+                    audits.add(
+                        DiagLog.line(
+                            "proposal_withdrawn",
+                            "route" to "day_tick",
+                            "commandId" to choice.commandId.value,
+                            "kind" to action.name,
+                            "decision" to check.decision.name,
+                            "reason" to check.reason,
+                            "sources" to check.sources.joinToString(",") { it.name },
+                            "gameDay" to gameDay,
+                        ),
+                    )
+                } else {
+                    remaining += choice
+                }
+            }
+            remaining
+        } else {
+            loadedActiveChoices
         }
 
         val diff = tick.process(
@@ -669,6 +724,34 @@ class EventIngestionService(
             ?.latestRosterJson
             ?.let { ContractJson.decodeFromString<Map<String, String>>(it).keys.mapTo(hashSetOf(), ::HeroId) }
 
+        val familyEvidence = if (familyEvidenceDao != null) {
+            val snap = familyEvidenceDao.snapshotAt(campaign.campaignKey, gameDay)
+            val orgSnap = organizationEvidenceDao?.snapshotAt(campaign.campaignKey, gameDay)
+            PreparedFamilyEvidence.prepare(
+                campaignKey = campaign.campaignKey,
+                cutoffDay = gameDay,
+                edges = snap.edges,
+                coverage = snap.coverage,
+                scenarioId = campaign.scenarioId,
+                organizationEdges = orgSnap?.edges.orEmpty(),
+                organizationCoverage = orgSnap?.coverage.orEmpty(),
+            )
+        } else {
+            null
+        }
+        val (checkA, checkB) = when (context) {
+            is PendingChoiceContext.Proposal -> playerHeroId to context.npcId
+            is PendingChoiceContext.LoveRival -> context.suitorId to context.crushId
+        }
+        val directBlood = relationships[HeroPair.of(checkA, checkB)]?.specialRole?.isBloodRelative == true ||
+            specialRelationDao?.findAllByCampaign(campaign.campaignKey)?.any { row ->
+                !row.isReverted &&
+                    row.endedDay == null &&
+                    row.role.isBloodRelative &&
+                    ((row.ownerId == checkA.value && row.partnerId == checkB.value) ||
+                        (row.ownerId == checkB.value && row.partnerId == checkA.value))
+            } == true
+
         val decisionProcessor = socialSettingsStore?.current()?.let(playerDecisionProcessor::withSettings) ?: playerDecisionProcessor
         val result = decisionProcessor.process(
             context = context,
@@ -678,6 +761,8 @@ class EventIngestionService(
             gameDay = gameDay,
             monthIndex = monthIndex,
             liveHeroIds = liveHeroIds,
+            familyEvidence = familyEvidence,
+            directBloodRelative = directBlood,
         )
         if (!result.resolved) {
             log.warn(
@@ -687,6 +772,20 @@ class EventIngestionService(
                     "campaignKey" to campaign.campaignKey,
                     "commandId" to event.commandId.value,
                     "choiceIndex" to event.choiceIndex,
+                ),
+            )
+            return 0
+        }
+        if (result.withdrawn) {
+            dao.markResolved(campaign.campaignKey, event.commandId.value, gameDay)
+            pendingCommandDao.markAcked(campaign.campaignKey, listOf(event.commandId.value), gameDay)
+            log.info(
+                DiagLog.line(
+                    "player_decision_withdrawn",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "choiceIndex" to event.choiceIndex,
+                    "gameDay" to gameDay,
                 ),
             )
             return 0

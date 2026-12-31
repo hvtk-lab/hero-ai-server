@@ -177,4 +177,5 @@ data class PlayerDecisionResult(
     val commands: List<ServerCommand> = emptyList(),
     val memories: List<MajorEventMemory> = emptyList(),
     val resolved: Boolean = true,
+    val withdrawn: Boolean = false,
 )

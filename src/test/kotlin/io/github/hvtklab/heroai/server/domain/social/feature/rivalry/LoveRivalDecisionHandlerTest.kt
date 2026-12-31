@@ -3,6 +3,7 @@ package io.github.hvtklab.heroai.server.domain.social.feature.rivalry
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
+import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
@@ -10,11 +11,15 @@ import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.RivalContestMode
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -227,6 +232,55 @@ class LoveRivalDecisionHandlerTest {
             val memory = rejected.memories.single()
             assertEquals("journal.rival_rejected", memory.content.templateKey)
             assertEquals(listOf(player, suitor, crush), memory.participantIds)
+        }
+    }
+
+    @Test
+    fun allLoveRivalBranchesWithdrawWithoutPointsSuccessOrBondWhenSuitorAndCrushAreRelated() {
+        val processor = PlayerDecisionProcessor(random = Random(1), nextCommandId = { CommandId("cmd-rw") })
+        val player = HeroId("hero_player")
+        val suitor = HeroId("hero_suitor")
+        val crush = HeroId("hero_crush")
+        val pair = HeroPair.of(suitor, crush)
+        fun edge(o: String, t: String) = FamilyEvidenceEdgeEntity(
+            campaignKey = "c", ownerId = o, targetId = t,
+            source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS,
+            role = FamilyEdgeRole.FATHER, observedDay = 1,
+        )
+        val cousinEvidence = PreparedFamilyEvidence.prepare(
+            "c", 10,
+            listOf(edge("hero_suitor", "p1"), edge("hero_crush", "p2"), edge("p1", "gp"), edge("p2", "gp")),
+        )
+        val rivalCtx = PendingChoiceContext.LoveRival(
+            commandId = CommandId("cmd_rival_kin"),
+            suitorId = suitor,
+            suitorName = "Suitor",
+            crushId = crush,
+            crushName = "Crush",
+            isMarriage = true,
+            pairPoints = 1100,
+            totalCompat = 24,
+            contestMode = RivalContestMode.DUEL,
+            contestModeLabel = "Duel",
+            playerContestScore = 800,
+            suitorContestScore = 700,
+            playerBaseCompat = 20,
+            playerCrushFavor = 700,
+        )
+        for (choiceIndex in 0..3) {
+            val res = processor.process(
+                context = rivalCtx,
+                choiceIndex = choiceIndex,
+                playerHeroId = player,
+                relationships = mapOf(pair to Relationship(pair, metrics = RelationMetrics(favor = 1100))),
+                gameDay = 10,
+                monthIndex = 100,
+                familyEvidence = cousinEvidence,
+            )
+            assertTrue(res.withdrawn, "Expected rival branch $choiceIndex to withdraw")
+            assertTrue(res.commands.isEmpty())
+            assertTrue(res.updatedRelationships.isEmpty())
+            assertTrue(res.memories.isEmpty())
         }
     }
 }
