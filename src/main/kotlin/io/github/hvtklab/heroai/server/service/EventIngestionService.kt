@@ -30,9 +30,12 @@ import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondPr
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
+import java.util.concurrent.ConcurrentHashMap
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
@@ -120,6 +123,19 @@ class EventIngestionService(
         val loggedSlow: Boolean,
     )
 
+    private data class RetainedScenarioProfile(
+        val sessionEpoch: Long?,
+        val gameDay: Int,
+        val profile: NativeScenarioProfileSnapshot,
+    )
+
+    private val retainedProfiles = ConcurrentHashMap<String, RetainedScenarioProfile>()
+
+    /** Clears retained scenario proof on rewind or session change (R6). */
+    fun invalidateCampaign(campaignKey: String) {
+        retainedProfiles.remove(campaignKey)
+    }
+
     private val socialDays = SocialDayTickCoordinator(
         historicalRelationSeeder, dailySocialProcessor, monthlyDecayProcessor, monthlyMajorEventsProcessor,
     )
@@ -197,6 +213,7 @@ class EventIngestionService(
             val playerHeroId = HeroId(campaign.playerId)
             var latestRosterJson = session?.latestRosterJson
             var batchScenarioProfile: NativeScenarioProfileSnapshot? = null
+            var batchScenarioProfileSeen = false
 
             for (event in request.events) {
                 when (event) {
@@ -210,8 +227,9 @@ class EventIngestionService(
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
                         batchScenarioProfile = event.scenarioProfile
+                        batchScenarioProfileSeen = true
                         val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
-                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits)
+                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits, request.sessionEpoch)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -219,7 +237,15 @@ class EventIngestionService(
 
                     is PlayerDecisionEvent -> {
                         event.date?.let { campaign = advanceTimeline(campaign, it) }
-                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event, batchScenarioProfile, latestRosterJson)
+                        val replyDate = event.date ?: GameDate(campaign.lastSeenYear, campaign.lastSeenMonth, campaign.lastSeenDay)
+                        val profileForReply = if (batchScenarioProfileSeen) {
+                            batchScenarioProfile
+                        } else {
+                            retainedProfiles[campaign.campaignKey]
+                                ?.takeIf { it.sessionEpoch == request.sessionEpoch && it.gameDay <= replyDate.gameDay }
+                                ?.profile
+                        }
+                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event, profileForReply, latestRosterJson)
                     }
                 }
             }
@@ -329,6 +355,7 @@ class EventIngestionService(
         event: DayTickEvent,
         rawEvent: DayTickEvent,
         audits: MutableList<String>,
+        sessionEpoch: Long? = null,
     ): DayTickOutcome {
         val tickStartNs = nanoTime()
         val gameDay = event.date.gameDay
@@ -519,8 +546,18 @@ class EventIngestionService(
                 organizationEdges = orgSnap?.edges.orEmpty(),
                 organizationCoverage = orgSnap?.coverage.orEmpty(),
                 scenarioProfile = rawEvent.scenarioProfile,
-            )
+            ).also { prepared ->
+                val incomingProfile = rawEvent.scenarioProfile
+                if (incomingProfile != null && prepared.verification?.verified == true) {
+                    retainedProfiles[key] = RetainedScenarioProfile(sessionEpoch, gameDay, incomingProfile)
+                } else {
+                    retainedProfiles.remove(key)
+                }
+            }
         } else {
+            if (rawEvent.scenarioProfile == null) {
+                retainedProfiles.remove(key)
+            }
             null
         }
 
@@ -791,6 +828,26 @@ class EventIngestionService(
         val (checkA, checkB) = when (context) {
             is PendingChoiceContext.Proposal -> playerHeroId to context.npcId
             is PendingChoiceContext.LoveRival -> context.suitorId to context.crushId
+        }
+        // R6 (T14): If a reply targets Cao anchors in a vanilla scenario without verified proof (e.g., after
+        // restart or session switch), keep the offer pending until fresh proof arrives rather than granting a bond.
+        val touchesCaoAnchors = checkA.value in CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS &&
+            checkB.value in CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS
+        if (touchesCaoAnchors &&
+            campaign.scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS &&
+            familyEvidence?.verification?.verified != true &&
+            (context is PendingChoiceContext.LoveRival || event.choiceIndex == 0)
+        ) {
+            log.info(
+                DiagLog.line(
+                    "player_decision_deferred",
+                    "reason" to "missing_scenario_profile_proof",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "gameDay" to gameDay,
+                ),
+            )
+            return 0
         }
         val directBlood = relationships[HeroPair.of(checkA, checkB)]?.specialRole?.isBloodRelative == true ||
             specialRelationDao?.findAllByCampaign(campaign.campaignKey)?.any { row ->

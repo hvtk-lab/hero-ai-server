@@ -26,6 +26,7 @@ fun main(args: Array<String>) {
 
     val database = initializeDatabase(dbPath)
     val transactionRunner = RoomTransactionRunner(database)
+    var onCampaignReset: (String) -> Unit = {}
     val sessionService = SessionService(
         campaignDao = database.campaignDao(),
         memoryDao = database.memoryDao(),
@@ -38,6 +39,7 @@ fun main(args: Array<String>) {
         familyEvidenceDao = database.familyEvidenceDao(),
         organizationEvidenceDao = database.organizationEvidenceDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
+        onCampaignReset = { onCampaignReset(it) },
     )
     val socialSettingsStore = SocialSettingsStore()
     val eventIngestionService = EventIngestionService(
@@ -58,6 +60,7 @@ fun main(args: Array<String>) {
         organizationEvidenceDao = database.organizationEvidenceDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
     )
+    onCampaignReset = eventIngestionService::invalidateCampaign
     val commandQueueService = CommandQueueService(
         pendingCommandDao = database.pendingCommandDao(),
         transactionRunner = transactionRunner,

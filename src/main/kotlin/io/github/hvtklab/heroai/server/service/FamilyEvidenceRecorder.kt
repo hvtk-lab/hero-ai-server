@@ -121,9 +121,10 @@ internal suspend fun FamilyEvidenceDao.recordFamilyEvidence(campaignKey: String,
         }
     }
 
-    // Record absent/deceased scenario anchors (F1) strictly under SCENARIO without altering the playable roster.
+    // Record absent/deceased loaded runtime anchors strictly under LIVE (R2) — never masquerading
+    // as static SCENARIO catalogue evidence before verification and never altering the playable roster.
     for ((heroId, snapshot) in anchorOnly) {
-        recordSlots(heroId.value, FamilyEvidenceSource.SCENARIO, snapshot)
+        recordSlots(heroId.value, FamilyEvidenceSource.LIVE, snapshot)
     }
 
     if (edgeIdsToEnd.isNotEmpty()) {

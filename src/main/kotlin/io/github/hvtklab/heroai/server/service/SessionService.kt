@@ -56,6 +56,7 @@ class SessionService(
     private val slowSyncThresholdMs: Long = SLOW_SYNC_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
     private val log: Logger = DiagLog.session,
+    private val onCampaignReset: (String) -> Unit = {},
 ) {
     internal companion object {
         const val PROTOCOL_VERSION = 1
@@ -264,6 +265,9 @@ class SessionService(
             )
         }
         activeCampaignKey.set(if (epoch == null) key else null)
+        if (isRewind || epoch != null) {
+            onCampaignReset(key.value)
+        }
         return response
     }
 

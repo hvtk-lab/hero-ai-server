@@ -116,12 +116,13 @@ object VanillaCampaignVerifier {
             )
         }
 
-        val parentPairs = linkedSetOf<Pair<String, String>>() // child -> parent
-        val fathersByChild = linkedMapOf<String, MutableSet<String>>()
-        val mothersByChild = linkedMapOf<String, MutableSet<String>>()
-        val siblingPairs = linkedSetOf<Set<String>>()
+        // 1. Loaded runtime anchor snapshots must INDEPENDENTLY satisfy every required link and role (R2).
+        // Stored DB SCENARIO rows are checked only for contradictions and never manufacture proof.
+        val runtimeParentPairs = linkedSetOf<Pair<String, String>>() // child -> parent
+        val runtimeFathersByChild = linkedMapOf<String, MutableSet<String>>()
+        val runtimeMothersByChild = linkedMapOf<String, MutableSet<String>>()
+        val runtimeSiblingPairs = linkedSetOf<Set<String>>()
 
-        // 1. Validate loaded runtime anchor snapshots (covers deceased Cao De/Cao Song and catches runtime overrides).
         for ((heroId, snap) in anchorFamilies) {
             val owner = heroId.value
             if (owner !in anchorIds) continue
@@ -134,25 +135,50 @@ object VanillaCampaignVerifier {
             }
             for (f in fathers) {
                 if (f.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
-                parentPairs += owner to f.value
-                fathersByChild.getOrPut(owner) { linkedSetOf() }.add(f.value)
+                runtimeParentPairs += owner to f.value
+                runtimeFathersByChild.getOrPut(owner) { linkedSetOf() }.add(f.value)
             }
             for (m in mothers) {
                 if (m.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
-                parentPairs += owner to m.value
-                mothersByChild.getOrPut(owner) { linkedSetOf() }.add(m.value)
+                runtimeParentPairs += owner to m.value
+                runtimeMothersByChild.getOrPut(owner) { linkedSetOf() }.add(m.value)
             }
             for (c in children) {
                 if (c.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
-                parentPairs += c.value to owner
+                runtimeParentPairs += c.value to owner
             }
             for (s in siblings.keys) {
                 if (s.value == owner) return VanillaVerificationResult(false, "anchor_self_edge:$owner")
-                siblingPairs += setOf(owner, s.value)
+                runtimeSiblingPairs += setOf(owner, s.value)
             }
         }
 
-        // 2. Also incorporate any persisted SCENARIO edges so contradictions in either view reject verification.
+        // Check required links strictly against LOADED runtime records (stored rows cannot fill gaps).
+        val caoSong = CuratedGenealogyCatalogue.CAO_SONG_ID
+        val caoCao = CuratedGenealogyCatalogue.CAO_CAO_ID
+        val caoDe = CuratedGenealogyCatalogue.CAO_DE_ID
+        val caoRen = CuratedGenealogyCatalogue.CAO_REN_ID
+        val caoChun = CuratedGenealogyCatalogue.CAO_CHUN_ID
+
+        if ((caoCao to caoSong) !in runtimeParentPairs) {
+            return VanillaVerificationResult(false, "missing_runtime_anchor_link:cao_cao_father")
+        }
+        if ((caoDe to caoSong) !in runtimeParentPairs) {
+            return VanillaVerificationResult(false, "missing_runtime_anchor_link:cao_de_father")
+        }
+        if (setOf(caoCao, caoDe) !in runtimeSiblingPairs) {
+            return VanillaVerificationResult(false, "missing_runtime_anchor_link:cao_cao_cao_de_sibling")
+        }
+        if (setOf(caoRen, caoChun) !in runtimeSiblingPairs) {
+            return VanillaVerificationResult(false, "missing_runtime_anchor_link:cao_ren_cao_chun_sibling")
+        }
+
+        // 2. Check contradictions across BOTH loaded runtime anchors and persisted SCENARIO edges.
+        val fathersByChild = linkedMapOf<String, MutableSet<String>>()
+        val mothersByChild = linkedMapOf<String, MutableSet<String>>()
+        runtimeFathersByChild.forEach { (k, v) -> fathersByChild.getOrPut(k) { linkedSetOf() }.addAll(v) }
+        runtimeMothersByChild.forEach { (k, v) -> mothersByChild.getOrPut(k) { linkedSetOf() }.addAll(v) }
+
         val scenarioEdges = familyEdges.asSequence()
             .filter {
                 it.campaignKey == campaignKey &&
@@ -168,24 +194,11 @@ object VanillaCampaignVerifier {
                 return VanillaVerificationResult(false, "anchor_self_edge:${edge.ownerId}")
             }
             when (edge.role) {
-                FamilyEdgeRole.FATHER -> {
-                    parentPairs += edge.ownerId to edge.targetId
+                FamilyEdgeRole.FATHER ->
                     fathersByChild.getOrPut(edge.ownerId) { linkedSetOf() }.add(edge.targetId)
-                }
-                FamilyEdgeRole.MOTHER -> {
-                    parentPairs += edge.ownerId to edge.targetId
+                FamilyEdgeRole.MOTHER ->
                     mothersByChild.getOrPut(edge.ownerId) { linkedSetOf() }.add(edge.targetId)
-                }
-                FamilyEdgeRole.CHILD -> {
-                    parentPairs += edge.targetId to edge.ownerId
-                }
-                FamilyEdgeRole.BROTHER,
-                FamilyEdgeRole.SISTER,
-                FamilyEdgeRole.SIBLING,
-                -> {
-                    siblingPairs += setOf(edge.ownerId, edge.targetId)
-                }
-                FamilyEdgeRole.UNKNOWN -> Unit
+                else -> Unit
             }
         }
 
@@ -196,28 +209,7 @@ object VanillaCampaignVerifier {
             }
         }
 
-        // Required native SCENARIO links for vanilla Cao anchors:
-        // Cao Song -> Cao Cao, Cao Song -> Cao De, Cao Cao <-> Cao De, Cao Ren <-> Cao Chun.
-        val caoSong = CuratedGenealogyCatalogue.CAO_SONG_ID
-        val caoCao = CuratedGenealogyCatalogue.CAO_CAO_ID
-        val caoDe = CuratedGenealogyCatalogue.CAO_DE_ID
-        val caoRen = CuratedGenealogyCatalogue.CAO_REN_ID
-        val caoChun = CuratedGenealogyCatalogue.CAO_CHUN_ID
-
-        if ((caoCao to caoSong) !in parentPairs) {
-            return VanillaVerificationResult(false, "missing_anchor_link:cao_cao_father")
-        }
-        if ((caoDe to caoSong) !in parentPairs) {
-            return VanillaVerificationResult(false, "missing_anchor_link:cao_de_father")
-        }
-        if (setOf(caoCao, caoDe) !in siblingPairs) {
-            return VanillaVerificationResult(false, "missing_anchor_link:cao_cao_cao_de_sibling")
-        }
-        if (setOf(caoRen, caoChun) !in siblingPairs) {
-            return VanillaVerificationResult(false, "missing_anchor_link:cao_ren_cao_chun_sibling")
-        }
-
-        // Reject contradicting SCENARIO fathers on the 5 Cao anchors (e.g., mod reusing IDs with altered lineage).
+        // Reject contradicting fathers on the 5 Cao anchors (e.g., mod reusing IDs with altered lineage).
         if (fathersByChild[caoCao].orEmpty().any { it != caoSong }) {
             return VanillaVerificationResult(false, "contradicting_anchor_father:$caoCao")
         }

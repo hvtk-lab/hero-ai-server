@@ -230,6 +230,49 @@ class CuratedGenealogyAndVerifierTest {
         }
         assertFalse(VanillaCampaignVerifier.verify(campaign, "S10102", 1, emptyList(), scenarioProfile = verifiedCaoProfile(overrideAnchors = runtimeOverride)).verified)
 
+        // T04 (R2): Valid hashes + stored SCENARIO links + 5 EMPTY loaded runtime anchors MUST FAIL!
+        val emptySnap = NativeFamilySnapshot(
+            fathers = emptySet(),
+            mothers = emptySet(),
+            children = emptySet(),
+            siblings = emptyMap(),
+        )
+        val fiveEmptyAnchors = CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS.associate { HeroId(it) to emptySnap }
+        val emptyRuntimeResult = VanillaCampaignVerifier.verify(
+            campaign, "S10102", 1, anchors,
+            scenarioProfile = verifiedCaoProfile(overrideAnchors = fiveEmptyAnchors),
+        )
+        assertFalse(emptyRuntimeResult.verified, "Stored SCENARIO links must never mask empty runtime anchors (R2)")
+        assertTrue(emptyRuntimeResult.reason.startsWith("missing_runtime_anchor_link:"))
+
+        // One missing link (drop Cao De's father link) -> fails even with full stored anchors.
+        val missingOneLink = profile.anchorFamilies!!.toMutableMap().apply {
+            put(
+                HeroId(CuratedGenealogyCatalogue.CAO_DE_ID),
+                NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = emptySet(),
+                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to SiblingRole.SIBLING),
+                ),
+            )
+            put(
+                HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID),
+                NativeFamilySnapshot(
+                    fathers = emptySet(),
+                    mothers = emptySet(),
+                    children = setOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID)),
+                    siblings = emptyMap(),
+                ),
+            )
+        }
+        assertFalse(
+            VanillaCampaignVerifier.verify(
+                campaign, "S10102", 1, anchors,
+                scenarioProfile = verifiedCaoProfile(overrideAnchors = missingOneLink),
+            ).verified,
+        )
+
         // Mod reusing S10102 and hero IDs but giving Cao Ren an alternate scenario father.
         val modified = anchors + edge(CuratedGenealogyCatalogue.CAO_REN_ID, "WJ99999", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS)
         val modResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, modified, scenarioProfile = profile)

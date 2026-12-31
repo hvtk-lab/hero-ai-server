@@ -699,8 +699,11 @@ class BridgeTimelineTest {
                     ),
                 )
                 val snap = db.familyEvidenceDao().snapshotAt(key.value, date.gameDay)
-                assertTrue(snap.edges.any { it.ownerId == "WJ10816" && it.source == FamilyEvidenceSource.SCENARIO })
-                assertTrue(snap.edges.any { it.ownerId == "WJ10819" && it.source == FamilyEvidenceSource.SCENARIO })
+                // R2: absent/deceased runtime anchors are stored strictly under LIVE, never masquerading as SCENARIO.
+                assertTrue(snap.edges.any { it.ownerId == "WJ10816" && it.source == FamilyEvidenceSource.LIVE })
+                assertTrue(snap.edges.any { it.ownerId == "WJ10819" && it.source == FamilyEvidenceSource.LIVE })
+                assertTrue(snap.edges.none { it.ownerId == "WJ10816" && it.source == FamilyEvidenceSource.SCENARIO })
+                assertTrue(snap.edges.none { it.ownerId == "placeholder:cao-gp-1" || it.targetId == "placeholder:cao-gp-1" })
                 val prepared = PreparedFamilyEvidence.prepare(
                     key.value, date.gameDay, snap.edges, snap.coverage,
                     scenarioId = "S10102", scenarioProfile = profile,
@@ -716,6 +719,58 @@ class BridgeTimelineTest {
                         ProposalEligibility.checkByIds(HeroId("WJ10036"), HeroId("WJ10001"), action, false, prepared).decision,
                     )
                 }
+                // T14 (R6): Standalone Cao-anchor accept without proof (e.g. after session switch/rewind) defers.
+                val caoRen = HeroId("WJ10036")
+                val cmdId = CommandId("cmd-r6-cao-cousin")
+                db.pendingChoiceDao().upsertAll(
+                    listOf(
+                        PendingChoiceEntity(
+                            campaignKey = key.value,
+                            commandId = cmdId.value,
+                            gameDay = date.gameDay,
+                            payloadJson = ContractJson.encodeToString<PendingChoiceContext>(
+                                PendingChoiceContext.Proposal(cmdId, ProposalKind.SWORN, caoRen, "Cao Ren", effectivePoints = 1200, totalCompat = 24),
+                            ),
+                        ),
+                    ),
+                )
+                // Standalone reply with SAME sessionEpoch=1 uses retained proof -> withdraws without bond!
+                ingestion.ingest(
+                    BridgeSendEventsRequest(
+                        campaignKey = key,
+                        events = listOf(PlayerDecisionEvent(cmdId, choiceIndex = 0, date = date)),
+                        sessionEpoch = 1,
+                        batchSequence = 2,
+                    ),
+                )
+                assertTrue(db.pendingChoiceDao().findActiveUnresolved(key.value).isEmpty())
+                assertNull(db.relationshipDao().findActivePair(key.value, "WJ10001", "WJ10036")?.specialRole)
+
+                // Rewind clears retained proof -> standalone accept on fresh offer stays pending (no bond granted).
+                val freshCmd = CommandId("cmd-r6-fresh")
+                db.pendingChoiceDao().upsertAll(
+                    listOf(
+                        PendingChoiceEntity(
+                            campaignKey = key.value,
+                            commandId = freshCmd.value,
+                            gameDay = date.gameDay,
+                            payloadJson = ContractJson.encodeToString<PendingChoiceContext>(
+                                PendingChoiceContext.Proposal(freshCmd, ProposalKind.SWORN, caoRen, "Cao Ren", effectivePoints = 1200, totalCompat = 24),
+                            ),
+                        ),
+                    ),
+                )
+                ingestion.invalidateCampaign(key.value)
+                ingestion.ingest(
+                    BridgeSendEventsRequest(
+                        campaignKey = key,
+                        events = listOf(PlayerDecisionEvent(freshCmd, choiceIndex = 0, date = date)),
+                        sessionEpoch = 1,
+                        batchSequence = 3,
+                    ),
+                )
+                assertEquals(listOf(freshCmd.value), db.pendingChoiceDao().findActiveUnresolved(key.value).map { it.commandId })
+                assertNull(db.relationshipDao().findActivePair(key.value, "WJ10001", "WJ10036")?.specialRole)
             }
         } finally {
             dir.deleteRecursively()
