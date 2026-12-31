@@ -2,6 +2,7 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
+import io.github.hvtklab.heroai.contract.command.RevokeRelationCommand
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.event.BattleEndedEvent
@@ -352,7 +353,11 @@ class EventIngestionService(
             (it as? AdjustRelationMetricsCommand)?.pair
         }
         val pendingBondPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
-            (it as? SetRelationCommand)?.pair
+            when (it) {
+                is SetRelationCommand -> it.pair
+                is RevokeRelationCommand -> it.pair
+                else -> null
+            }
         }
         val freshPendingBondPairs = unackedEntities.mapNotNullTo(hashSetOf()) { entity ->
             if (gameDay - entity.gameDay <= 1) {
@@ -502,7 +507,7 @@ class EventIngestionService(
             markedCrushes
         }
 
-        val familyEvidence = if (familyEvidenceDao != null && (tick.needsChoices || loadedActiveChoices.isNotEmpty())) {
+        val familyEvidence = if (familyEvidenceDao != null && (tick.needsChoices || loadedActiveChoices.isNotEmpty() || tick.hasRoster)) {
             val snap = familyEvidenceDao.snapshotAt(key, gameDay)
             val orgSnap = organizationEvidenceDao?.snapshotAt(key, gameDay)
             PreparedFamilyEvidence.prepare(
@@ -518,6 +523,43 @@ class EventIngestionService(
         } else {
             null
         }
+
+        // Reconcile legacy NPC-to-NPC non-spouse bonds against confirmed #66 / verified cao-v1 kinship (F6).
+        val kinshipEffectiveBonds = if (tick.hasRoster && familyEvidence != null && specialRelationDao != null) {
+            val endedIds = specialDiff.endings.mapTo(hashSetOf()) { it.id }
+            val activeRowsNow = existingSpecialRows.filter { !it.isReverted && it.id !in endedIds } + specialDiff.inserts
+            val kinshipDiff = KinshipBondReconciler.reconcile(
+                playerHeroId = playerHeroId,
+                gameDay = gameDay,
+                heroes = rawEvent.heroes,
+                relationships = workingExisting,
+                activeSpecialRows = activeRowsNow,
+                familyEvidence = familyEvidence,
+                pendingBondPairs = pendingBondPairs,
+                nextCommandId = nextCommandId,
+            )
+            if (kinshipDiff.endings.isNotEmpty()) {
+                for (ending in kinshipDiff.endings) {
+                    specialRelationDao.markEnded(ending.id, ending.endReason, ending.endedDay)
+                }
+            }
+            if (kinshipDiff.updatedRelationships.isNotEmpty()) {
+                relationshipDao.upsertAll(kinshipDiff.updatedRelationships.map { it.toEntity(key, gameDay) })
+            }
+            var kinshipQueued = 0
+            if (kinshipDiff.commands.isNotEmpty()) {
+                kinshipQueued = enqueueCommands(key, gameDay, kinshipDiff.commands)
+            }
+            audits.addAll(kinshipDiff.auditLines)
+            Pair(
+                if (kinshipDiff.updatedRelationships.isEmpty()) workingExisting else workingExisting + kinshipDiff.updatedRelationships.associateBy { it.pair },
+                kinshipQueued,
+            )
+        } else {
+            Pair(workingExisting, 0)
+        }
+        val reconciledBonds = kinshipEffectiveBonds.first
+        val kinshipQueuedCommands = kinshipEffectiveBonds.second
 
         // Withdraw any open proposal or love-rival offer affected by current evidence, even between monthly runs.
         val activeChoices = if (loadedActiveChoices.isNotEmpty() && pendingChoiceDao != null) {
@@ -574,7 +616,7 @@ class EventIngestionService(
 
         val diff = tick.process(
             player = playerHeroId,
-            existing = workingExisting,
+            existing = reconciledBonds,
             pendingMetricPairs = pendingMetricPairs,
             activeChoices = activeChoices,
             markedCrushes = effectiveCrushes,
@@ -583,7 +625,7 @@ class EventIngestionService(
             familyEvidence = familyEvidence,
         )
         val afterEvalNs = nanoTime()
-        val queued = persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
+        val queued = kinshipQueuedCommands + persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
         val nextSocialGameDay = diff.nextSocialGameDay
         val nextDecayMonthIndex = diff.nextDecayMonthIndex
         val nextHistoricalSeeded = diff.historicalSeeded
