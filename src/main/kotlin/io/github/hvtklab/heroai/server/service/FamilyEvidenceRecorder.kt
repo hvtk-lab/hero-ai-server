@@ -52,6 +52,7 @@ internal suspend fun FamilyEvidenceDao.recordFamilyEvidence(campaignKey: String,
             val snapshot = when (source) {
                 FamilyEvidenceSource.SCENARIO -> social?.scenarioFamily
                 FamilyEvidenceSource.LIVE -> social?.liveFamily
+                FamilyEvidenceSource.CURATED_HISTORICAL -> continue
             }
             for (slot in FamilyEvidenceSlot.entries) {
                 val key = OwnerSlotKey(ownerId, source, slot)

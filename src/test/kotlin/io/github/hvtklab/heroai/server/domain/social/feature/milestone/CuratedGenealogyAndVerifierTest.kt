@@ -1,0 +1,230 @@
+package io.github.hvtklab.heroai.server.domain.social.feature.milestone
+
+import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.FamilyKinshipResolver
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipKind
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationCoverageStatus
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSlot
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
+import io.github.hvtklab.heroai.server.domain.social.model.ParentalRole
+import io.github.hvtklab.heroai.server.domain.social.model.SiblingCertainty
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceCoverageEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceEdgeEntity
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CuratedGenealogyAndVerifierTest {
+    private val campaign = "camp-cao"
+
+    private fun edge(
+        owner: String,
+        target: String,
+        role: FamilyEdgeRole,
+        slot: FamilyEvidenceSlot,
+        source: FamilyEvidenceSource = FamilyEvidenceSource.SCENARIO,
+        day: Int = 1,
+        campaignKey: String = campaign,
+    ) = FamilyEvidenceEdgeEntity(
+        campaignKey = campaignKey,
+        ownerId = owner,
+        targetId = target,
+        source = source,
+        slot = slot,
+        role = role,
+        observedDay = day,
+    )
+
+    private fun vanillaCaoAnchorEdges(campaignKey: String = campaign): List<FamilyEvidenceEdgeEntity> = listOf(
+        edge(CuratedGenealogyCatalogue.CAO_CAO_ID, CuratedGenealogyCatalogue.CAO_SONG_ID, FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS, campaignKey = campaignKey),
+        edge(CuratedGenealogyCatalogue.CAO_DE_ID, CuratedGenealogyCatalogue.CAO_SONG_ID, FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS, campaignKey = campaignKey),
+        edge(CuratedGenealogyCatalogue.CAO_SONG_ID, CuratedGenealogyCatalogue.CAO_CAO_ID, FamilyEdgeRole.CHILD, FamilyEvidenceSlot.CHILDREN, campaignKey = campaignKey),
+        edge(CuratedGenealogyCatalogue.CAO_SONG_ID, CuratedGenealogyCatalogue.CAO_DE_ID, FamilyEdgeRole.CHILD, FamilyEvidenceSlot.CHILDREN, campaignKey = campaignKey),
+        edge(CuratedGenealogyCatalogue.CAO_CAO_ID, CuratedGenealogyCatalogue.CAO_DE_ID, FamilyEdgeRole.BROTHER, FamilyEvidenceSlot.SIBLINGS, campaignKey = campaignKey),
+        edge(CuratedGenealogyCatalogue.CAO_DE_ID, CuratedGenealogyCatalogue.CAO_CAO_ID, FamilyEdgeRole.BROTHER, FamilyEvidenceSlot.SIBLINGS, campaignKey = campaignKey),
+        edge(CuratedGenealogyCatalogue.CAO_REN_ID, CuratedGenealogyCatalogue.CAO_CHUN_ID, FamilyEdgeRole.BROTHER, FamilyEvidenceSlot.SIBLINGS, campaignKey = campaignKey),
+        edge(CuratedGenealogyCatalogue.CAO_CHUN_ID, CuratedGenealogyCatalogue.CAO_REN_ID, FamilyEdgeRole.BROTHER, FamilyEvidenceSlot.SIBLINGS, campaignKey = campaignKey),
+    )
+
+    private fun vanillaCaoClanEdges(campaignKey: String = campaign): List<OrganizationEvidenceEdgeEntity> =
+        CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS.map { heroId ->
+            OrganizationEvidenceEdgeEntity(
+                campaignKey = campaignKey,
+                organizationScope = OrganizationScope.CLAN,
+                organizationId = CuratedGenealogyCatalogue.CAO_GENTRY_ID,
+                source = OrganizationEvidenceSource.SCENARIO,
+                slot = OrganizationEvidenceSlot.CLAN_MEMBERS,
+                heroId = heroId,
+                role = OrganizationEdgeRole.CLAN_MEMBER,
+                observedDay = 1,
+            )
+        }
+
+    @Test
+    fun all23VanillaScenariosVerifyAndProduceExactSixNewCaoPairs() {
+        assertEquals(23, VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS.size)
+        val anchors = vanillaCaoAnchorEdges()
+        val clanEdges = vanillaCaoClanEdges()
+        val clanCov = listOf(
+            OrganizationEvidenceCoverageEntity(
+                campaignKey = campaign,
+                organizationScope = OrganizationScope.CLAN,
+                organizationId = CuratedGenealogyCatalogue.CAO_GENTRY_ID,
+                source = OrganizationEvidenceSource.SCENARIO,
+                slot = OrganizationEvidenceSlot.CLAN_MEMBERS,
+                status = OrganizationCoverageStatus.PRESENT,
+                observedDay = 1,
+            ),
+        )
+        for (scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS) {
+            val result = VanillaCampaignVerifier.verify(campaign, scenarioId, 1, anchors, clanEdges, clanCov)
+            assertTrue(result.verified, "Expected $scenarioId to verify, got ${result.reason}")
+            assertEquals(CuratedGenealogyCatalogue.CAO_V1_VERSION, result.catalogueVersion)
+        }
+
+        val curatedEdges = anchors + CuratedGenealogyCatalogue.CAO_V1.toReadOnlyEdges(campaign)
+        assertTrue(CuratedGenealogyCatalogue.CAO_V1.toReadOnlyEdges(campaign).all {
+            it.source == FamilyEvidenceSource.CURATED_HISTORICAL
+        })
+
+        // Compare full real-hero pair matrix before vs after cao-v1.
+        val realHeroes = CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS.sorted()
+        val beforeKinds = linkedMapOf<Pair<String, String>, Set<FamilyKinshipKind>>()
+        val afterKinds = linkedMapOf<Pair<String, String>, Set<FamilyKinshipKind>>()
+        for (i in realHeroes.indices) {
+            for (j in i + 1 until realHeroes.size) {
+                val a = realHeroes[i]
+                val b = realHeroes[j]
+                val before = FamilyKinshipResolver.resolve(campaign, a, b, 1, anchors)
+                val after = FamilyKinshipResolver.resolve(campaign, a, b, 1, curatedEdges)
+                beforeKinds[a to b] = before.supportedPaths.mapTo(linkedSetOf()) { it.kind }
+                afterKinds[a to b] = after.supportedPaths.mapTo(linkedSetOf()) { it.kind }
+            }
+        }
+
+        val newlyConnected = afterKinds.keys.filter { beforeKinds[it].orEmpty().isEmpty() && afterKinds[it].orEmpty().isNotEmpty() }.toSet()
+        val expectedNew = setOf(
+            setOf(CuratedGenealogyCatalogue.CAO_CAO_ID, CuratedGenealogyCatalogue.CAO_REN_ID),
+            setOf(CuratedGenealogyCatalogue.CAO_CAO_ID, CuratedGenealogyCatalogue.CAO_CHUN_ID),
+            setOf(CuratedGenealogyCatalogue.CAO_DE_ID, CuratedGenealogyCatalogue.CAO_REN_ID),
+            setOf(CuratedGenealogyCatalogue.CAO_DE_ID, CuratedGenealogyCatalogue.CAO_CHUN_ID),
+            setOf(CuratedGenealogyCatalogue.CAO_SONG_ID, CuratedGenealogyCatalogue.CAO_REN_ID),
+            setOf(CuratedGenealogyCatalogue.CAO_SONG_ID, CuratedGenealogyCatalogue.CAO_CHUN_ID),
+        )
+        assertEquals(expectedNew, newlyConnected.map { setOf(it.first, it.second) }.toSet())
+
+        // Verify exact kinds: 4 FIRST_COUSIN and 2 uncle-nephew pairs.
+        for ((a, b) in listOf(
+            CuratedGenealogyCatalogue.CAO_CAO_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
+            CuratedGenealogyCatalogue.CAO_CAO_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
+            CuratedGenealogyCatalogue.CAO_DE_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
+            CuratedGenealogyCatalogue.CAO_DE_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
+        )) {
+            val exp = FamilyKinshipResolver.resolve(campaign, a, b, 1, curatedEdges)
+            assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN), exp.supportedPaths.map { it.kind }.toSet())
+            assertTrue(
+                exp.supportedPaths.flatMap { it.steps }.flatMap { it.evidence }
+                    .any { it.source == FamilyEvidenceSource.CURATED_HISTORICAL },
+            )
+        }
+        for (nephew in listOf(CuratedGenealogyCatalogue.CAO_REN_ID, CuratedGenealogyCatalogue.CAO_CHUN_ID)) {
+            val forward = FamilyKinshipResolver.resolve(campaign, CuratedGenealogyCatalogue.CAO_SONG_ID, nephew, 1, curatedEdges)
+            val reverse = FamilyKinshipResolver.resolve(campaign, nephew, CuratedGenealogyCatalogue.CAO_SONG_ID, 1, curatedEdges)
+            assertEquals(setOf(FamilyKinshipKind.SIBLING_CHILD), forward.supportedPaths.map { it.kind }.toSet())
+            assertEquals(setOf(FamilyKinshipKind.PARENT_SIBLING), reverse.supportedPaths.map { it.kind }.toSet())
+        }
+
+        // Existing sibling pairs keep UNRESOLVED certainty.
+        val caoSiblings = FamilyKinshipResolver.resolve(campaign, CuratedGenealogyCatalogue.CAO_CAO_ID, CuratedGenealogyCatalogue.CAO_DE_ID, 1, curatedEdges)
+        assertTrue(caoSiblings.supportedPaths.all { it.kind == FamilyKinshipKind.SIBLING && it.siblingCertainty == SiblingCertainty.UNRESOLVED })
+        val renChunSiblings = FamilyKinshipResolver.resolve(campaign, CuratedGenealogyCatalogue.CAO_REN_ID, CuratedGenealogyCatalogue.CAO_CHUN_ID, 1, curatedEdges)
+        assertTrue(renChunSiblings.supportedPaths.all { it.kind == FamilyKinshipKind.SIBLING && it.siblingCertainty == SiblingCertainty.UNRESOLVED })
+    }
+
+    @Test
+    fun rejectsUnknownScenariosAndModifiedCopiesReusingVanillaIds() {
+        val anchors = vanillaCaoAnchorEdges()
+        assertFalse(VanillaCampaignVerifier.verify(campaign, "S99999", 1, anchors).verified)
+        assertFalse(VanillaCampaignVerifier.verify(campaign, "S10102", 1, emptyList()).verified)
+
+        // Mod reusing S10102 and hero IDs but giving Cao Ren an alternate scenario father.
+        val modified = anchors + edge(CuratedGenealogyCatalogue.CAO_REN_ID, "WJ99999", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS)
+        val modResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, modified)
+        assertFalse(modResult.verified)
+        assertNull(modResult.catalogue)
+
+        // Mod removing Cao Ren from GI100715 clan membership.
+        val alteredClan = vanillaCaoClanEdges().filterNot { it.heroId == CuratedGenealogyCatalogue.CAO_REN_ID }
+        val clanResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, alteredClan)
+        assertFalse(clanResult.verified)
+
+        // A verified session never enables a second campaign with missing/altered anchors.
+        val otherCampaign = "camp-mod"
+        assertTrue(VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors).verified)
+        assertFalse(VanillaCampaignVerifier.verify(otherCampaign, "S10102", 1, vanillaCaoAnchorEdges(otherCampaign).dropLast(2)).verified)
+    }
+
+    @Test
+    fun catalogueValidationRejectsCollisionsCyclesConflictingParentsAndUnusedNodes() {
+        // Collision with real hero ID.
+        assertFailsWith<IllegalArgumentException> {
+            CuratedGenealogyCatalogue.CAO_V1.validate(knownRealHeroIds = setOf(CuratedGenealogyCatalogue.CAO_GRANDPARENT_ID))
+        }
+        // Cycle.
+        assertFailsWith<IllegalArgumentException> {
+            CuratedGenealogyCatalogue(
+                version = "bad-cycle",
+                familyName = "Bad",
+                clanId = "GI1",
+                anchorHeroIds = setOf("WJ1", "WJ2"),
+                links = listOf(
+                    CuratedParentLink(GenealogyNode.NativeHero("WJ1"), GenealogyNode.Anonymous("placeholder:a"), ParentalRole.FATHER),
+                    CuratedParentLink(GenealogyNode.Anonymous("placeholder:a"), GenealogyNode.NativeHero("WJ1"), ParentalRole.FATHER),
+                ),
+                sourceCitations = emptyList(),
+                reviewNotes = "test",
+            )
+        }
+        // Conflicting father.
+        assertFailsWith<IllegalArgumentException> {
+            CuratedGenealogyCatalogue(
+                version = "bad-father",
+                familyName = "Bad",
+                clanId = "GI1",
+                anchorHeroIds = setOf("WJ1", "WJ2", "WJ3"),
+                links = listOf(
+                    CuratedParentLink(GenealogyNode.NativeHero("WJ1"), GenealogyNode.NativeHero("WJ2"), ParentalRole.FATHER),
+                    CuratedParentLink(GenealogyNode.NativeHero("WJ1"), GenealogyNode.NativeHero("WJ3"), ParentalRole.FATHER),
+                ),
+                sourceCitations = emptyList(),
+                reviewNotes = "test",
+            )
+        }
+        // Unnecessary dangling anonymous node.
+        assertFailsWith<IllegalArgumentException> {
+            CuratedGenealogyCatalogue(
+                version = "bad-dangling",
+                familyName = "Bad",
+                clanId = "GI1",
+                anchorHeroIds = setOf("WJ1"),
+                links = listOf(
+                    CuratedParentLink(GenealogyNode.NativeHero("WJ1"), GenealogyNode.Anonymous("placeholder:unused"), ParentalRole.FATHER),
+                ),
+                sourceCitations = emptyList(),
+                reviewNotes = "test",
+            )
+        }
+        assertNotNull(CuratedGenealogyCatalogue.CAO_V1.reviewNotes)
+        assertTrue(CuratedGenealogyCatalogue.isPlaceholderId(CuratedGenealogyCatalogue.CAO_GRANDPARENT_ID))
+        assertFalse(CuratedGenealogyCatalogue.isPlaceholderId(CuratedGenealogyCatalogue.CAO_CAO_ID))
+    }
+}
