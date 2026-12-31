@@ -36,6 +36,7 @@ fun main(args: Array<String>) {
         bridgeSessionDao = database.bridgeSessionDao(),
         specialRelationDao = database.specialRelationDao(),
         familyEvidenceDao = database.familyEvidenceDao(),
+        organizationEvidenceDao = database.organizationEvidenceDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
     )
     val socialSettingsStore = SocialSettingsStore()
@@ -54,6 +55,7 @@ fun main(args: Array<String>) {
         playerCrushDao = database.playerCrushDao(),
         specialRelationDao = database.specialRelationDao(),
         familyEvidenceDao = database.familyEvidenceDao(),
+        organizationEvidenceDao = database.organizationEvidenceDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
     )
     val commandQueueService = CommandQueueService(

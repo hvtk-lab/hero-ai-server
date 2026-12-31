@@ -7,6 +7,11 @@ import io.github.hvtklab.heroai.server.domain.social.model.FamilyCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationCoverageStatus
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSlot
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
@@ -65,4 +70,34 @@ internal class RelationTypeConverters {
 
     @ColumnTypeConverter
     fun toFamilyEdgeRole(raw: String): FamilyEdgeRole = FamilyEdgeRole.valueOf(raw)
+
+    @ColumnTypeConverter
+    fun fromOrganizationScope(value: OrganizationScope): String = value.name
+
+    @ColumnTypeConverter
+    fun toOrganizationScope(raw: String): OrganizationScope = OrganizationScope.valueOf(raw)
+
+    @ColumnTypeConverter
+    fun fromOrganizationEvidenceSource(value: OrganizationEvidenceSource): String = value.name
+
+    @ColumnTypeConverter
+    fun toOrganizationEvidenceSource(raw: String): OrganizationEvidenceSource = OrganizationEvidenceSource.valueOf(raw)
+
+    @ColumnTypeConverter
+    fun fromOrganizationEvidenceSlot(value: OrganizationEvidenceSlot): String = value.name
+
+    @ColumnTypeConverter
+    fun toOrganizationEvidenceSlot(raw: String): OrganizationEvidenceSlot = OrganizationEvidenceSlot.valueOf(raw)
+
+    @ColumnTypeConverter
+    fun fromOrganizationCoverageStatus(value: OrganizationCoverageStatus): String = value.name
+
+    @ColumnTypeConverter
+    fun toOrganizationCoverageStatus(raw: String): OrganizationCoverageStatus = OrganizationCoverageStatus.valueOf(raw)
+
+    @ColumnTypeConverter
+    fun fromOrganizationEdgeRole(value: OrganizationEdgeRole): String = value.name
+
+    @ColumnTypeConverter
+    fun toOrganizationEdgeRole(raw: String): OrganizationEdgeRole = OrganizationEdgeRole.valueOf(raw)
 }
