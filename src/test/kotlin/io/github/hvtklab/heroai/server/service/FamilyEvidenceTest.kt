@@ -428,11 +428,11 @@ class FamilyEvidenceTest {
             assertEquals(setOf(sunJian.value, ladyWu.value), viaGrandparents)
             assertTrue(cousinPaths.all { it.siblingCertainty == SiblingCertainty.FULL })
 
-            // Uncle and niece paths in both directions.
+            // Uncle and niece/sibling-child paths in both directions.
             val uncle = dao.explainKinship(key.value, sunCeDaughter.value, sunQuan.value, 100)
-            assertEquals(2, uncle.supportedPaths.count { it.kind == FamilyKinshipKind.AUNT_OR_UNCLE })
+            assertEquals(2, uncle.supportedPaths.count { it.kind == FamilyKinshipKind.UNCLE })
             val niece = dao.explainKinship(key.value, sunQuan.value, sunCeDaughter.value, 100)
-            assertEquals(2, niece.supportedPaths.count { it.kind == FamilyKinshipKind.NIECE_OR_NEPHEW })
+            assertEquals(2, niece.supportedPaths.count { it.kind == FamilyKinshipKind.SIBLING_CHILD })
 
             // Grandparent and grandchild in both directions.
             assertEquals(
@@ -454,12 +454,12 @@ class FamilyEvidenceTest {
             assertEquals(
                 KinshipLineage.MATERNAL,
                 dao.explainKinship(key.value, childOfA.value, sisterB.value, 100)
-                    .supportedPaths.single { it.kind == FamilyKinshipKind.AUNT_OR_UNCLE }.lineage,
+                    .supportedPaths.single { it.kind == FamilyKinshipKind.AUNT }.lineage,
             )
             assertEquals(
                 KinshipLineage.MATERNAL,
                 dao.explainKinship(key.value, sisterB.value, childOfA.value, 100)
-                    .supportedPaths.single { it.kind == FamilyKinshipKind.NIECE_OR_NEPHEW }.lineage,
+                    .supportedPaths.single { it.kind == FamilyKinshipKind.SIBLING_CHILD }.lineage,
             )
         }
     }
@@ -674,6 +674,29 @@ class FamilyEvidenceTest {
         val s2ToS1 = FamilyKinshipResolver.resolve(campaign, "s2", "s1", 100, sibEdges).supportedPaths.single()
         assertEquals(FamilyEdgeRole.SIBLING, s2ToS1.explicitSiblingRole)
         assertEquals(FamilyEvidenceDirection.REVERSE, s2ToS1.steps.single().evidence.single().direction)
+
+        // 2b. Specific AUNT/UNCLE/NIECE/NEPHEW/PARENT_SIBLING/SIBLING_CHILD resolution from evidence only.
+        val kinEdges = listOf(
+            edge("k-child", "k-parent", FamilyEdgeRole.FATHER),
+            edge("k-parent", "k-uncle", FamilyEdgeRole.BROTHER),
+            edge("k-parent", "k-aunt", FamilyEdgeRole.SISTER),
+            edge("k-parent", "k-unknown-sib", FamilyEdgeRole.SIBLING),
+            edge("k-niece", "k-sibling", FamilyEdgeRole.SISTER),
+            edge("k-nephew", "k-sibling", FamilyEdgeRole.BROTHER),
+            edge("k-uncle", "k-nephew", FamilyEdgeRole.SIBLING), // only establishes sibling link via parent
+            edge("k-nephew-kid", "k-nephew", FamilyEdgeRole.FATHER),
+            edge("k-niece-kid", "k-niece", FamilyEdgeRole.MOTHER),
+            edge("k-p2", "k-u2", FamilyEdgeRole.BROTHER),
+            edge("k-niece", "k-p2", FamilyEdgeRole.FATHER),
+            edge("k-nephew", "k-p2", FamilyEdgeRole.FATHER),
+            edge("k-unk-child", "k-p2", FamilyEdgeRole.FATHER),
+        )
+        assertEquals(FamilyKinshipKind.UNCLE, FamilyKinshipResolver.resolve(campaign, "k-child", "k-uncle", 100, kinEdges).supportedPaths.single().kind)
+        assertEquals(FamilyKinshipKind.AUNT, FamilyKinshipResolver.resolve(campaign, "k-child", "k-aunt", 100, kinEdges).supportedPaths.single().kind)
+        assertEquals(FamilyKinshipKind.PARENT_SIBLING, FamilyKinshipResolver.resolve(campaign, "k-child", "k-unknown-sib", 100, kinEdges).supportedPaths.single().kind)
+        assertEquals(FamilyKinshipKind.NIECE, FamilyKinshipResolver.resolve(campaign, "k-u2", "k-niece", 100, kinEdges).supportedPaths.single().kind)
+        assertEquals(FamilyKinshipKind.NEPHEW, FamilyKinshipResolver.resolve(campaign, "k-u2", "k-nephew", 100, kinEdges).supportedPaths.single().kind)
+        assertEquals(FamilyKinshipKind.SIBLING_CHILD, FamilyKinshipResolver.resolve(campaign, "k-u2", "k-unk-child", 100, kinEdges).supportedPaths.single().kind)
 
         // 3. All quarantine rules + order independence + clean maternal survival.
         val impossibleEdges = listOf(

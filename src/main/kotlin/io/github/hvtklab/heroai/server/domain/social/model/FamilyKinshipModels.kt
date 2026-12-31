@@ -27,8 +27,12 @@ enum class FamilyKinshipKind {
     SIBLING,
     GRANDPARENT,
     GRANDCHILD,
-    AUNT_OR_UNCLE,
-    NIECE_OR_NEPHEW,
+    AUNT,
+    UNCLE,
+    PARENT_SIBLING,
+    NIECE,
+    NEPHEW,
+    SIBLING_CHILD,
     FIRST_COUSIN,
 }
 
