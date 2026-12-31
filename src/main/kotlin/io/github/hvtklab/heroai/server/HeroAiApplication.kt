@@ -72,6 +72,7 @@ fun main(args: Array<String>) {
         sessionService, database.bridgeSessionDao(), database.relationshipDao(), database.memoryDao(), transactionRunner,
         database.playerCrushDao(), database.specialRelationDao(), database.familyEvidenceDao(),
         scenarioProfileProvider = eventIngestionService::retainedProfileFor,
+        organizationEvidenceDao = database.organizationEvidenceDao(),
     )
     val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
         heroAiModule(

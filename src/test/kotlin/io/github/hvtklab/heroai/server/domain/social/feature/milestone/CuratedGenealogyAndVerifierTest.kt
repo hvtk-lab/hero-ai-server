@@ -25,12 +25,17 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.campaign
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.edge
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.vanillaCaoAnchorEdges
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.vanillaCaoClanEdges
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.verifiedCaoProfile
 import kotlin.test.assertTrue
 
-class CuratedGenealogyAndVerifierTest {
-    private val campaign = "camp-cao"
+internal object CaoTestData {
+    const val campaign = "camp-cao"
 
-    private fun edge(
+    fun edge(
         owner: String,
         target: String,
         role: FamilyEdgeRole,
@@ -48,7 +53,7 @@ class CuratedGenealogyAndVerifierTest {
         observedDay = day,
     )
 
-    private fun vanillaCaoAnchorEdges(campaignKey: String = campaign): List<FamilyEvidenceEdgeEntity> = listOf(
+    fun vanillaCaoAnchorEdges(campaignKey: String = campaign): List<FamilyEvidenceEdgeEntity> = listOf(
         edge(CuratedGenealogyCatalogue.CAO_CAO_ID, CuratedGenealogyCatalogue.CAO_SONG_ID, FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS, campaignKey = campaignKey),
         edge(CuratedGenealogyCatalogue.CAO_DE_ID, CuratedGenealogyCatalogue.CAO_SONG_ID, FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS, campaignKey = campaignKey),
         edge(CuratedGenealogyCatalogue.CAO_SONG_ID, CuratedGenealogyCatalogue.CAO_CAO_ID, FamilyEdgeRole.CHILD, FamilyEvidenceSlot.CHILDREN, campaignKey = campaignKey),
@@ -59,7 +64,7 @@ class CuratedGenealogyAndVerifierTest {
         edge(CuratedGenealogyCatalogue.CAO_CHUN_ID, CuratedGenealogyCatalogue.CAO_REN_ID, FamilyEdgeRole.BROTHER, FamilyEvidenceSlot.SIBLINGS, campaignKey = campaignKey),
     )
 
-    private fun vanillaCaoClanEdges(campaignKey: String = campaign): List<OrganizationEvidenceEdgeEntity> =
+    fun vanillaCaoClanEdges(campaignKey: String = campaign): List<OrganizationEvidenceEdgeEntity> =
         CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS.map { heroId ->
             OrganizationEvidenceEdgeEntity(
                 campaignKey = campaignKey,
@@ -73,7 +78,7 @@ class CuratedGenealogyAndVerifierTest {
             )
         }
 
-    private fun verifiedCaoProfile(
+    fun verifiedCaoProfile(
         profileId: String? = VanillaCampaignVerifier.VANILLA_PROFILE_ID,
         heroSha: String? = VanillaCampaignVerifier.EXPECTED_HERO_SHA256,
         storySha: String? = VanillaCampaignVerifier.EXPECTED_STORY_HERO_SHA256,
@@ -117,7 +122,9 @@ class CuratedGenealogyAndVerifierTest {
             ),
         ),
     )
+}
 
+class CuratedGenealogyAndVerifierTest {
     @Test
     fun all23VanillaScenariosVerifyAndProduceExactSixNewCaoPairs() {
         assertEquals(23, VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS.size)

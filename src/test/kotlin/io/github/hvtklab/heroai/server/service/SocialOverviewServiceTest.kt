@@ -34,6 +34,13 @@ import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationCoverageStatus
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSlot
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
+import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceCoverageEntity
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -758,6 +765,75 @@ class SocialOverviewServiceTest {
             }
             assertEquals(RelationLevel.BEST_FRIEND, byPartner.getValue(cousin).relationLevel)
             assertEquals(RelationLevel.BONDED, byPartner.getValue(unrelated).relationLevel)
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun lookupRejectsCuratedCousinsWhenScenarioClanContradictsAnchors() = runTest {
+        val tempDir = Files.createTempDirectory("hero-ai-social-overview-cap-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+            )
+            val overviewService = SocialOverviewService(
+                sessionService = sessionService,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                relationshipDao = db.relationshipDao(),
+                memoryDao = db.memoryDao(),
+                transactionRunner = tx,
+                specialRelationDao = db.specialRelationDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                scenarioProfileProvider = { CaoTestData.verifiedCaoProfile() },
+            )
+            val sync = sessionService.syncSession(
+                BridgeSyncSessionRequest(
+                    campaign = CampaignRef(playerId, ScenarioId("S10102"), "Player", 160),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(playerId, "Player"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey.value
+            val cao = HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID)
+            val ren = HeroId(CuratedGenealogyCatalogue.CAO_REN_ID)
+            db.familyEvidenceDao().insertEdges(CaoTestData.vanillaCaoAnchorEdges(key))
+            db.relationshipDao().upsertAll(listOf(
+                RelationshipEntity(
+                    campaignKey = key, heroAId = cao.value, heroBId = ren.value, gameDay = 1,
+                    favor = 1500, favorBToA = 1500,
+                    stageAToB = RelationStage.BEST_FRIEND, stageBToA = RelationStage.BEST_FRIEND,
+                ),
+            ))
+            suspend fun level() = overviewService.journal(key, 1L, cao).relationships.single().relationLevel
+            assertEquals(RelationLevel.BEST_FRIEND, level())
+
+            val dao = db.organizationEvidenceDao()
+            val coverage = OrganizationEvidenceCoverageEntity(
+                campaignKey = key, organizationScope = OrganizationScope.CLAN,
+                organizationId = CuratedGenealogyCatalogue.CAO_GENTRY_ID,
+                source = OrganizationEvidenceSource.SCENARIO, slot = OrganizationEvidenceSlot.CLAN_MEMBERS,
+                status = OrganizationCoverageStatus.EMPTY, observedDay = 1,
+            )
+            dao.insertCoverage(listOf(coverage))
+            assertEquals(RelationLevel.BONDED, level())
+
+            val (missing, others) = CaoTestData.vanillaCaoClanEdges(key).partition { it.heroId == ren.value }
+            dao.insertEdges(others)
+            dao.insertCoverage(listOf(coverage.copy(status = OrganizationCoverageStatus.PRESENT, observedDay = 2)))
+            assertEquals(RelationLevel.BONDED, level())
+            dao.insertEdges(missing)
+            assertEquals(RelationLevel.BEST_FRIEND, level())
         } finally {
             db.close()
             tempDir.deleteRecursively()

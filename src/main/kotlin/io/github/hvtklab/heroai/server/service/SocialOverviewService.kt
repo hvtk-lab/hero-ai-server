@@ -24,6 +24,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
@@ -45,6 +46,7 @@ class SocialOverviewService(
     private val familyEvidenceDao: FamilyEvidenceDao? = null,
     private val scenarioProfileProvider: (String) -> NativeScenarioProfileSnapshot? = { null },
     private val log: Logger = DiagLog.session,
+    private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
 ) {
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
         val status = sessionService.getServerStatus()
@@ -80,12 +82,15 @@ class SocialOverviewService(
                 val familyEvidence = familyEvidenceDao?.let { dao ->
                     val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
                     val snap = dao.snapshotAt(campaignKey, cutoffDay)
+                    val orgSnap = organizationEvidenceDao?.snapshotAt(campaignKey, cutoffDay)
                     PreparedFamilyEvidence.prepare(
                         campaignKey = campaignKey,
                         cutoffDay = cutoffDay,
                         edges = snap.edges,
                         coverage = snap.coverage,
                         scenarioId = status.activeCampaign?.scenarioId?.value,
+                        organizationEdges = orgSnap?.edges.orEmpty(),
+                        organizationCoverage = orgSnap?.coverage.orEmpty(),
                         scenarioProfile = scenarioProfileProvider(campaignKey),
                     )
                 }
