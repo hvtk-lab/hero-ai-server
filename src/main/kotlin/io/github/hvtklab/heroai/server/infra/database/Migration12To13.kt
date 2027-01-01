@@ -61,6 +61,8 @@ private data class EpisodeMapRow(
     val heroB: String,
     val bondType: BondType,
     val episodeId: Long,
+    val startedDay: Int,
+    val endedDay: Int?,
 )
 
 private data class BranchKey(
@@ -129,6 +131,7 @@ internal suspend fun migrate12To13Internal(
             started_day INTEGER NOT NULL,
             ended_day INTEGER,
             end_reason TEXT,
+            native_confirmed_game_day INTEGER,
             is_reverted INTEGER NOT NULL DEFAULT 0
         )""",
     )
@@ -158,12 +161,15 @@ internal suspend fun migrate12To13Internal(
     )
     connection.execSQL(
         """CREATE TABLE _v13_sr_episode_map (
-            old_row_id INTEGER PRIMARY KEY NOT NULL,
+            old_row_id INTEGER NOT NULL,
             campaign_key TEXT NOT NULL,
             hero_a_id TEXT NOT NULL,
             hero_b_id TEXT NOT NULL,
             bond_type TEXT NOT NULL,
-            episode_id INTEGER NOT NULL
+            episode_id INTEGER NOT NULL,
+            started_day INTEGER NOT NULL,
+            ended_day INTEGER,
+            PRIMARY KEY(old_row_id, episode_id)
         )""",
     )
 
@@ -252,66 +258,17 @@ internal suspend fun migrate12To13Internal(
 
     val nonRevertedPairsWithHistory = hashSetOf<Triple<String, String, String>>()
     val grouped = legacyRows.groupBy { BranchKey(it.campaignKey, it.isReverted, it.heroA, it.heroB) }
-    val episodeMap = mutableMapOf<Pair<String, Long>, EpisodeMapRow>()
+    val episodeMap = mutableMapOf<Pair<String, Long>, MutableList<EpisodeMapRow>>()
 
     for ((branch, rows) in grouped) {
         if (!branch.isReverted) {
             nonRevertedPairsWithHistory += Triple(branch.campaignKey, branch.heroA, branch.heroB)
         }
-        val mergedEpisodes = mutableListOf<MergedEpisode>()
-        for (row in rows) {
-            val match = mergedEpisodes.firstOrNull { ep ->
-                ep.bondType == row.bondType &&
-                    ep.source == row.source &&
-                    ep.status == row.status &&
-                    ep.endReason == row.endReason &&
-                    intervalsCompatible(ep.status, ep.startedDay, ep.endedDay, row.startedDay, row.endedDay)
-            }
-            if (match != null) {
-                match.oldIds += row.id
-                match.startedDay = minOf(match.startedDay, row.startedDay)
-                if (match.status == SocialBondStatus.ENDED) {
-                    match.endedDay = maxOf(requireNotNull(match.endedDay), requireNotNull(row.endedDay))
-                }
-            } else {
-                mergedEpisodes += MergedEpisode(
-                    oldIds = mutableListOf(row.id),
-                    campaignKey = row.campaignKey,
-                    heroA = row.heroA,
-                    heroB = row.heroB,
-                    bondType = row.bondType,
-                    status = row.status,
-                    endReason = row.endReason,
-                    source = row.source,
-                    startedDay = row.startedDay,
-                    endedDay = row.endedDay,
-                    isReverted = row.isReverted,
-                )
-            }
-        }
+        val mergedEpisodes = resolveBranchEpisodes(branch, rows)
 
-        // Guarantee at most one ACTIVE episode per non-reverted canonical pair via priority.
-        if (!branch.isReverted) {
-            val active = mergedEpisodes.filter { it.status == SocialBondStatus.ACTIVE }
-            if (active.size > 1) {
-                val winner = active.maxWith(
-                    compareBy<MergedEpisode> { it.bondType.priorityRank() }
-                        .thenBy { sourceRank(it.source) }
-                        .thenByDescending { it.startedDay }
-                        .thenByDescending { it.oldIds.minOrNull() ?: 0L },
-                )
-                for (loser in active) {
-                    if (loser === winner) continue
-                    loser.status = SocialBondStatus.ENDED
-                    loser.endReason = SocialBondEndReason.SUPERSEDED
-                    loser.endedDay = maxOf(winner.startedDay, loser.startedDay)
-                }
-            }
-        }
-
-        for (ep in mergedEpisodes.sortedWith(compareBy({ it.startedDay }, { it.oldIds.minOrNull() ?: 0L }))) {
+        for (ep in mergedEpisodes.sortedWith(compareBy({ it.startedDay }, { it.endedDay ?: Int.MAX_VALUE }, { it.oldIds.minOrNull() ?: 0L }))) {
             val episodeId = insertSocialBond(connection, ep)
-            for (oldId in ep.oldIds) {
+            for (oldId in ep.oldIds.distinct()) {
                 val mapRow = EpisodeMapRow(
                     oldRowId = oldId,
                     campaignKey = ep.campaignKey,
@@ -319,8 +276,10 @@ internal suspend fun migrate12To13Internal(
                     heroB = ep.heroB,
                     bondType = ep.bondType,
                     episodeId = episodeId,
+                    startedDay = ep.startedDay,
+                    endedDay = ep.endedDay,
                 )
-                episodeMap[ep.campaignKey to oldId] = mapRow
+                episodeMap.getOrPut(ep.campaignKey to oldId) { mutableListOf() }.add(mapRow)
                 insertEpisodeMap(connection, mapRow)
             }
         }
@@ -403,12 +362,13 @@ internal suspend fun migrate12To13Internal(
     val commandUpdates = mutableListOf<CommandUpdate>()
     val verifiedEpisodeIds = mutableListOf<Triple<String, Long, BondType>>()
     connection.prepare(
-        "SELECT id, campaign_key, payload_json FROM pending_commands WHERE payload_json LIKE '%_kinship%'",
+        "SELECT id, campaign_key, game_day, payload_json FROM pending_commands WHERE payload_json LIKE '%_kinship%'",
     ).use { stmt ->
         while (stmt.step()) {
             val id = stmt.getLong(0)
             val campaignKey = stmt.getText(1)
-            val rawPayload = stmt.getText(2)
+            val cmdGameDay = stmt.getLong(2).toInt()
+            val rawPayload = stmt.getText(3)
             val root = runCatching { ContractJson.parseToJsonElement(rawPayload).jsonObject }.getOrNull()
             val kinship = root?.get("_kinship") as? JsonObject ?: continue
             val pairObj = root["pair"] as? JsonObject
@@ -427,20 +387,23 @@ internal suspend fun migrate12To13Internal(
                 continue
             }
             val (canonA, canonB) = if (pairA <= pairB) pairA to pairB else pairB to pairA
-            val mapped = oldIds.map { oldId -> episodeMap[campaignKey to oldId] }
-            if (mapped.any { it == null }) {
-                commandUpdates += CommandUpdate(id, markInvalidatedPayload(root, "missing_episode_mapping"), invalidate = true)
+            val matchedPerOldId = oldIds.map { oldId ->
+                episodeMap[campaignKey to oldId].orEmpty().filter { ep ->
+                    ep.campaignKey == campaignKey &&
+                        ep.heroA == canonA &&
+                        ep.heroB == canonB &&
+                        ep.bondType == cmdRelation &&
+                        ep.startedDay <= cmdGameDay &&
+                        (ep.endedDay == null || ep.endedDay > cmdGameDay)
+                }
+            }
+            if (matchedPerOldId.any { it.size != 1 }) {
+                commandUpdates += CommandUpdate(id, markInvalidatedPayload(root, "ambiguous_or_mismatched_episode"), invalidate = true)
                 continue
             }
-            val validRows = mapped.filterNotNull()
-            val mismatch = validRows.any {
-                it.campaignKey != campaignKey ||
-                    it.heroA != canonA ||
-                    it.heroB != canonB ||
-                    it.bondType != cmdRelation
-            }
+            val validRows = matchedPerOldId.map { it.single() }
             val distinctEpisodeIds = validRows.map { it.episodeId }.distinct()
-            if (mismatch || distinctEpisodeIds.size != 1) {
+            if (distinctEpisodeIds.size != 1) {
                 commandUpdates += CommandUpdate(id, markInvalidatedPayload(root, "ambiguous_or_mismatched_episode"), invalidate = true)
                 continue
             }
@@ -594,21 +557,111 @@ internal suspend fun migrate12To13Internal(
         "CREATE INDEX index_social_bonds_campaign_key_is_reverted_ended_day " +
             "ON social_bonds (campaign_key, is_reverted, ended_day)",
     )
+    connection.execSQL(SOCIAL_BONDS_ACTIVE_INSERT_TRIGGER_SQL)
+    connection.execSQL(SOCIAL_BONDS_ACTIVE_UPDATE_TRIGGER_SQL)
 }
 
-private fun intervalsCompatible(
-    status: SocialBondStatus,
-    startA: Int,
-    endA: Int?,
-    startB: Int,
-    endB: Int?,
-): Boolean = when (status) {
-    SocialBondStatus.ACTIVE, SocialBondStatus.UNVERIFIED -> true
-    SocialBondStatus.ENDED -> {
-        val aEnd = endA ?: return false
-        val bEnd = endB ?: return false
-        startA <= bEnd && startB <= aEnd
+/**
+ * Resolves overlapping directed v12 rows for one `(campaignKey, isReverted, heroA, heroB)` branch
+ * by sweeping `[startedDay, endedDay ?: ∞)` elementary segments and picking at most one winning
+ * claim per segment (`SPOUSE > BELOVED > LOVER > SWORN_BOND`, then ACTIVE, source, startedDay, id).
+ * Adjacent compatible segments are merged; zero-length `ENDED` history rows are preserved.
+ */
+private fun resolveBranchEpisodes(branch: BranchKey, rows: List<LegacySpecialRow>): List<MergedEpisode> {
+    val result = mutableListOf<MergedEpisode>()
+    val zeroLength = rows.filter { it.status == SocialBondStatus.ENDED && it.endedDay == it.startedDay }
+    for (row in zeroLength.sortedWith(compareBy({ it.startedDay }, { it.id }))) {
+        val match = result.firstOrNull { ep ->
+            ep.bondType == row.bondType &&
+                ep.source == row.source &&
+                ep.status == SocialBondStatus.ENDED &&
+                ep.endReason == row.endReason &&
+                ep.startedDay == row.startedDay &&
+                ep.endedDay == row.endedDay
+        }
+        if (match != null) {
+            match.oldIds += row.id
+        } else {
+            result += MergedEpisode(
+                oldIds = mutableListOf(row.id),
+                campaignKey = row.campaignKey,
+                heroA = row.heroA,
+                heroB = row.heroB,
+                bondType = row.bondType,
+                status = row.status,
+                endReason = row.endReason,
+                source = row.source,
+                startedDay = row.startedDay,
+                endedDay = row.endedDay,
+                isReverted = row.isReverted,
+            )
+        }
     }
+
+    val positive = rows.filter { (it.endedDay ?: Int.MAX_VALUE) > it.startedDay }
+    if (positive.isEmpty()) return result
+
+    val points = sortedSetOf<Int>()
+    for (row in positive) {
+        points += row.startedDay
+        points += (row.endedDay ?: Int.MAX_VALUE)
+    }
+    val orderedPoints = points.toList()
+    val winnerRank = compareBy<LegacySpecialRow> { it.bondType.priorityRank() }
+        .thenBy { if (it.status == SocialBondStatus.ACTIVE) 1 else 0 }
+        .thenBy { sourceRank(it.source) }
+        .thenByDescending { it.startedDay }
+        .thenByDescending { it.id }
+
+    val positiveEpisodes = mutableListOf<MergedEpisode>()
+    for (idx in 0 until orderedPoints.lastIndex) {
+        val t0 = orderedPoints[idx]
+        val t1 = orderedPoints[idx + 1]
+        val covering = positive.filter { it.startedDay <= t0 && (it.endedDay ?: Int.MAX_VALUE) >= t1 }
+        if (covering.isEmpty()) continue
+        val winner = covering.maxWith(winnerRank)
+        val segStatus = if (t1 == Int.MAX_VALUE) winner.status else SocialBondStatus.ENDED
+        val segEndedDay = if (t1 == Int.MAX_VALUE) null else t1
+        val segEndReason = if (segStatus == SocialBondStatus.ENDED) {
+            if (winner.endedDay == t1) winner.endReason else SocialBondEndReason.SUPERSEDED
+        } else {
+            null
+        }
+        val winnerCoveringIds = covering
+            .filter { it.bondType == winner.bondType && it.source == winner.source && it.status == winner.status }
+            .map { it.id }
+
+        val prev = positiveEpisodes.lastOrNull()
+        if (prev != null &&
+            prev.endedDay == t0 &&
+            prev.bondType == winner.bondType &&
+            prev.source == winner.source &&
+            ((prev.status == segStatus && prev.endReason == segEndReason) ||
+                (prev.endReason == SocialBondEndReason.SUPERSEDED && segStatus == SocialBondStatus.ACTIVE))
+        ) {
+            prev.status = segStatus
+            prev.endedDay = segEndedDay
+            prev.endReason = segEndReason
+            prev.oldIds += winnerCoveringIds
+        } else {
+            positiveEpisodes += MergedEpisode(
+                oldIds = winnerCoveringIds.toMutableList(),
+                campaignKey = branch.campaignKey,
+                heroA = branch.heroA,
+                heroB = branch.heroB,
+                bondType = winner.bondType,
+                status = segStatus,
+                endReason = segEndReason,
+                source = winner.source,
+                startedDay = t0,
+                endedDay = segEndedDay,
+                isReverted = branch.isReverted,
+            )
+        }
+    }
+
+    result += positiveEpisodes
+    return result
 }
 
 private fun sourceRank(source: SocialBondSource): Int = when (source) {
@@ -627,8 +680,8 @@ private fun markInvalidatedPayload(root: JsonObject?, reason: String): String {
 private suspend fun insertSocialBond(connection: SQLiteConnection, ep: MergedEpisode): Long {
     connection.prepare(
         """INSERT INTO social_bonds (
-               campaign_key, hero_a_id, hero_b_id, bond_type, status, source, started_day, ended_day, end_reason, is_reverted
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               campaign_key, hero_a_id, hero_b_id, bond_type, status, source, started_day, ended_day, end_reason, native_confirmed_game_day, is_reverted
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)""",
     ).use { stmt ->
         stmt.bindText(1, ep.campaignKey)
         stmt.bindText(2, ep.heroA)
@@ -648,8 +701,8 @@ private suspend fun insertSocialBond(connection: SQLiteConnection, ep: MergedEpi
 private suspend fun insertEpisodeMap(connection: SQLiteConnection, row: EpisodeMapRow) {
     connection.prepare(
         """INSERT INTO _v13_sr_episode_map (
-               old_row_id, campaign_key, hero_a_id, hero_b_id, bond_type, episode_id
-           ) VALUES (?, ?, ?, ?, ?, ?)""",
+               old_row_id, campaign_key, hero_a_id, hero_b_id, bond_type, episode_id, started_day, ended_day
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
     ).use { stmt ->
         stmt.bindLong(1, row.oldRowId)
         stmt.bindText(2, row.campaignKey)
@@ -657,6 +710,8 @@ private suspend fun insertEpisodeMap(connection: SQLiteConnection, row: EpisodeM
         stmt.bindText(4, row.heroB)
         stmt.bindText(5, row.bondType.name)
         stmt.bindLong(6, row.episodeId)
+        stmt.bindLong(7, row.startedDay.toLong())
+        if (row.endedDay == null) stmt.bindNull(8) else stmt.bindLong(8, row.endedDay.toLong())
         stmt.step()
     }
 }

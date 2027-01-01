@@ -5,6 +5,9 @@ import androidx.room3.Insert
 import androidx.room3.Query
 import androidx.room3.Transaction
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
+import io.github.hvtklab.heroai.server.domain.social.model.priorityRank
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 
 @Dao
@@ -64,26 +67,82 @@ interface SocialBondDao {
     )
     suspend fun markRevertedAfter(campaignKey: String, cutoffGameDay: Int)
 
-    /**
-     * Reopens non-reverted episodes that ended after [cutoffGameDay], restoring `LEGACY` rows back
-     * to `UNVERIFIED` (never falsely promoting them to `ACTIVE`).
-     */
     @Query(
-        "UPDATE social_bonds SET " +
-            "status = CASE WHEN source = 'LEGACY' THEN 'UNVERIFIED' ELSE 'ACTIVE' END, " +
-            "end_reason = NULL, ended_day = NULL " +
+        "UPDATE social_bonds SET native_confirmed_game_day = NULL " +
+            "WHERE campaign_key = :campaignKey AND native_confirmed_game_day > :cutoffGameDay",
+    )
+    suspend fun clearNativeConfirmedAfter(campaignKey: String, cutoffGameDay: Int)
+
+    @Query(
+        "UPDATE social_bonds SET native_confirmed_game_day = :confirmedDay " +
+            "WHERE id = :id AND is_reverted = 0 AND status = 'ACTIVE' " +
+            "AND source = 'SIMULATION' AND native_confirmed_game_day IS NULL",
+    )
+    suspend fun markNativeConfirmed(id: Long, confirmedDay: Int): Int
+
+    @Query(
+        "SELECT * FROM social_bonds " +
             "WHERE campaign_key = :campaignKey AND is_reverted = 0 " +
             "AND status = 'ENDED' AND ended_day > :cutoffGameDay " +
-            "AND (source = 'LEGACY' OR NOT EXISTS (" +
-            "  SELECT 1 FROM social_bonds active " +
-            "  WHERE active.campaign_key = social_bonds.campaign_key " +
-            "    AND active.hero_a_id = social_bonds.hero_a_id " +
-            "    AND active.hero_b_id = social_bonds.hero_b_id " +
-            "    AND active.is_reverted = 0 " +
-            "    AND active.status = 'ACTIVE'" +
-            "))",
+            "AND started_day <= :cutoffGameDay " +
+            "ORDER BY started_day ASC, id ASC",
     )
-    suspend fun reopenEndedAfter(campaignKey: String, cutoffGameDay: Int)
+    suspend fun findEndedAfter(campaignKey: String, cutoffGameDay: Int): List<SocialBondEntity>
+
+    @Query(
+        "UPDATE social_bonds SET status = :status, end_reason = NULL, ended_day = NULL " +
+            "WHERE id = :id AND is_reverted = 0 AND status = 'ENDED'",
+    )
+    suspend fun reopenRowAs(id: Long, status: SocialBondStatus): Int
+
+    /**
+     * Reopens non-reverted episodes that ended after [cutoffGameDay], restoring `LEGACY` rows back
+     * to `UNVERIFIED` (never falsely promoting them to `ACTIVE`) and guaranteeing at most one
+     * non-reverted `ACTIVE` row per canonical pair even when multiple ended episodes reopen.
+     */
+    @Transaction
+    suspend fun reopenEndedAfter(campaignKey: String, cutoffGameDay: Int) {
+        val candidates = findEndedAfter(campaignKey, cutoffGameDay)
+        if (candidates.isEmpty()) return
+
+        val existingActivePairs = findActiveByCampaign(campaignKey)
+            .mapTo(hashSetOf()) { it.heroAId to it.heroBId }
+
+        val byPair = candidates.groupBy { it.heroAId to it.heroBId }
+        for ((pairKey, rows) in byPair) {
+            for (legacy in rows.filter { it.source == SocialBondSource.LEGACY }) {
+                reopenRowAs(legacy.id, SocialBondStatus.UNVERIFIED)
+            }
+            if (pairKey in existingActivePairs) continue
+            val winner = rows
+                .filter { it.source != SocialBondSource.LEGACY }
+                .maxWithOrNull(
+                    compareBy<SocialBondEntity> { it.bondType.priorityRank() }
+                        .thenBy {
+                            when (it.source) {
+                                SocialBondSource.NATIVE -> 2
+                                SocialBondSource.SIMULATION -> 1
+                                SocialBondSource.LEGACY -> 0
+                            }
+                        }
+                        .thenBy { it.startedDay }
+                        .thenBy { it.id },
+                ) ?: continue
+            reopenRowAs(winner.id, SocialBondStatus.ACTIVE)
+            existingActivePairs += pairKey
+        }
+    }
+
+    /**
+     * Atomic rewind: reverts future rows first, clears future native confirmations (D23),
+     * and safely reopens eligible ended episodes (F1).
+     */
+    @Transaction
+    suspend fun rewindTo(campaignKey: String, cutoffGameDay: Int) {
+        markRevertedAfter(campaignKey, cutoffGameDay)
+        clearNativeConfirmedAfter(campaignKey, cutoffGameDay)
+        reopenEndedAfter(campaignKey, cutoffGameDay)
+    }
 
     @Transaction
     suspend fun replacePairEpisode(

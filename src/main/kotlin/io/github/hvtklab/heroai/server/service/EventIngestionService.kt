@@ -44,6 +44,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
+import io.github.hvtklab.heroai.server.domain.social.model.priorityRank
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
@@ -440,7 +441,8 @@ class EventIngestionService(
         val markedCrushes = if (tick.hasRoster && playerCrushDao != null) {
             playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
         } else emptySet()
-        val existingBondRows = if (tick.hasRoster && socialBondDao != null) {
+        val needsBondLifecycle = tick.hasRoster || loadAllBonds
+        val existingBondRows = if (needsBondLifecycle && socialBondDao != null) {
             socialBondDao.findAllByCampaign(key)
         } else emptyList()
         val initialActiveBonds = if (existingBondRows.isEmpty()) emptyMap() else SocialBondReconciler.effectiveActiveBonds(existingBondRows)
@@ -518,6 +520,7 @@ class EventIngestionService(
                 pendingBondPairs = pendingBondPairs,
                 deceasedHeroIds = rawEvent.deceasedHeroIds,
                 protectedKinshipPairs = protectedKinshipPairs,
+                useCurrentTickObservations = true,
             ).also { diff ->
                 applySocialBondDiff(diff)
                 audits.addAll(diff.conflictLogs)
@@ -540,7 +543,8 @@ class EventIngestionService(
             SocialBondSyncDiff()
         }
         // Reload after applySocialBondDiff so newly inserted rows carry positive SQLite ids.
-        val persistedBondRows = if (tick.hasRoster && socialBondDao != null) {
+        // F6: Keep bond rows loaded on empty-roster monthly decay ticks so protected bonds never decay.
+        val persistedBondRows = if (needsBondLifecycle && socialBondDao != null) {
             if (bondDiff.isEmpty) existingBondRows else socialBondDao.findAllByCampaign(key)
         } else {
             emptyList()
@@ -837,8 +841,8 @@ class EventIngestionService(
                     },
                 )
                 is SocialChange.Commands -> {
-                    recordSimulationBondsFromCommands(key, day, change.commands)
-                    queued += enqueueCommands(key, day, change.commands)
+                    val allowed = recordSimulationBondsFromCommands(key, day, change.commands)
+                    queued += enqueueCommands(key, day, allowed)
                 }
             }
         }
@@ -894,9 +898,12 @@ class EventIngestionService(
                 val pair = HeroPair(HeroId(row.heroAId), HeroId(row.heroBId))
                 pair to row.toRelationship(pair)
             }
-        val activeBonds = socialBondDao?.findActiveByCampaign(campaign.campaignKey)
-            ?.let { SocialBondReconciler.effectiveActiveBonds(it) }
-            .orEmpty()
+        val allBondRows = socialBondDao?.findAllByCampaign(campaign.campaignKey).orEmpty()
+        val activeBonds = if (allBondRows.isEmpty()) emptyMap() else SocialBondReconciler.effectiveActiveBonds(allBondRows)
+        val unverifiedBonds = if (allBondRows.isEmpty()) emptyMap() else SocialBondReconciler.unverifiedBonds(allBondRows)
+        val pendingRepairs = pendingCommandDao.findUnacked(campaign.campaignKey)
+            .mapNotNull { decodeStoredCommand(it.payloadJson) as? RevokeRelationCommand }
+            .mapTo(hashSetOf()) { it.pair }
         val relationships = if (activeBonds.isEmpty()) relationshipsRaw else relationshipsRaw.mapValues { (pair, rel) ->
             val bond = activeBonds[pair]
             if (bond == null) rel else rel.copy(bond = bond)
@@ -926,6 +933,47 @@ class EventIngestionService(
         val (checkA, checkB) = when (context) {
             is PendingChoiceContext.Proposal -> playerHeroId to context.npcId
             is PendingChoiceContext.LoveRival -> context.suitorId to context.crushId
+        }
+        val targetPair = if (checkA != checkB) HeroPair.of(checkA, checkB) else null
+        val wouldMutateBond = when (context) {
+            is PendingChoiceContext.Proposal -> event.choiceIndex == 0
+            is PendingChoiceContext.LoveRival -> event.choiceIndex != 3
+        }
+        // F5: Defer conflicting replies against UNVERIFIED or pending-repair episodes (and higher-priority active bonds)
+        // without changing bonds, cooldowns, memories, or queueing commands.
+        if (wouldMutateBond && targetPair != null && targetPair in (unverifiedBonds.keys + pendingRepairs)) {
+            log.info(
+                DiagLog.line(
+                    "player_decision_deferred",
+                    "reason" to if (targetPair in unverifiedBonds) "unverified_bond_episode" else "pending_repair",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "gameDay" to gameDay,
+                ),
+            )
+            return 0
+        }
+        if (wouldMutateBond && targetPair != null && context is PendingChoiceContext.Proposal) {
+            val proposedBond = when (context.kind) {
+                ProposalKind.SWORN -> BondType.SWORN_BOND
+                ProposalKind.CONFESS -> BondType.BELOVED
+                ProposalKind.MARRY -> BondType.SPOUSE
+            }
+            val currentActive = activeBonds[targetPair]
+            if (currentActive != null && currentActive.priorityRank() > proposedBond.priorityRank()) {
+                log.info(
+                    DiagLog.line(
+                        "player_decision_deferred",
+                        "reason" to "higher_priority_active_bond",
+                        "campaignKey" to campaign.campaignKey,
+                        "commandId" to event.commandId.value,
+                        "activeBond" to currentActive.name,
+                        "proposedBond" to proposedBond.name,
+                        "gameDay" to gameDay,
+                    ),
+                )
+                return 0
+            }
         }
         // R6 (T14): If a reply targets two anchors in the same curated pack in a vanilla scenario without
         // verified proof (e.g., after restart or session switch), keep the offer pending until fresh proof arrives.
@@ -1009,8 +1057,8 @@ class EventIngestionService(
         }
         dao.markResolved(campaign.campaignKey, event.commandId.value, gameDay)
         pendingCommandDao.markAcked(campaign.campaignKey, listOf(event.commandId.value), gameDay)
-        recordSimulationBondsFromCommands(campaign.campaignKey, gameDay, result.commands)
-        val queued = enqueueCommands(campaign.campaignKey, gameDay, result.commands)
+        val allowedCommands = recordSimulationBondsFromCommands(campaign.campaignKey, gameDay, result.commands)
+        val queued = enqueueCommands(campaign.campaignKey, gameDay, allowedCommands)
         log.info(
             DiagLog.line(
                 "player_decision_resolved",
@@ -1072,6 +1120,9 @@ class EventIngestionService(
         for (ending in diff.endings) {
             dao.markEnded(ending.id, ending.endReason, ending.endedDay)
         }
+        for (confirmation in diff.confirmations) {
+            dao.markNativeConfirmed(confirmation.id, confirmation.confirmedDay)
+        }
         if (diff.inserts.isNotEmpty()) {
             dao.insertAll(diff.inserts)
         }
@@ -1081,11 +1132,15 @@ class EventIngestionService(
         campaignKey: String,
         gameDay: Int,
         commands: List<ServerCommand>,
-    ) {
-        val dao = socialBondDao ?: return
-        val bondCommands = commands.filterIsInstance<SetRelationCommand>()
-        if (bondCommands.isEmpty()) return
-        for (cmd in bondCommands) {
+    ): List<ServerCommand> {
+        val dao = socialBondDao ?: return commands
+        if (commands.none { it is SetRelationCommand }) return commands
+        val allowed = mutableListOf<ServerCommand>()
+        for (cmd in commands) {
+            if (cmd !is SetRelationCommand) {
+                allowed += cmd
+                continue
+            }
             val currentRows = dao.findAllByCampaign(campaignKey)
             val diff = SocialBondReconciler.planSimulationBond(
                 campaignKey = campaignKey,
@@ -1094,8 +1149,22 @@ class EventIngestionService(
                 gameDay = gameDay,
                 existingEpisodes = currentRows,
             )
+            if (diff.blocked) {
+                log.warn(
+                    DiagLog.line(
+                        "simulation_bond_blocked",
+                        "campaignKey" to campaignKey,
+                        "pair" to "${cmd.pair.heroA.value}:${cmd.pair.heroB.value}",
+                        "bond" to cmd.relation.name,
+                        "gameDay" to gameDay,
+                    ),
+                )
+                continue
+            }
             applySocialBondDiff(diff)
+            allowed += cmd
         }
+        return allowed
     }
 
     /**

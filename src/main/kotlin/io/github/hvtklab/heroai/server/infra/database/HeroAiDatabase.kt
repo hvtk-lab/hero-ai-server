@@ -256,6 +256,39 @@ private val migration7To8 = object : Migration(7, 8) {
     }
 }
 
+internal const val SOCIAL_BONDS_ACTIVE_INSERT_TRIGGER_SQL =
+    "CREATE TRIGGER IF NOT EXISTS trg_social_bonds_no_duplicate_active_insert " +
+        "BEFORE INSERT ON social_bonds " +
+        "WHEN NEW.is_reverted = 0 AND NEW.status = 'ACTIVE' " +
+        "BEGIN " +
+        "SELECT RAISE(ABORT, 'Duplicate ACTIVE social_bonds pair') " +
+        "WHERE EXISTS (" +
+        "SELECT 1 FROM social_bonds " +
+        "WHERE campaign_key = NEW.campaign_key " +
+        "AND hero_a_id = NEW.hero_a_id " +
+        "AND hero_b_id = NEW.hero_b_id " +
+        "AND is_reverted = 0 " +
+        "AND status = 'ACTIVE'" +
+        "); " +
+        "END"
+
+internal const val SOCIAL_BONDS_ACTIVE_UPDATE_TRIGGER_SQL =
+    "CREATE TRIGGER IF NOT EXISTS trg_social_bonds_no_duplicate_active_update " +
+        "BEFORE UPDATE OF campaign_key, hero_a_id, hero_b_id, is_reverted, status ON social_bonds " +
+        "WHEN NEW.is_reverted = 0 AND NEW.status = 'ACTIVE' " +
+        "BEGIN " +
+        "SELECT RAISE(ABORT, 'Duplicate ACTIVE social_bonds pair') " +
+        "WHERE EXISTS (" +
+        "SELECT 1 FROM social_bonds " +
+        "WHERE id != NEW.id " +
+        "AND campaign_key = NEW.campaign_key " +
+        "AND hero_a_id = NEW.hero_a_id " +
+        "AND hero_b_id = NEW.hero_b_id " +
+        "AND is_reverted = 0 " +
+        "AND status = 'ACTIVE'" +
+        "); " +
+        "END"
+
 fun openHeroAiDatabase(dbPath: String): HeroAiDatabase {
     val dbFile = File(dbPath)
     dbFile.parentFile?.mkdirs()
@@ -263,6 +296,20 @@ fun openHeroAiDatabase(dbPath: String): HeroAiDatabase {
     return Room.databaseBuilder<HeroAiDatabase>(name = dbFile.absolutePath)
         .setDriver(BundledSQLiteDriver())
         .addMigrations(migration1To2, migration2To3, migration3To4, migration7To8, migration12To13)
+        .addCallback(
+            object : RoomDatabase.Callback() {
+                override suspend fun onCreate(connection: SQLiteConnection) {
+                    connection.execSQL(SOCIAL_BONDS_ACTIVE_INSERT_TRIGGER_SQL)
+                    connection.execSQL(SOCIAL_BONDS_ACTIVE_UPDATE_TRIGGER_SQL)
+                }
+
+                override suspend fun onOpen(connection: SQLiteConnection) {
+                    connection.execSQL("DROP INDEX IF EXISTS index_social_bonds_unique_active_pair")
+                    connection.execSQL(SOCIAL_BONDS_ACTIVE_INSERT_TRIGGER_SQL)
+                    connection.execSQL(SOCIAL_BONDS_ACTIVE_UPDATE_TRIGGER_SQL)
+                }
+            },
+        )
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()

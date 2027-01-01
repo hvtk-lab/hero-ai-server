@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 13,
-    "identityHash": "e9e744b085e88a5d48d364fc0812a396",
+    "identityHash": "65de21c90389442a832333dffb797450",
     "entities": [
       {
         "tableName": "campaigns",
@@ -1110,7 +1110,7 @@
       },
       {
         "tableName": "social_bonds",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `campaign_key` TEXT NOT NULL, `hero_a_id` TEXT NOT NULL, `hero_b_id` TEXT NOT NULL, `bond_type` TEXT NOT NULL, `status` TEXT NOT NULL, `source` TEXT NOT NULL, `started_day` INTEGER NOT NULL, `ended_day` INTEGER, `end_reason` TEXT, `is_reverted` INTEGER NOT NULL DEFAULT 0)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `campaign_key` TEXT NOT NULL, `hero_a_id` TEXT NOT NULL, `hero_b_id` TEXT NOT NULL, `bond_type` TEXT NOT NULL, `status` TEXT NOT NULL, `source` TEXT NOT NULL, `started_day` INTEGER NOT NULL, `ended_day` INTEGER, `end_reason` TEXT, `native_confirmed_game_day` INTEGER, `is_reverted` INTEGER NOT NULL DEFAULT 0)",
         "fields": [
           {
             "fieldPath": "id",
@@ -1169,6 +1169,11 @@
             "fieldPath": "endReason",
             "columnName": "end_reason",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "nativeConfirmedGameDay",
+            "columnName": "native_confirmed_game_day",
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "isReverted",
@@ -1603,7 +1608,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e9e744b085e88a5d48d364fc0812a396')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '65de21c90389442a832333dffb797450')"
     ]
   }
 }

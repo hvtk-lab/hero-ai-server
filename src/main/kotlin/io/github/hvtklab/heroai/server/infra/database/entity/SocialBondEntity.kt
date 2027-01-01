@@ -45,6 +45,8 @@ data class SocialBondEntity(
     val endedDay: Int? = null,
     @ColumnInfo(name = "end_reason")
     val endReason: SocialBondEndReason? = null,
+    @ColumnInfo(name = "native_confirmed_game_day")
+    val nativeConfirmedGameDay: Int? = null,
     @ColumnInfo(name = "is_reverted", defaultValue = "0")
     val isReverted: Boolean = false,
 )

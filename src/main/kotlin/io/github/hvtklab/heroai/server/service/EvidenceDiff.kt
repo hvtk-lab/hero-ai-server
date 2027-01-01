@@ -76,39 +76,3 @@ internal class EvidenceDiffAccumulator<K, E, EdgeRow, CoverageRow>(
         }
     }
 }
-
-/**
- * Shared pure-Kotlin rewind & latest-coverage helpers (`#81`, D20).
- * Tie-breaks same-day coverage rows deterministically by `(observedDay, id)`.
- */
-internal object EvidenceTimeline {
-    fun <T> latestCoverageByKey(
-        rows: List<T>,
-        cutoffDay: Int,
-        isReverted: (T) -> Boolean,
-        observedDay: (T) -> Int,
-        id: (T) -> Long,
-        key: (T) -> Any,
-    ): Map<Any, T> {
-        val best = linkedMapOf<Any, T>()
-        for (row in rows) {
-            if (isReverted(row) || observedDay(row) > cutoffDay) continue
-            val k = key(row)
-            val prev = best[k]
-            if (prev == null ||
-                observedDay(row) > observedDay(prev) ||
-                (observedDay(row) == observedDay(prev) && id(row) > id(prev))
-            ) {
-                best[k] = row
-            }
-        }
-        return best
-    }
-
-    fun isEdgeActiveAt(
-        isReverted: Boolean,
-        observedDay: Int,
-        endedDay: Int?,
-        cutoffDay: Int,
-    ): Boolean = !isReverted && observedDay <= cutoffDay && (endedDay == null || endedDay > cutoffDay)
-}
