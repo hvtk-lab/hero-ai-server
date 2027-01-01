@@ -1,4 +1,5 @@
 {
+  "id": "xiahou",
   "version": "xiahou-v1",
   "familyName": "Xiahou of Qiao",
   "clanId": "GI103215",
@@ -28,12 +29,13 @@
     { "child": "WJ10034", "parent": "placeholder:xiahou-p-dun", "role": "FATHER" },
     { "child": "placeholder:xiahou-p-yuan", "parent": "placeholder:xiahou-gp-1", "role": "FATHER" },
     { "child": "WJ10035", "parent": "placeholder:xiahou-p-yuan", "role": "FATHER" },
-    { "child": "placeholder:xiahou-p-shang", "parent": "placeholder:xiahou-p-yuan", "role": "FATHER" },
+    { "child": "placeholder:xiahou-p-shang-gp", "parent": "placeholder:xiahou-gp-1", "role": "FATHER" },
+    { "child": "placeholder:xiahou-p-shang", "parent": "placeholder:xiahou-p-shang-gp", "role": "FATHER" },
     { "child": "WJ10398", "parent": "placeholder:xiahou-p-shang", "role": "FATHER" },
     { "child": "WJ10392", "parent": "placeholder:xiahou-p-shang", "role": "FATHER" }
   ],
   "sourceCitations": [
-    "Records of the Three Kingdoms, vol. 9 (Xiahou Yuan as Xiahou Dun's clan cousin; Xiahou Shang as nephew-generation clan relative)"
+    "Records of the Three Kingdoms, vol. 9 (Xiahou Yuan as Xiahou Dun's clan cousin; Xiahou Shang as Xiahou Yuan's nephew-generation clan cousin, 从子)"
   ],
-  "reviewNotes": "Independent Xiahou biological tree (kept separate from Cao per Sanguozhi vol. 1). Uses anonymous placeholder intermediaries only."
+  "reviewNotes": "Independent Xiahou biological tree (kept separate from Cao per Sanguozhi vol. 1). Shang and De share an anonymous cousin-father so both Yuan->Shang and Dun->Shang resolve as FIRST_COUSIN_CHILD with no uncle path."
 }

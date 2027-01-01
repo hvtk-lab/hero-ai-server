@@ -233,10 +233,11 @@ class EventIngestionService(
                         if (event.heroes.isNotEmpty()) {
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
-                        batchScenarioProfile = event.scenarioProfile
+                        val effectiveProfile = mergeSameTickProfile(event)
+                        batchScenarioProfile = effectiveProfile
                         batchTickDay = event.date.gameDay
                         val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
-                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits, request.sessionEpoch)
+                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, effectiveProfile, audits, request.sessionEpoch)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -356,11 +357,35 @@ class EventIngestionService(
      * - Monthly decay due: Time `O(R log R)`, Space `O(R)`.
      * (`R` = relationships in campaign, `N` = heroes, `Q` = social quota, `M` = province peers, `T` = avg traits).
      */
+    /**
+     * Combines an existing [DayTickEvent.scenarioProfile] with complete same-tick `liveFamily` records
+     * so Bridge can omit already-captured living heroes from `anchorFamilies` without losing proof.
+     * Never fabricates a profile when `scenarioProfile` is null, and marks any conflicting duplicate
+     * incomplete so only the affected family pack is rejected.
+     */
+    private fun mergeSameTickProfile(event: DayTickEvent): NativeScenarioProfileSnapshot? {
+        val base = event.scenarioProfile ?: return null
+        val merged = linkedMapOf<HeroId, io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot>()
+        base.anchorFamilies?.let { merged.putAll(it) }
+        for (hero in event.heroes) {
+            val live = hero.nativeSocial?.liveFamily ?: continue
+            if (live.fathers == null || live.mothers == null || live.children == null || live.siblings == null) continue
+            val existing = merged[hero.heroId]
+            if (existing == null) {
+                merged[hero.heroId] = live
+            } else if (existing != live) {
+                merged[hero.heroId] = io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot()
+            }
+        }
+        return base.copy(anchorFamilies = merged.ifEmpty { null })
+    }
+
     private suspend fun handleDayTick(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: DayTickEvent,
         rawEvent: DayTickEvent,
+        effectiveProfile: NativeScenarioProfileSnapshot?,
         audits: MutableList<String>,
         sessionEpoch: Long? = null,
     ): DayTickOutcome {
@@ -434,17 +459,16 @@ class EventIngestionService(
                 scenarioId = campaign.scenarioId,
                 organizationEdges = orgSnap?.edges.orEmpty(),
                 organizationCoverage = orgSnap?.coverage.orEmpty(),
-                scenarioProfile = rawEvent.scenarioProfile,
+                scenarioProfile = effectiveProfile,
             ).also {
-                val incomingProfile = rawEvent.scenarioProfile
-                if (incomingProfile != null) {
-                    retainedProfiles[key] = RetainedScenarioProfile(sessionEpoch, gameDay, incomingProfile)
+                if (effectiveProfile != null) {
+                    retainedProfiles[key] = RetainedScenarioProfile(sessionEpoch, gameDay, effectiveProfile)
                 } else {
                     retainedProfiles.remove(key)
                 }
             }
         } else {
-            if (rawEvent.scenarioProfile == null) {
+            if (effectiveProfile == null) {
                 retainedProfiles.remove(key)
             }
             null

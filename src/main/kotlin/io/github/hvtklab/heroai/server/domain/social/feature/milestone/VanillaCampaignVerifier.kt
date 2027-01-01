@@ -12,12 +12,31 @@ import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeE
 import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceEdgeEntity
 
+/** Typed failure classification so callers never parse diagnostic reason strings. */
+enum class VanillaVerificationFailure {
+    UNSUPPORTED_SCENARIO,
+    MISSING_SCENARIO_PROFILE,
+    UNVERIFIED_PROFILE,
+    CATALOGUE_HASH_MISMATCH,
+    MISSING_RUNTIME_ANCHOR_FAMILIES,
+    MISSING_RUNTIME_ANCHORS,
+    INCOMPLETE_RUNTIME_ANCHOR,
+    CONFLICTING_RUNTIME_PROOF,
+    ANCHOR_SELF_EDGE,
+    MISSING_RUNTIME_ANCHOR_LINK,
+    ANCHOR_DUAL_PARENT_ROLE,
+    CONTRADICTING_ANCHOR_FATHER,
+    CLAN_ANCHOR_MISMATCH,
+    NO_CURATED_PACKS,
+}
+
 /** Result of Server-only vanilla identity verification for one campaign at a cutoff day. */
 data class VanillaVerificationResult(
     val verified: Boolean,
     val reason: String,
     val catalogue: CuratedGenealogyCatalogue? = null,
     val catalogues: List<CuratedGenealogyCatalogue> = listOfNotNull(catalogue),
+    val failure: VanillaVerificationFailure? = null,
 ) {
     val catalogueVersion: String?
         get() = if (catalogues.size <= 1) catalogue?.version else catalogues.joinToString(",") { it.version }
@@ -66,9 +85,10 @@ object VanillaCampaignVerifier {
     )
 
     /**
-     * Verifies all registered curated genealogy packs independently and returns every verified pack.
-     * Falls back to `CAO_V1` when a legacy 5-anchor Bridge snapshot omits the extended `cao-v2` anchors
-     * (`WJ10031` Cao Hong, `WJ10135` Cao Xiu) so older clients degrade gracefully without losing core Cao checks.
+     * Verifies all registered curated genealogy packs independently and returns at most one verified
+     * variant per family. Falls back to a pack's declared `legacyVariants` only when the primary pack
+     * fails solely due to [VanillaVerificationFailure.MISSING_RUNTIME_ANCHORS] (never to hide a hash
+     * mismatch, contradiction, or corrupted proof).
      */
     fun verifyAll(
         campaignKey: String,
@@ -95,27 +115,27 @@ object VanillaCampaignVerifier {
             )
             if (res.verified && res.catalogue != null) {
                 verifiedPacks += res.catalogue
-            } else {
-                if (pack.clanId == CuratedGenealogyCatalogue.CAO_GENTRY_ID &&
-                    res.reason.startsWith("missing_runtime_anchors:")
-                ) {
-                    val v1 = verify(
+                continue
+            }
+            if (res.failure == VanillaVerificationFailure.MISSING_RUNTIME_ANCHORS && pack.legacyVariants.isNotEmpty()) {
+                val fallback = pack.legacyVariants.firstNotNullOfOrNull { legacy ->
+                    verify(
                         campaignKey = campaignKey,
                         scenarioId = scenarioId,
                         cutoffDay = cutoffDay,
                         familyEdges = familyEdges,
                         organizationEdges = organizationEdges,
                         organizationCoverage = organizationCoverage,
-                        catalogue = CuratedGenealogyCatalogue.CAO_V1,
+                        catalogue = legacy,
                         scenarioProfile = scenarioProfile,
-                    )
-                    if (v1.verified && v1.catalogue != null) {
-                        verifiedPacks += v1.catalogue
-                        continue
-                    }
+                    ).takeIf { it.verified && it.catalogue != null }?.catalogue
                 }
-                if (firstFailure == null) firstFailure = res
+                if (fallback != null) {
+                    verifiedPacks += fallback
+                    continue
+                }
             }
+            if (firstFailure == null) firstFailure = res
         }
         return if (verifiedPacks.isNotEmpty()) {
             VanillaVerificationResult(
@@ -125,7 +145,11 @@ object VanillaCampaignVerifier {
                 catalogues = verifiedPacks,
             )
         } else {
-            firstFailure ?: VanillaVerificationResult(verified = false, reason = "no_curated_packs")
+            firstFailure ?: VanillaVerificationResult(
+                verified = false,
+                reason = "no_curated_packs",
+                failure = VanillaVerificationFailure.NO_CURATED_PACKS,
+            )
         }
     }
 
@@ -178,6 +202,7 @@ object VanillaCampaignVerifier {
             return VanillaVerificationResult(
                 verified = false,
                 reason = "missing_runtime_anchors:${missingAnchors.joinToString(",")}",
+                failure = VanillaVerificationFailure.MISSING_RUNTIME_ANCHORS,
             )
         }
 

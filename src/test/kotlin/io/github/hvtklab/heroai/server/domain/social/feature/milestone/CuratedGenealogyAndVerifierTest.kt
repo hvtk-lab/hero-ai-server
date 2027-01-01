@@ -435,17 +435,78 @@ class CuratedGenealogyAndVerifierTest {
             )
         }
 
-        // Xiahou tree: cousins, uncle/nephew, first cousins once removed (blocked), second cousins (allowed)
+        // Xiahou tree: cousins, first cousins once removed (blocked in both directions, no leftover uncle path), second cousins (allowed)
         assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN), evidence.explain("WJ10034", "WJ10035").supportedPaths.map { it.kind }.toSet())
-        assertEquals(setOf(FamilyKinshipKind.SIBLING_CHILD), evidence.explain("WJ10035", "WJ10398").supportedPaths.map { it.kind }.toSet())
-        assertEquals(setOf(FamilyKinshipKind.PARENT_SIBLING), evidence.explain("WJ10398", "WJ10035").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN_CHILD), evidence.explain("WJ10035", "WJ10398").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.PARENT_FIRST_COUSIN), evidence.explain("WJ10398", "WJ10035").supportedPaths.map { it.kind }.toSet())
         assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN_CHILD), evidence.explain("WJ10034", "WJ10398").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.PARENT_FIRST_COUSIN), evidence.explain("WJ10398", "WJ10034").supportedPaths.map { it.kind }.toSet())
         assertEquals(setOf(FamilyKinshipKind.PARENT_FIRST_COUSIN), evidence.explain("WJ10427", "WJ10035").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN_CHILD), evidence.explain("WJ10035", "WJ10427").supportedPaths.map { it.kind }.toSet())
         assertEquals(setOf(FamilyKinshipKind.PARENT_FIRST_COUSIN), evidence.explain("WJ10215", "WJ10034").supportedPaths.map { it.kind }.toSet())
         assertTrue(evidence.explain("WJ10427", "WJ10215").supportedPaths.isEmpty(), "Second cousins Xiahou Mao <-> Xiahou Ba stay allowed")
+
+        for (action in ProposalKind.entries) {
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10035", "Xiahou Yuan"), hero("WJ10398", "Xiahou Shang"), action, null, evidence).decision)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10398", "Xiahou Shang"), hero("WJ10035", "Xiahou Yuan"), action, null, evidence).decision)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10427", "Xiahou Mao"), hero("WJ10035", "Xiahou Yuan"), action, null, evidence).decision)
+            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("WJ10427", "Xiahou Mao"), hero("WJ10215", "Xiahou Ba"), action, null, evidence).decision)
+        }
 
         // Separate Cao and Xiahou trees: zero links between Cao and Xiahou
         assertTrue(evidence.explain("WJ10001", "WJ10034").supportedPaths.isEmpty())
         assertTrue(evidence.explain("WJ10104", "WJ10427").supportedPaths.isEmpty())
+
+        // Pack isolation: valid Cao + invalid Xiahou enables only Cao; invalid Cao + valid Xiahou enables only Xiahou.
+        val badXiahou = fullAnchors.toMutableMap().apply { put(HeroId("WJ10427"), emptySnap) }
+        val onlyCao = VanillaCampaignVerifier.verifyAll(campaign, "S10102", 1, nativeEdges, scenarioProfile = verifiedCaoProfile(overrideAnchors = badXiahou))
+        assertTrue(onlyCao.verified)
+        assertEquals(listOf("cao-v2"), onlyCao.catalogues.map { it.version })
+
+        val badCao = fullAnchors.toMutableMap().apply { put(HeroId("WJ10001"), emptySnap) }
+        val onlyXiahou = VanillaCampaignVerifier.verifyAll(campaign, "S10102", 1, nativeEdges, scenarioProfile = verifiedCaoProfile(overrideAnchors = badCao))
+        assertTrue(onlyXiahou.verified)
+        assertEquals(listOf("xiahou-v1"), onlyXiahou.catalogues.map { it.version })
+
+        // Legacy 5-anchor Cao profile activates cao-v1 via data-defined legacyVariants.
+        val legacyCao = VanillaCampaignVerifier.verifyAll(campaign, "S10102", 1, vanillaCaoAnchorEdges(), scenarioProfile = verifiedCaoProfile())
+        assertTrue(legacyCao.verified)
+        assertEquals(listOf("cao-v1"), legacyCao.catalogues.map { it.version })
+    }
+
+    @Test
+    fun maternalFirstCousinOnceRemovedStaysDescriptiveAndAllowedWhileDisputedAgnaticDefers() {
+        fun hero(id: String, name: String) = HeroSnapshot(heroId = HeroId(id), name = name)
+
+        // Maternal first cousin once removed: A -> mother M -> father GP -> GGP <- father U <- B
+        val maternalEdges = listOf(
+            edge("A", "M", FamilyEdgeRole.MOTHER, FamilyEvidenceSlot.MOTHERS),
+            edge("M", "GP", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS),
+            edge("GP", "GGP", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS),
+            edge("U", "GGP", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS),
+            edge("B", "U", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS),
+        )
+        val maternalEvidence = PreparedFamilyEvidence.prepare(campaign, 1, maternalEdges)
+        assertEquals(setOf(FamilyKinshipKind.PARENT_FIRST_COUSIN), maternalEvidence.explain("A", "B").supportedPaths.map { it.kind }.toSet())
+        assertFalse(maternalEvidence.hasConfirmedKinship("A", "B"))
+        for (action in ProposalKind.entries) {
+            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("A", "A"), hero("B", "B"), action, null, maternalEvidence).decision)
+            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("B", "B"), hero("A", "A"), action, null, maternalEvidence).decision)
+        }
+
+        // Disputed agnatic first cousin once removed: A -> FA -> GPA -> (disputed GGP vs OTHER) <- FB <- B
+        val disputedAgnaticEdges = listOf(
+            edge("A", "FA", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS),
+            edge("FA", "GPA", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS),
+            edge("GPA", "GGP", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS, source = FamilyEvidenceSource.SCENARIO),
+            edge("GPA", "OTHER_GGP", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS, source = FamilyEvidenceSource.LIVE),
+            edge("FB", "GGP", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS),
+            edge("B", "FB", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS),
+        )
+        val disputedEvidence = PreparedFamilyEvidence.prepare(campaign, 1, disputedAgnaticEdges)
+        for (action in ProposalKind.entries) {
+            assertEquals(ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE, ProposalEligibility.check(hero("A", "A"), hero("B", "B"), action, null, disputedEvidence).decision)
+            assertEquals(ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE, ProposalEligibility.check(hero("B", "B"), hero("A", "A"), action, null, disputedEvidence).decision)
+        }
     }
 }

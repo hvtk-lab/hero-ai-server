@@ -103,7 +103,7 @@ internal object KinshipBondReconciler {
         for ((pair, roles) in candidates) {
             if (playerHeroId in pair.toList() || pair in pendingBondPairs) continue
             if (SpecialRelationType.SPOUSE in roles) continue // Native separation remains unsupported.
-            val paths = familyEvidence.explain(pair.heroA.value, pair.heroB.value).supportedPaths
+            val paths = familyEvidence.prohibitedPaths(pair.heroA.value, pair.heroB.value)
             if (paths.isEmpty()) continue
             val heroA = heroById[pair.heroA] ?: continue
             val heroB = heroById[pair.heroB] ?: continue

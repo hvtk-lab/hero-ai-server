@@ -60,6 +60,8 @@ data class CuratedGenealogyCatalogue(
     val requiredFatherLinks: List<Pair<String, String>> = emptyList(),
     val requiredSiblingPairs: List<Pair<String, String>> = emptyList(),
     val noFatherAnchors: Set<String> = emptySet(),
+    val id: String = version,
+    val legacyVariants: List<CuratedGenealogyCatalogue> = emptyList(),
 ) {
     init {
         validate()
@@ -263,6 +265,7 @@ private data class CuratedLinkDto(val child: String, val parent: String, val rol
 
 @Serializable
 private data class CuratedGenealogyPackDto(
+    val id: String,
     val version: String,
     val familyName: String,
     val clanId: String,
@@ -273,20 +276,23 @@ private data class CuratedGenealogyPackDto(
     val curatedLinks: List<CuratedLinkDto>,
     val sourceCitations: List<String>,
     val reviewNotes: String,
+    val legacyVariants: List<CuratedGenealogyPackDto> = emptyList(),
 ) {
-    fun toCatalogue(): CuratedGenealogyCatalogue {
+    fun toCatalogue(sourceFile: String = version): CuratedGenealogyCatalogue {
         fun nodeOf(id: String): GenealogyNode =
             if (CuratedGenealogyCatalogue.isPlaceholderId(id)) GenealogyNode.Anonymous(id)
             else GenealogyNode.NativeHero(id)
 
+        require(id.isNotBlank()) { "Curated genealogy pack $sourceFile has blank id" }
         return CuratedGenealogyCatalogue(
+            id = id,
             version = version,
             familyName = familyName,
             clanId = clanId,
             anchorHeroIds = anchorHeroIds.toCollection(linkedSetOf()),
             requiredFatherLinks = requiredFatherLinks.map { it.child to it.father },
             requiredSiblingPairs = requiredSiblingPairs.map { pair ->
-                require(pair.size == 2) { "Sibling pair must have 2 hero IDs in $version: $pair" }
+                require(pair.size == 2) { "Sibling pair must have 2 hero IDs in $sourceFile ($version): $pair" }
                 pair[0] to pair[1]
             },
             noFatherAnchors = noFatherAnchors.toCollection(linkedSetOf()),
@@ -299,13 +305,15 @@ private data class CuratedGenealogyPackDto(
             },
             sourceCitations = sourceCitations,
             reviewNotes = reviewNotes,
+            legacyVariants = legacyVariants.map { it.toCatalogue(sourceFile) },
         )
     }
 }
 
 /**
  * Loads and validates all declarative curated genealogy JSON packs under `resources/genealogy/`.
- * Adding a new family pack is a pure JSON addition plus regression tests — no Kotlin verifier edits needed.
+ * The pack index `genealogy/packs.json` is generated at build time by Gradle from JSON files in `src/main/resources/genealogy/`.
+ * Adding a new family pack is a single JSON file addition plus tests — no Kotlin verifier or Bridge edits needed.
  */
 object CuratedGenealogyRegistry {
     private const val INDEX_PATH = "genealogy/packs.json"
@@ -315,19 +323,33 @@ object CuratedGenealogyRegistry {
     fun loadAll(): List<CuratedGenealogyCatalogue> {
         val loader = CuratedGenealogyRegistry::class.java.classLoader
         val indexText = loader.getResourceAsStream(INDEX_PATH)?.bufferedReader()?.use { it.readText() }
-            ?: error("Missing curated genealogy index resource: $INDEX_PATH")
+            ?: error("Missing generated curated genealogy index resource: $INDEX_PATH")
         val packFiles = ContractJson.decodeFromString<List<String>>(indexText)
         val packs = packFiles.map { fileName ->
             val path = "genealogy/$fileName"
             val text = loader.getResourceAsStream(path)?.bufferedReader()?.use { it.readText() }
                 ?: error("Missing curated genealogy pack resource: $path")
-            ContractJson.decodeFromString<CuratedGenealogyPackDto>(text).toCatalogue()
+            try {
+                ContractJson.decodeFromString<CuratedGenealogyPackDto>(text).toCatalogue(fileName)
+            } catch (ex: Exception) {
+                throw IllegalArgumentException("Invalid curated genealogy pack $fileName: ${ex.message}", ex)
+            }
         }
-        // Guard against duplicate versions or colliding placeholder IDs across packs.
+        // Guard against duplicate family IDs, duplicate versions, or colliding placeholder IDs across packs.
+        val seenIds = hashSetOf<String>()
         val seenVersions = hashSetOf<String>()
         val seenPlaceholders = hashSetOf<String>()
         for (pack in packs) {
+            require(seenIds.add(pack.id)) { "Duplicate curated genealogy pack id: ${pack.id}" }
             require(seenVersions.add(pack.version)) { "Duplicate curated genealogy version: ${pack.version}" }
+            for (legacy in pack.legacyVariants) {
+                require(legacy.id == pack.id) {
+                    "Legacy variant ${legacy.version} must share family id ${pack.id}, got ${legacy.id}"
+                }
+                require(seenVersions.add(legacy.version)) {
+                    "Duplicate curated genealogy version: ${legacy.version}"
+                }
+            }
             val packPlaceholders = pack.links.flatMap { listOf(it.child, it.parent) }
                 .filterIsInstance<GenealogyNode.Anonymous>()
                 .map { it.id }

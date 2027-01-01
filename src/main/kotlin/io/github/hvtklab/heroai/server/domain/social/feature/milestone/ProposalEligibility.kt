@@ -8,6 +8,8 @@ import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfil
 import io.github.hvtklab.heroai.server.domain.social.FamilyKinshipResolver
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipExplanation
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipKind
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipPath
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyPathStepRelation
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyQuarantineReason
 import io.github.hvtklab.heroai.server.domain.social.model.ParentalRole
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
@@ -68,9 +70,13 @@ class PreparedFamilyEvidence private constructor(
     fun explain(heroAId: String, heroBId: String): FamilyKinshipExplanation =
         graph.resolve(heroAId, heroBId)
 
-    /** True if a confirmed `#66` or verified curated kinship path connects the pair. */
+    /** Confirmed paths that trigger proposal/reconciliation restrictions (agnatic-only for first cousins once removed). */
+    fun prohibitedPaths(heroAId: String, heroBId: String): List<FamilyKinshipPath> =
+        graph.resolve(heroAId, heroBId).supportedPaths.filter(::isProhibitedPath)
+
+    /** True if a confirmed prohibited kinship path connects the pair. */
     fun hasConfirmedKinship(heroAId: String, heroBId: String): Boolean =
-        graph.resolve(heroAId, heroBId).supportedPaths.isNotEmpty()
+        prohibitedPaths(heroAId, heroBId).isNotEmpty()
 
     /** Checks shared-child evidence across all family evidence edges (including deceased/off-roster/generated). */
     fun sharedChildStatus(heroAId: String, heroBId: String): FamilyKinshipResolver.PreparedFamilyGraph.SharedChildResult =
@@ -125,9 +131,10 @@ class PreparedFamilyEvidence private constructor(
 
     private fun evaluatePair(first: String, second: String): PairVerdict {
         val explanation = graph.resolve(first, second)
-        if (explanation.supportedPaths.isNotEmpty()) {
-            val kinds = explanation.supportedPaths.mapTo(linkedSetOf()) { it.kind }
-            val sources = explanation.supportedPaths
+        val prohibited = explanation.supportedPaths.filter(::isProhibitedPath)
+        if (prohibited.isNotEmpty()) {
+            val kinds = prohibited.mapTo(linkedSetOf()) { it.kind }
+            val sources = prohibited
                 .flatMap { path -> path.steps.flatMap { it.evidence } + path.classificationEvidence }
                 .mapTo(linkedSetOf()) { it.source }
             return PairVerdict(
@@ -175,17 +182,17 @@ class PreparedFamilyEvidence private constructor(
         second: String,
         explanation: FamilyKinshipExplanation,
     ): FamilyKinshipKind? {
-        val withinTwoHops = graph.twoHopNeighborhood(first, second, MAX_DISPUTE_HOPS)
+        val withinHops = graph.twoHopNeighborhood(first, second, MAX_DISPUTE_HOPS)
 
         val disjointSiblingPairs = explanation.quarantinedClaims
             .filter { FamilyQuarantineReason.DISJOINT_SIBLING_PARENTS in it.reasons }
             .mapTo(hashSetOf()) { canonicalPair(it.ownerId, it.targetId) }
 
         val candidateParentEdges = graph.nonSelfParentClaims.filter {
-            it.childId in withinTwoHops && it.parentId in withinTwoHops
+            it.childId in withinHops && it.parentId in withinHops
         }
         val candidateSiblingPairs = graph.nonSelfSiblingPairs.filter { pair ->
-            pair !in disjointSiblingPairs && pair.first in withinTwoHops && pair.second in withinTwoHops
+            pair !in disjointSiblingPairs && pair.first in withinHops && pair.second in withinHops
         }
 
         val cleanParentEdges = graph.cleanParentLinks
@@ -398,11 +405,79 @@ class PreparedFamilyEvidence private constructor(
             }
         }
 
+        // 9 & 10. Agnatic PARENT_FIRST_COUSIN (first -> pA -> gpA -> ggp <- pB <- second)
+        // and agnatic FIRST_COUSIN_CHILD (first -> pA -> ggp <- gpB <- pB <- second).
+        // Both branches must trace strictly through explicit FATHER links to a shared paternal ancestor.
+        val fathersOf = candidateParentEdges.filter { it.role == ParentalRole.FATHER }.groupBy { it.childId }
+
+        for (eAP in fathersOf[first].orEmpty()) {
+            val pA = eAP.parentId
+            if (pA == second) continue
+            for (ePAG in fathersOf[pA].orEmpty()) {
+                val gpA = ePAG.parentId
+                if (gpA == first || gpA == second || gpA == pA) continue
+                for (eGgpA in fathersOf[gpA].orEmpty()) {
+                    val ggp = eGgpA.parentId
+                    if (ggp == first || ggp == second || ggp == pA || ggp == gpA) continue
+                    for (eBP in fathersOf[second].orEmpty()) {
+                        val pB = eBP.parentId
+                        if (pB == first || pB == pA || pB == gpA || pB == ggp) continue
+                        for (eGgpB in fathersOf[pB].orEmpty()) {
+                            if (eGgpB.parentId != ggp) continue
+                            val edges = listOf(eAP, ePAG, eGgpA, eBP, eGgpB)
+                            if (edges.any(::isDisputedParent) && isConsistent(edges, emptyList())) {
+                                return FamilyKinshipKind.PARENT_FIRST_COUSIN
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (eAP in fathersOf[first].orEmpty()) {
+            val pA = eAP.parentId
+            if (pA == second) continue
+            for (eGgpA in fathersOf[pA].orEmpty()) {
+                val ggp = eGgpA.parentId
+                if (ggp == first || ggp == second || ggp == pA) continue
+                for (eBP in fathersOf[second].orEmpty()) {
+                    val pB = eBP.parentId
+                    if (pB == first || pB == pA || pB == ggp) continue
+                    for (ePBG in fathersOf[pB].orEmpty()) {
+                        val gpB = ePBG.parentId
+                        if (gpB == first || gpB == second || gpB == pA || gpB == pB || gpB == ggp) continue
+                        for (eGgpB in fathersOf[gpB].orEmpty()) {
+                            if (eGgpB.parentId != ggp) continue
+                            val edges = listOf(eAP, eGgpA, eBP, ePBG, eGgpB)
+                            if (edges.any(::isDisputedParent) && isConsistent(edges, emptyList())) {
+                                return FamilyKinshipKind.FIRST_COUSIN_CHILD
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         return null
     }
 
     companion object {
-        const val MAX_DISPUTE_HOPS = 2
+        const val MAX_DISPUTE_HOPS = 3
+
+        /**
+         * All core `#66` kinds (up to `FIRST_COUSIN`) prohibit proposals on both paternal and maternal sides.
+         * `PARENT_FIRST_COUSIN` and `FIRST_COUSIN_CHILD` prohibit proposals only when the entire path traces
+         * strictly through `FATHER` links to a shared paternal ancestor (agnatic descent).
+         */
+        fun isProhibitedPath(path: FamilyKinshipPath): Boolean = when (path.kind) {
+            FamilyKinshipKind.PARENT_FIRST_COUSIN,
+            FamilyKinshipKind.FIRST_COUSIN_CHILD,
+            -> path.steps.isNotEmpty() && path.steps.all { step ->
+                (step.relation == FamilyPathStepRelation.PARENT || step.relation == FamilyPathStepRelation.CHILD) &&
+                    step.parentalRole == ParentalRole.FATHER
+            }
+            else -> true
+        }
 
         private fun canonicalPair(a: String, b: String): Pair<String, String> =
             if (a <= b) a to b else b to a

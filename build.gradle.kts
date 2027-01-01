@@ -51,6 +51,31 @@ tasks.test {
     useJUnitPlatform()
 }
 
+val generatedGenealogyIndexDir = layout.buildDirectory.dir("generated/resources/genealogy")
+val generateGenealogyPackIndex by tasks.registering {
+    val packDir = layout.projectDirectory.dir("src/main/resources/genealogy")
+    val outDir = generatedGenealogyIndexDir
+    inputs.dir(packDir)
+    outputs.dir(outDir)
+    doLast {
+        val dir = packDir.asFile
+        val names = dir.listFiles { file -> file.isFile && file.extension == "json" && file.name != "packs.json" }
+            ?.map { it.name }
+            ?.sorted()
+            .orEmpty()
+        val indexFile = outDir.get().asFile.resolve("genealogy/packs.json")
+        indexFile.parentFile.mkdirs()
+        indexFile.writeText(
+            names.joinToString(separator = ",\n  ", prefix = "[\n  ", postfix = "\n]\n") { "\"$it\"" },
+            Charsets.UTF_8,
+        )
+    }
+}
+
+sourceSets.named("main") {
+    resources.srcDir(generateGenealogyPackIndex)
+}
+
 // Opt in only for the Windows distribution. Local builds use the developer JDK.
 if (providers.gradleProperty("bundleWindowsRuntime").orNull == "true") {
     val runtimeDir = layout.buildDirectory.dir("windows-runtime")
