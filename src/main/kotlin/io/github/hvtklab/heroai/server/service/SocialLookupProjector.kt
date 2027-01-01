@@ -172,11 +172,17 @@ internal object SocialLookupProjector {
             candidates += liveClanMembers[clanId]?.keys.orEmpty()
         }
         // Player household peers visible to viewerHeroId.
+        // F1: Only confirmed regular HOUSEHOLD_RETAINERS establish NPC-to-NPC fellow-retainer co-service;
+        // stale BORROWED_RETAINERS still connect directly to viewerHeroId but never fabricate NPC co-service.
         if (selectedHeroId == viewerHeroId) {
             candidates += allPlayerRetainers
-        } else if (selectedHeroId in allPlayerRetainers) {
-            candidates += viewerHeroId
-            candidates += allPlayerRetainers
+        } else {
+            if (selectedHeroId in allPlayerRetainers) {
+                candidates += viewerHeroId
+            }
+            if (selectedHeroId in playerHouseholdRetainers) {
+                candidates += playerHouseholdRetainers
+            }
         }
         candidates.remove(selectedHeroId)
 
@@ -184,6 +190,12 @@ internal object SocialLookupProjector {
         val selectedLiveClans = liveClansByHero[selectedHeroId].orEmpty()
         val selectedScenarioClans = scenarioClansByHero[selectedHeroId].orEmpty()
         val selectedAllClans = selectedLiveClans + selectedScenarioClans
+
+        // F2: Index family coverage once by (originalOwnerId, source, slot) at cutoffDay.
+        val familyCoverageBySlot = hashMapOf<FamilyCoverageKey, FamilyCoverageStatus>()
+        for (cov in familyCoverage) {
+            familyCoverageBySlot[FamilyCoverageKey(cov.ownerId, cov.source, cov.slot)] = cov.status
+        }
 
         // Family coverage notice if selected officer has an unavailable family slot.
         if (familyCoverage.any { it.ownerId == selectedHeroId && it.status == FamilyCoverageStatus.UNAVAILABLE }) {
@@ -231,18 +243,22 @@ internal object SocialLookupProjector {
                 filters += LookupFilter.BONDS
             }
 
-            // 2. Family kinship paths (via #66 + #68 curated verification).
+            // 2. Family kinship paths (via #66 + #68 curated verification, with F2 freshness & F4 sibling merge).
             val familyExplanation = preparedFamily?.explain(selectedHeroId, partnerId)
-            val familyFacts = buildFamilyFacts(
+            val familyOutcome = buildFamilyFacts(
                 selectedHeroId = selectedHeroId,
                 partnerId = partnerId,
                 preparedFamily = preparedFamily,
                 explanation = familyExplanation,
                 legacyBloodRole = resolveLegacyBloodRole(selectedHeroId, rel, legacyBloodByPartner[partnerId]),
+                familyCoverageBySlot = familyCoverageBySlot,
             )
-            if (familyFacts.isNotEmpty()) {
-                rowFacts += familyFacts
+            if (familyOutcome.facts.isNotEmpty()) {
+                rowFacts += familyOutcome.facts
                 filters += LookupFilter.FAMILY
+            }
+            if (familyOutcome.incomplete) {
+                notices += LookupCoverageNotice.FAMILY_INCOMPLETE
             }
 
             // 3. Score & hostility (keeping capAtBestFriend rule intact).
@@ -441,60 +457,232 @@ internal object SocialLookupProjector {
         val siblingCertainty: LookupSiblingCertainty?,
     )
 
+    private data class FamilyCoverageKey(
+        val ownerId: String,
+        val source: FamilyEvidenceSource,
+        val slot: io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot,
+    )
+
+    private data class FamilyFactsOutcome(
+        val facts: List<LookupFactDto>,
+        val incomplete: Boolean,
+    )
+
+    private data class EvaluatedPath(
+        val key: FamilyFactKey,
+        val status: LookupFactStatus,
+        val source: FamilyEvidenceSource,
+        val explicitForwardSiblingCode: LookupFactCode?,
+        val freshCertainty: LookupSiblingCertainty?,
+        val certaintyDegradedByStale: Boolean,
+    )
+
+    private fun isEvidenceFresh(
+        obs: io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceStep,
+        coverage: Map<FamilyCoverageKey, FamilyCoverageStatus>,
+    ): Boolean {
+        if (obs.source == FamilyEvidenceSource.CURATED_HISTORICAL) return true
+        return coverage[FamilyCoverageKey(obs.ownerId, obs.source, obs.slot)] != FamilyCoverageStatus.UNAVAILABLE
+    }
+
     private fun buildFamilyFacts(
         selectedHeroId: String,
         partnerId: String,
         preparedFamily: PreparedFamilyEvidence?,
         explanation: io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipExplanation?,
         legacyBloodRole: SpecialRelationType?,
-    ): List<LookupFactDto> {
+        familyCoverageBySlot: Map<FamilyCoverageKey, FamilyCoverageStatus>,
+    ): FamilyFactsOutcome {
         if (explanation != null && explanation.supportedPaths.isNotEmpty()) {
-            val bestSourceByKey = linkedMapOf<FamilyFactKey, FamilyEvidenceSource>()
-            for (path in explanation.supportedPaths) {
-                var key = path.toFactKey()
-                // D7: Preserve confirmed explicit BROTHER/SISTER role from directed special_relations when
-                // a derived shared-parent sibling path has no explicit gender role on the edge itself.
-                if (key.code == LookupFactCode.SIBLING &&
-                    (legacyBloodRole == SpecialRelationType.BROTHER || legacyBloodRole == SpecialRelationType.SISTER)
-                ) {
-                    key = key.copy(code = legacyBloodRole.toFactCode())
-                }
-                val source = path.resolveSource()
-                val existing = bestSourceByKey[key]
-                if (existing == null || sourceRank(source) < sourceRank(existing)) {
-                    bestSourceByKey[key] = source
-                }
+            val evaluated = explanation.supportedPaths.map { path ->
+                evaluateFamilyPath(selectedHeroId, path, familyCoverageBySlot)
             }
-            return bestSourceByKey.entries.map { (key, source) ->
-                LookupFactDto(
+            val (siblingPaths, otherPaths) = evaluated.partition {
+                it.key.code == LookupFactCode.SIBLING ||
+                    it.key.code == LookupFactCode.BROTHER ||
+                    it.key.code == LookupFactCode.SISTER
+            }
+
+            val result = mutableListOf<LookupFactDto>()
+            var incomplete = false
+
+            // F4 + F2: Collapse all directed SIBLING paths for this pair into a single fact.
+            if (siblingPaths.isNotEmpty()) {
+                val winningStatus = if (siblingPaths.any { it.status == LookupFactStatus.ACTIVE }) {
+                    LookupFactStatus.ACTIVE
+                } else {
+                    LookupFactStatus.LAST_KNOWN
+                }
+                val winningPaths = siblingPaths.filter { it.status == winningStatus }
+                val explicitCodes = winningPaths.mapNotNullTo(linkedSetOf()) { it.explicitForwardSiblingCode }
+                val code = when {
+                    explicitCodes.size == 1 -> explicitCodes.single()
+                    explicitCodes.size > 1 -> LookupFactCode.SIBLING
+                    winningStatus == LookupFactStatus.ACTIVE &&
+                        (legacyBloodRole == SpecialRelationType.BROTHER || legacyBloodRole == SpecialRelationType.SISTER) ->
+                        legacyBloodRole.toFactCode()
+                    else -> LookupFactCode.SIBLING
+                }
+                val certainties = if (winningStatus == LookupFactStatus.ACTIVE) {
+                    winningPaths.mapNotNullTo(linkedSetOf()) { it.freshCertainty }
+                } else {
+                    emptySet()
+                }
+                val certainty = if (certainties.size == 1) certainties.single() else null
+                val source = winningPaths.minBy { sourceRank(it.source) }.source
+
+                if (winningStatus == LookupFactStatus.LAST_KNOWN ||
+                    (certainty == null && siblingPaths.any { it.certaintyDegradedByStale })
+                ) {
+                    incomplete = true
+                }
+                result += LookupFactDto(
                     category = LookupFactCategory.FAMILY,
-                    code = key.code,
+                    code = code,
                     source = source,
-                    status = LookupFactStatus.ACTIVE,
-                    lineage = key.lineage,
-                    siblingCertainty = key.siblingCertainty,
+                    status = winningStatus,
+                    siblingCertainty = certainty,
                 )
             }
+
+            // Non-sibling kinship kinds: group by (code, lineage), prefer ACTIVE over LAST_KNOWN,
+            // then LIVE > SCENARIO > CURATED_HISTORICAL.
+            val groupedOther = otherPaths.groupBy { it.key.code to it.key.lineage }
+            for ((codeAndLineage, group) in groupedOther) {
+                val winningStatus = if (group.any { it.status == LookupFactStatus.ACTIVE }) {
+                    LookupFactStatus.ACTIVE
+                } else {
+                    LookupFactStatus.LAST_KNOWN
+                }
+                val winningPaths = group.filter { it.status == winningStatus }
+                val source = winningPaths.minBy { sourceRank(it.source) }.source
+                if (winningStatus == LookupFactStatus.LAST_KNOWN) {
+                    incomplete = true
+                }
+                result += LookupFactDto(
+                    category = LookupFactCategory.FAMILY,
+                    code = codeAndLineage.first,
+                    source = source,
+                    status = winningStatus,
+                    lineage = codeAndLineage.second,
+                )
+            }
+
+            return FamilyFactsOutcome(result, incomplete)
         }
 
         // Never resurrect a quarantined claim from a legacy blood label.
         if (explanation != null && explanation.quarantinedClaims.isNotEmpty()) {
-            return emptyList()
+            return FamilyFactsOutcome(emptyList(), incomplete = false)
         }
         // Only fall back to legacy blood role when no family evidence edges exist for either hero.
         val hasGraphEvidence = preparedFamily != null &&
             (preparedFamily.graph.hasEvidenceForHero(selectedHeroId) || preparedFamily.graph.hasEvidenceForHero(partnerId))
         if (!hasGraphEvidence && legacyBloodRole != null && legacyBloodRole.isBloodRelative) {
-            return listOf(
-                LookupFactDto(
-                    category = LookupFactCategory.FAMILY,
-                    code = legacyBloodRole.toFactCode(),
-                    source = FamilyEvidenceSource.LIVE,
-                    status = LookupFactStatus.ACTIVE,
+            return FamilyFactsOutcome(
+                facts = listOf(
+                    LookupFactDto(
+                        category = LookupFactCategory.FAMILY,
+                        code = legacyBloodRole.toFactCode(),
+                        source = FamilyEvidenceSource.LIVE,
+                        status = LookupFactStatus.ACTIVE,
+                    ),
                 ),
+                incomplete = false,
             )
         }
-        return emptyList()
+        return FamilyFactsOutcome(emptyList(), incomplete = false)
+    }
+
+    private fun evaluateFamilyPath(
+        selectedHeroId: String,
+        path: FamilyKinshipPath,
+        coverage: Map<FamilyCoverageKey, FamilyCoverageStatus>,
+    ): EvaluatedPath {
+        val baseKey = path.toFactKey()
+        val pathFresh = path.steps.all { step ->
+            step.evidence.any { isEvidenceFresh(it, coverage) }
+        }
+        val status = if (pathFresh) LookupFactStatus.ACTIVE else LookupFactStatus.LAST_KNOWN
+
+        // Determine explicit BROTHER/SISTER support using evidence matching the path's freshness.
+        val explicitForwardSiblingCode = if (path.kind == FamilyKinshipKind.SIBLING) {
+            val forwardRoles = path.steps
+                .flatMap { it.evidence }
+                .filter { obs ->
+                    obs.ownerId == selectedHeroId &&
+                        (obs.role == FamilyEdgeRole.BROTHER || obs.role == FamilyEdgeRole.SISTER) &&
+                        (!pathFresh || isEvidenceFresh(obs, coverage))
+                }
+                .mapTo(linkedSetOf()) { it.role }
+            when {
+                forwardRoles.size == 1 && forwardRoles.single() == FamilyEdgeRole.BROTHER -> LookupFactCode.BROTHER
+                forwardRoles.size == 1 && forwardRoles.single() == FamilyEdgeRole.SISTER -> LookupFactCode.SISTER
+                else -> null
+            }
+        } else {
+            null
+        }
+
+        // Check classificationEvidence per required (childId, parentId) link for FULL / HALF certainty.
+        val hasRawCertainty = baseKey.siblingCertainty != null
+        val classificationFresh = if (hasRawCertainty && path.classificationEvidence.isNotEmpty()) {
+            path.classificationEvidence
+                .groupBy { obs ->
+                    if (obs.role == FamilyEdgeRole.CHILD) {
+                        obs.targetId to obs.ownerId
+                    } else {
+                        obs.ownerId to obs.targetId
+                    }
+                }
+                .values
+                .all { linkObs -> linkObs.any { isEvidenceFresh(it, coverage) } }
+        } else {
+            true
+        }
+        val freshCertainty = if (pathFresh && hasRawCertainty && classificationFresh) {
+            baseKey.siblingCertainty
+        } else {
+            null
+        }
+        val certaintyDegraded = hasRawCertainty && (!pathFresh || !classificationFresh)
+
+        // Choose source from the evidence actually supporting this path's freshness.
+        val stepDependsOnCurated = path.steps.any { step ->
+            val relevant = if (pathFresh) step.evidence.filter { isEvidenceFresh(it, coverage) } else step.evidence
+            relevant.isNotEmpty() && relevant.all { it.source == FamilyEvidenceSource.CURATED_HISTORICAL }
+        }
+        val classificationDependsOnCurated = freshCertainty != null &&
+            path.classificationEvidence.isNotEmpty() &&
+            path.classificationEvidence
+                .filter { !pathFresh || isEvidenceFresh(it, coverage) }
+                .let { rel -> rel.isNotEmpty() && rel.all { it.source == FamilyEvidenceSource.CURATED_HISTORICAL } }
+
+        val source = if (stepDependsOnCurated || classificationDependsOnCurated) {
+            FamilyEvidenceSource.CURATED_HISTORICAL
+        } else {
+            val usedObs = path.steps.flatMap { step ->
+                if (pathFresh) step.evidence.filter { isEvidenceFresh(it, coverage) } else step.evidence
+            } + if (freshCertainty != null) {
+                path.classificationEvidence.filter { !pathFresh || isEvidenceFresh(it, coverage) }
+            } else {
+                emptyList()
+            }
+            when {
+                usedObs.any { it.source == FamilyEvidenceSource.LIVE } -> FamilyEvidenceSource.LIVE
+                usedObs.any { it.source == FamilyEvidenceSource.SCENARIO } -> FamilyEvidenceSource.SCENARIO
+                else -> FamilyEvidenceSource.CURATED_HISTORICAL
+            }
+        }
+
+        return EvaluatedPath(
+            key = baseKey,
+            status = status,
+            source = source,
+            explicitForwardSiblingCode = explicitForwardSiblingCode,
+            freshCertainty = freshCertainty,
+            certaintyDegradedByStale = certaintyDegraded,
+        )
     }
 
     private fun resolveLegacyBloodRole(
@@ -545,16 +733,14 @@ internal object SocialLookupProjector {
                 )
             }
             selectedHeroId != viewerHeroId && partnerId != viewerHeroId &&
-                selectedHeroId in allRetainers && partnerId in allRetainers -> {
-                val eitherOnlyBorrowed =
-                    (selectedHeroId in borrowedRetainers && selectedHeroId !in regularRetainers) ||
-                        (partnerId in borrowedRetainers && partnerId !in regularRetainers)
-                val isLastKnown = retainersUnavailable || (eitherOnlyBorrowed && borrowedUnavailable)
+                selectedHeroId in regularRetainers && partnerId in regularRetainers -> {
+                // F1: Both NPCs must be confirmed together in the primary HOUSEHOLD_RETAINERS roster.
+                // Stale BORROWED_RETAINERS entries never create NPC-to-NPC fellow-retainer links.
                 LookupFactDto(
                     category = LookupFactCategory.HOUSEHOLD,
                     code = LookupFactCode.FELLOW_RETAINER,
                     source = FamilyEvidenceSource.LIVE,
-                    status = if (isLastKnown) LookupFactStatus.LAST_KNOWN else LookupFactStatus.ACTIVE,
+                    status = if (retainersUnavailable) LookupFactStatus.LAST_KNOWN else LookupFactStatus.ACTIVE,
                 )
             }
             else -> null
