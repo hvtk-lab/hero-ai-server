@@ -91,6 +91,13 @@ class ScenarioProofStoreTest {
             assertNotNull(proofs.forCampaign(key.value))
             session.syncSession(request.copy(sessionEpoch = 2L))
             assertNull(proofs.forCampaign(key.value))
+            processor.process(first.copy(sessionEpoch = 2L))
+            assertNotNull(proofs.forCampaign(key.value))
+            val otherKey = session.syncSession(
+                request.copy(campaign = request.campaign.copy(scenarioId = ScenarioId("other")), sessionEpoch = 3L),
+            ).campaignKey
+            assertNull(proofs.forCampaign(key.value))
+            assertNull(proofs.forCampaign(otherKey.value))
         } finally {
             db.close()
             directory.deleteRecursively()

@@ -1,5 +1,6 @@
 package io.github.hvtklab.heroai.server.service
 
+import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.common.CampaignRef
@@ -94,7 +95,8 @@ class GhostSwornBondTest {
             queue.enqueue(key, date.gameDay, listOf(pending))
             processor.process(batch(2, sworn = false))
             assertEquals(SocialBondStatus.ACTIVE, db.socialBondDao().findAllByCampaign(key.value).single().status)
-            assertEquals(listOf(pending), queue.poll(key, 1).commands)
+            val commandsBeforeAck = queue.poll(key, 1).commands
+            assertEquals(listOf(pending), commandsBeforeAck)
             assertEquals(1, queue.ack(BridgeAckCommandsRequest(
                 campaignKey = key, commandIds = listOf(pending.commandId), sessionEpoch = 1,
                 appliedGameDay = date.copy(day = 2).gameDay,
@@ -104,14 +106,27 @@ class GhostSwornBondTest {
             val receipt = processor.process(finalBatch)
             assertEquals(EventIngestionResult.Accepted(1, 0), receipt)
             assertEquals(receipt, processor.process(finalBatch))
-            assertEquals(baseline.map { it.lastObservedTier },
-                db.nativeOutgoingBaselineDao().findActiveByCampaign(key.value).map { it.lastObservedTier })
-            assertEquals(SocialBondStatus.ENDED, db.socialBondDao().findAllByCampaign(key.value).single().status)
-            assertTrue(queue.poll(key, 1).commands.isEmpty())
-            assertTrue(db.pendingChoiceDao().findActiveUnresolved(key.value).isEmpty())
-            assertEquals(3L, db.bridgeSessionDao().active()?.batchSequence)
+            val outgoing = db.nativeOutgoingBaselineDao().findActiveByCampaign(key.value)
+            val bond = db.socialBondDao().findAllByCampaign(key.value).single()
+            val commandsAfterAck = queue.poll(key, 1).commands
+            val choices = db.pendingChoiceDao().findActiveUnresolved(key.value)
+            val durableReceipt = assertNotNull(db.bridgeSessionDao().active())
             val journal = overview.journal(key.value, 1, pair.heroA)
-            assertEquals(1, journal.recentEvents.count { it.primaryReason?.code == ReasonCode("BOND_ENDED") })
+            if (System.getenv("HVTK_WORLD_CHARACTERIZATION") == "1") {
+                val relationship = db.relationshipDao().findActivePair(key.value, pair.heroA.value, pair.heroB.value)
+                println("CHARACTERIZATION outgoing=$outgoing")
+                println("CHARACTERIZATION bond=$bond relationship=$relationship")
+                println("CHARACTERIZATION receipt=${durableReceipt.batchSequence}:$receipt choices=$choices")
+                println("CHARACTERIZATION unackedBefore=${ContractJson.encodeToString(commandsBeforeAck)}")
+                println("CHARACTERIZATION unackedAfter=${ContractJson.encodeToString(commandsAfterAck)}")
+                println("CHARACTERIZATION journal=${ContractJson.encodeToString(journal)}")
+            }
+            assertEquals(baseline.map { it.lastObservedTier }, outgoing.map { it.lastObservedTier })
+            assertEquals(SocialBondStatus.ENDED, bond.status)
+            assertTrue(commandsAfterAck.isEmpty())
+            assertTrue(choices.isEmpty())
+            assertEquals(3L, durableReceipt.batchSequence)
+            assertEquals(listOf(ReasonCode("BOND_ENDED")), journal.recentEvents.mapNotNull { it.primaryReason?.code })
             assertEquals(RelationLevel.BLOOD_FEUD, assertNotNull(journal.lookup).rows.single().score?.relationLevel)
         } finally {
             db.close()

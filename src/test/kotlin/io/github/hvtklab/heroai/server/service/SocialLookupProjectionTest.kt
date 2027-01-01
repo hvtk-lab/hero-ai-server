@@ -51,9 +51,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 
 class SocialLookupProjectionTest {
@@ -218,6 +220,26 @@ class SocialLookupProjectionTest {
                 val cold = loader.lookup(key.value, date.gameDay, child, emptyMap(), "score-scenario", null)
                 assertEquals(backwards, cold.relationship(child, playerId))
             }
+
+            val canonical = HeroPair.of(playerId, child)
+            val sameDay = measured.single { it.heroAId == canonical.heroA.value && it.heroBId == canonical.heroB.value }
+            val changed = if (playerId == canonical.heroA) sameDay.copy(favor = 55) else sameDay.copy(favorBToA = 55)
+            db.relationshipDao().upsert(changed)
+
+            suspend fun readFromAnotherTransaction(): PairRelationship = tx.inTransaction {
+                val world = loader.lookup(key.value, date.gameDay, playerId, emptyMap(), "score-scenario", null)
+                val current = world.relationship(playerId, child)
+                assertEquals(0, world.pairHits)
+                assertEquals(1, world.pairMisses)
+                current
+            }
+            val readerA = async { readFromAnotherTransaction() }
+            val readerB = async { readFromAnotherTransaction() }
+            val currentA = readerA.await()
+            val currentB = readerB.await()
+            assertEquals(55, currentA.score?.metrics?.total)
+            assertEquals(currentA, currentB)
+            assertNotSame(currentA, currentB)
         } finally {
             db.close()
             directory.deleteRecursively()
