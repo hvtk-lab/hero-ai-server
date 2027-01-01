@@ -583,12 +583,13 @@ class EventToCommandFlowTest {
     }
 
     @Test
-    fun replyUsesInBatchRosterMatchingSplitBatchAndIgnoresLaterTickInReversedOrder() = runTest {
+    fun replyUsesConfirmedDeathInBatchMatchingSplitBatchAndIgnoresLaterTickInReversedOrder() = runTest {
         suspend fun runScenario(
             initialRoster: List<HeroSnapshot>,
             updatedRoster: List<HeroSnapshot>,
             sameBatch: Boolean,
             reverseOrder: Boolean,
+            confirmedDeath: Boolean = false,
         ): BondType? {
             val tempDir = Files.createTempDirectory("hero-ai-f4").toFile()
             val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
@@ -657,7 +658,7 @@ class EventToCommandFlowTest {
                 // Batch 1 establishes the persisted initial roster.
                 ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(DayTickEvent(day1, initialRoster)), sessionEpoch = 1, batchSequence = 1))
 
-                val tickEvent = DayTickEvent(day2, updatedRoster)
+                val tickEvent = DayTickEvent(day2, updatedRoster, deceasedHeroIds = if (confirmedDeath) setOf(other) else null)
                 val replyEvent = PlayerDecisionEvent(cmdId, choiceIndex = 0, date = day2)
                 if (sameBatch) {
                     val ordered = if (reverseOrder) listOf(replyEvent, tickEvent) else listOf(tickEvent, replyEvent)
@@ -683,17 +684,22 @@ class EventToCommandFlowTest {
         val withOther = listOf(playerHero, npcHero, otherHero)
         val withoutOther = listOf(playerHero, npcHero)
 
-        // Partner removal: same-batch and split-batch both accept MARRY.
-        assertEquals(BondType.SPOUSE, runScenario(withOther, withoutOther, sameBatch = true, reverseOrder = false))
-        assertEquals(BondType.SPOUSE, runScenario(withOther, withoutOther, sameBatch = false, reverseOrder = false))
+        // Only confirmed death ends the active marriage. Roster omission alone leaves it active.
+        for (sameBatch in listOf(true, false)) {
+            assertEquals(null, runScenario(withOther, withoutOther, sameBatch, reverseOrder = false))
+            assertEquals(
+                BondType.SPOUSE,
+                runScenario(withOther, withoutOther, sameBatch, reverseOrder = false, confirmedDeath = true),
+            )
+        }
 
         // Partner addition: same-batch and split-batch both reject MARRY (other living spouse present).
         assertEquals(null, runScenario(withoutOther, withOther, sameBatch = true, reverseOrder = false))
         assertEquals(null, runScenario(withoutOther, withOther, sameBatch = false, reverseOrder = false))
 
-        // Reversed order: reply BEFORE later tick sees only the initial roster (other absent -> accepts).
-        assertEquals(BondType.SPOUSE, runScenario(withoutOther, withOther, sameBatch = true, reverseOrder = true))
-        assertEquals(null, runScenario(withOther, withoutOther, sameBatch = true, reverseOrder = true))
+        // A reply before the tick cannot see the later death. An absent spouse also remains active.
+        assertEquals(null, runScenario(withoutOther, withOther, sameBatch = true, reverseOrder = true))
+        assertEquals(null, runScenario(withOther, withoutOther, sameBatch = true, reverseOrder = true, confirmedDeath = true))
     }
 
     @Test

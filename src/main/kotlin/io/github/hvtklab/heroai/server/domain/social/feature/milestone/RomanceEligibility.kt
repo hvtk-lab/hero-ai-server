@@ -71,7 +71,7 @@ internal class RomanceEligibility(
             return false
         }
 
-        if (!MilestoneEligibility.partnersAvailable(heroA, heroB, playerHeroId, working, heroById.keys, nativeRomancePartnersByHero)) {
+        if (!MilestoneEligibility.partnersAvailable(heroA, heroB, playerHeroId, working, deceasedHeroIds, nativeRomancePartnersByHero)) {
             logBlocked(round, "ROMANCE", "partner_unavailable", relationship, involvesPlayer, effPts, totalCompat)
             return false
         }

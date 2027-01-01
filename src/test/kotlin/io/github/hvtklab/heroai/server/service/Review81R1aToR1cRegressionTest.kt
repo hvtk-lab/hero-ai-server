@@ -142,11 +142,11 @@ class Review81R1aToR1cRegressionTest {
         )
 
         for (heroes in cases) {
-            val idx = MilestoneEligibility.indexNativeRomancePartners(heroes, heroes.map { it.heroId }.toSet())
+            val idx = MilestoneEligibility.indexNativeRomancePartners(heroes)
             val heroZ = heroes.single { it.heroId == z }
             val heroC = heroes.single { it.heroId == c }
             assertFalse(
-                MilestoneEligibility.partnersAvailable(heroZ, heroC, null, working, heroes.map { it.heroId }.toSet(), idx),
+                MilestoneEligibility.partnersAvailable(heroZ, heroC, null, working, nativeRomancePartnersByHero = idx),
                 "Expected partnersAvailable(Z, C) == false when third-party U exists",
             )
             val result = processor.process(
@@ -160,7 +160,7 @@ class Review81R1aToR1cRegressionTest {
             assertTrue(romanceCmds.isEmpty(), "Must not emit BELOVED/LOVER/SPOUSE for Z-C when third-party U exists, got $romanceCmds")
         }
 
-        // R1a.4 Control: Without W (or after W romance is empty), Z-C proceeds to romance!
+        // Control: Z explicitly reports no romance.
         val controlHeroes = listOf(
             makeHero(z, HeroGender.MALE, emptySnapshot()),
             makeHero(c, HeroGender.FEMALE, emptySnapshot()),
@@ -177,7 +177,47 @@ class Review81R1aToR1cRegressionTest {
     }
 
     @Test
+    fun r1a_4_offRosterPartnerBlocksMonthlyRomanceUntilConfirmedDead() {
+        val pair = HeroPair.of(z, c)
+        val heroes = listOf(
+            makeHero(z, HeroGender.MALE, uSnapshot(w)),
+            makeHero(c, HeroGender.FEMALE, emptySnapshot()),
+        )
+        val strong = Relationship(
+            pair = pair,
+            metrics = RelationMetrics(favor = 1450),
+            compatibility = DynamicCompatibility(battle = 16, social = 5),
+        )
+        fun romance(deceased: Set<HeroId>?) = MonthlyMajorEventsProcessor(random = alwaysZeroRandom)
+            .process(
+                event = DayTickEvent(GameDate(190, 6, 1), heroes, deceasedHeroIds = deceased),
+                existingRelationships = mapOf(pair to strong),
+                playerHeroId = null,
+            ).commands.filterIsInstance<SetRelationCommand>()
+            .filter { it.pair == pair && it.relation != BondType.SWORN_BOND }
+            .map { it.relation }
+
+        assertEquals(emptyList(), romance(emptySet()))
+        assertEquals(emptyList(), romance(null))
+        assertEquals(listOf(BondType.SPOUSE), romance(setOf(w)))
+    }
+
+    @Test
+    fun r1a_4_offRosterPartnerDefersConfessionWithoutSideEffects() = runTest {
+        checkConfession(includePartner = false)
+    }
+
+    @Test
     fun r1a_5_pendingProposalReplyIsDeferredWhenNpcAcquiresThirdPartyUnclassifiedRomance() = runTest {
+        checkConfession(includePartner = true)
+    }
+
+    @Test
+    fun r1a_4_confirmedDeathAllowsConfessionDespiteStaleNativeReference() = runTest {
+        checkConfession(includePartner = false, confirmedDead = true)
+    }
+
+    private suspend fun checkConfession(includePartner: Boolean, confirmedDead: Boolean = false) {
         val dir = Files.createTempDirectory("r1a-5-reply").toFile()
         val db = openHeroAiDatabase(dir.resolve("memory.db").absolutePath)
         try {
@@ -193,6 +233,7 @@ class Review81R1aToR1cRegressionTest {
                 dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
                 transactionRunner = tx, pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
                 bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
             )
             val d1 = GameDate(195, 1, 1)
             val key = session.syncSession(
@@ -223,30 +264,35 @@ class Review81R1aToR1cRegressionTest {
                     events = listOf(
                         DayTickEvent(
                             date = d1,
-                            heroes = listOf(
+                            heroes = listOfNotNull(
                                 makeHero(player, HeroGender.MALE, emptySnapshot()),
                                 makeHero(targetQ, HeroGender.FEMALE, uSnapshot(w)),
-                                makeHero(w, HeroGender.MALE, uSnapshot(targetQ)),
+                                if (includePartner) makeHero(w, HeroGender.MALE, uSnapshot(targetQ)) else null,
                             ),
+                            deceasedHeroIds = if (confirmedDead) setOf(w) else null,
                         ),
                     ),
                 ),
             )
 
-            // Player Accept (choiceIndex = 0) in a later batch must be deferred without side effects.
+            // Accept in a later batch, using persisted evidence.
             ingestion.ingest(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(PlayerDecisionEvent(CommandId("cmd-confess-q"), 0, GameDate(195, 1, 2))),
                 ),
             )
-            assertNotNull(db.pendingChoiceDao().findUnresolvedByCommandId(key.value, "cmd-confess-q"))
-            assertTrue(
-                db.pendingCommandDao().findUnacked(key.value)
-                    .mapNotNull { decodeStoredCommand(it.payloadJson) as? SetRelationCommand }
-                    .isEmpty(),
-            )
-            assertTrue(db.memoryDao().findActiveByCampaign(key.value).isEmpty())
+            val pending = db.pendingChoiceDao().findUnresolvedByCommandId(key.value, "cmd-confess-q")
+            val commands = db.pendingCommandDao().findUnacked(key.value)
+                .mapNotNull { decodeStoredCommand(it.payloadJson) as? SetRelationCommand }
+            if (confirmedDead) {
+                assertNull(pending)
+                assertEquals(BondType.BELOVED, commands.single().relation)
+            } else {
+                assertNotNull(pending)
+                assertTrue(commands.isEmpty())
+                assertTrue(db.memoryDao().findActiveByCampaign(key.value).isEmpty())
+            }
         } finally {
             db.close()
             dir.deleteRecursively()

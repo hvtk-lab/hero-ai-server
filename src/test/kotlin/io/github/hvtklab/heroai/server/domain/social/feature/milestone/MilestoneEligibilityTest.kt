@@ -289,6 +289,7 @@ class MilestoneEligibilityTest {
             event = DayTickEvent(
                 GameDate(195, 6, 1),
                 listOf(player, livingSpouse, widowedWuGuotai, marriedLady),
+                deceasedHeroIds = setOf(deadSunJian),
             ),
             existingRelationships = mapOf(
                 HeroPair.of(deadSunJian, widowedWuGuotai.heroId) to Relationship(

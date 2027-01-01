@@ -11,6 +11,7 @@ import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
+import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
@@ -994,20 +995,26 @@ class EventIngestionService(
             )
             return 0
         }
-        // R1a: Defer romance-establishing replies when a participant has a living third-party romance (including U).
-        fun hasThirdPartyRomance(heroId: HeroId, excludePartnerId: HeroId): Boolean =
-            activeRomancePartnersByHero[heroId]?.any { otherId ->
-                otherId != excludePartnerId && (liveHeroIds == null || otherId in liveHeroIds)
-            } == true
-        val blockedByThirdPartyRomance = when {
-            !wouldMutateBond -> false
+        // Off-roster partners still count unless their death is confirmed at the reply cutoff.
+        val thirdParties = when {
+            !wouldMutateBond -> emptySet()
             context is PendingChoiceContext.Proposal &&
                 (context.kind == ProposalKind.CONFESS || context.kind == ProposalKind.MARRY) ->
-                hasThirdPartyRomance(context.npcId, playerHeroId)
+                activeRomancePartnersByHero[context.npcId].orEmpty() - playerHeroId
             context is PendingChoiceContext.LoveRival ->
-                hasThirdPartyRomance(context.suitorId, context.crushId) ||
-                    hasThirdPartyRomance(context.crushId, context.suitorId)
-            else -> false
+                (activeRomancePartnersByHero[context.suitorId].orEmpty() - context.crushId) +
+                    (activeRomancePartnersByHero[context.crushId].orEmpty() - context.suitorId)
+            else -> emptySet()
+        }
+        val blockedByThirdPartyRomance = when {
+            thirdParties.isEmpty() -> false
+            thirdParties.any { it in liveHeroIds.orEmpty() } -> true
+            else -> {
+                val deceased = heroDirectoryDao?.findLatestAt(campaign.campaignKey, gameDay).orEmpty()
+                    .filter { it.status == LookupPartnerStatus.DECEASED }
+                    .mapTo(hashSetOf()) { HeroId(it.heroId) }
+                thirdParties.any { it !in deceased }
+            }
         }
         if (blockedByThirdPartyRomance) {
             log.info(
