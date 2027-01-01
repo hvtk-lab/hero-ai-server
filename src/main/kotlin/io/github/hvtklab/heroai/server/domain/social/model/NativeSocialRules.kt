@@ -7,7 +7,6 @@ import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import kotlin.math.roundToInt
 
 /**
@@ -113,17 +112,17 @@ object NativeSocialRules {
 
     fun favorCap(
         currentLevel: RelationLevel,
-        specialRole: SpecialRelationType?,
-    ): Int = when (specialRole) {
-        SpecialRelationType.SWORN_BOND,
-        SpecialRelationType.SPOUSE,
+        bond: BondType?,
+    ): Int = when (bond) {
+        BondType.SWORN_BOND,
+        BondType.SPOUSE,
         -> Int.MAX_VALUE
 
-        SpecialRelationType.BELOVED,
-        SpecialRelationType.LOVER,
+        BondType.BELOVED,
+        BondType.LOVER,
         -> ROMANCE_FAVOR_CAP
 
-        else -> when {
+        null -> when {
             currentLevel.tier >= RelationLevel.BEST_FRIEND.tier -> BEST_FRIEND_FAVOR_CAP
             currentLevel.tier == RelationLevel.GOOD_FRIEND.tier -> GOOD_FRIEND_FAVOR_CAP
             else -> DEFAULT_FAVOR_CAP
@@ -143,9 +142,9 @@ object NativeSocialRules {
      */
     fun diminishingFavorMultiplier(
         currentTotal: Int,
-        specialRole: SpecialRelationType?,
+        bond: BondType?,
     ): Double = when {
-        specialRole == SpecialRelationType.BELOVED || specialRole == SpecialRelationType.LOVER -> 1.50
+        bond == BondType.BELOVED || bond == BondType.LOVER -> 1.50
         currentTotal >= 700 -> 0.70
         currentTotal >= 300 -> 0.85
         else -> 1.00
@@ -162,7 +161,7 @@ object NativeSocialRules {
         actor: HeroSnapshot,
         target: HeroSnapshot,
         currentStance: DirectionalStance,
-        specialRole: SpecialRelationType?,
+        bond: BondType?,
         baseFavorGain: Int,
         baseCompat: Int,
     ): RelationMetrics {
@@ -177,7 +176,7 @@ object NativeSocialRules {
 
         val scaledFavor = maxOf(
             4,
-            (baseFavorGain * diminishingFavorMultiplier(currentStance.total, specialRole)).roundToInt(),
+            (baseFavorGain * diminishingFavorMultiplier(currentStance.total, bond)).roundToInt(),
         )
 
         val respectBonus = computeRespectGain(actor, target, actorTraits)
@@ -216,11 +215,11 @@ object NativeSocialRules {
         delta: RelationMetrics,
         owner: HeroSnapshot?,
         target: HeroSnapshot?,
-        specialRole: SpecialRelationType?,
+        bond: BondType?,
     ): StanceTransition {
         val caps = traitCaps(owner)
         val currentLevel = stance.level
-        val maxFavor = favorCap(currentLevel, specialRole)
+        val maxFavor = favorCap(currentLevel, bond)
 
         val nextFavor = clampPositiveMetric(
             current = stance.metrics.favor,
@@ -244,15 +243,15 @@ object NativeSocialRules {
         val stageResult = evaluateStageTransition(
             currentStage = stance.stage,
             metrics = workingMetrics,
-            specialRole = specialRole,
+            bond = bond,
             ownerTraits = ownerTraits,
             oppositeSex = oppositeSex,
         )
 
         var sincereApplied = false
         if (stageResult.promoted && "sincere" in ownerTraits) {
-            val postPromoLevel = FriendshipStages.levelForPoints(workingMetrics.total, stageResult.stage, specialRole, stance.capAtBestFriend)
-            val postPromoCap = favorCap(postPromoLevel, specialRole)
+            val postPromoLevel = FriendshipStages.levelForPoints(workingMetrics.total, stageResult.stage, bond, stance.capAtBestFriend)
+            val postPromoCap = favorCap(postPromoLevel, bond)
             val boostedFavor = clampPositiveMetric(
                 current = workingMetrics.favor,
                 delta = SINCERE_PROMOTION_FAVOR_BONUS,
@@ -293,12 +292,12 @@ object NativeSocialRules {
         stance: DirectionalStance,
         owner: HeroSnapshot?,
         target: HeroSnapshot?,
-        specialRole: SpecialRelationType?,
+        bond: BondType?,
     ): DirectionalStance {
         val result = evaluateStageTransition(
             currentStage = stance.stage,
             metrics = stance.metrics,
-            specialRole = specialRole,
+            bond = bond,
             ownerTraits = normalizedTraits(owner),
             oppositeSex = isOppositeSex(owner, target),
         )
@@ -313,12 +312,13 @@ object NativeSocialRules {
         level: RelationLevel,
         owner: HeroSnapshot?,
         target: HeroSnapshot?,
-        specialRole: SpecialRelationType? = null,
+        bond: BondType? = null,
+        isDirectBlood: Boolean = false,
     ): DirectionalStance {
         val oppositeSex = isOppositeSex(owner, target)
         val caps = traitCaps(owner)
 
-        val negativeStage = if (specialRole?.isBloodRelative == true) specialRole.defaultStage() else RelationStage.NONE
+        val negativeStage = if (isDirectBlood) RelationStage.SAME_BLOOD else RelationStage.NONE
 
         return when (level) {
             RelationLevel.BLOOD_FEUD -> DirectionalStance(RelationMetrics(favor = -950), negativeStage)
@@ -331,32 +331,32 @@ object NativeSocialRules {
             RelationLevel.ACQUAINTED -> DirectionalStance(RelationMetrics(favor = 150), RelationStage.NONE)
             RelationLevel.FRIEND -> DirectionalStance(
                 metrics = RelationMetrics(favor = 350),
-                stage = specialRole?.defaultStage() ?: if (oppositeSex) RelationStage.OPPOSITE_SEX_FRIEND else RelationStage.FRIEND,
+                stage = bond?.defaultStage() ?: if (oppositeSex) RelationStage.OPPOSITE_SEX_FRIEND else RelationStage.FRIEND,
             )
             RelationLevel.GOOD_FRIEND -> DirectionalStance(
                 metrics = distributePositivePoints(targetTotal = 650, favorCap = GOOD_FRIEND_FAVOR_CAP, caps = caps, minFavor = 350),
-                stage = specialRole?.defaultStage() ?: if (oppositeSex) RelationStage.OPPOSITE_SEX_GOOD_FRIEND else RelationStage.GOOD_FRIEND,
+                stage = bond?.defaultStage() ?: if (oppositeSex) RelationStage.OPPOSITE_SEX_GOOD_FRIEND else RelationStage.GOOD_FRIEND,
             )
             RelationLevel.BEST_FRIEND -> DirectionalStance(
                 metrics = distributePositivePoints(targetTotal = 1050, favorCap = BEST_FRIEND_FAVOR_CAP, caps = caps, minFavor = 550),
-                stage = specialRole?.defaultStage() ?: if (oppositeSex) RelationStage.OPPOSITE_SEX_BEST_FRIEND else RelationStage.BEST_FRIEND,
+                stage = bond?.defaultStage() ?: if (oppositeSex) RelationStage.OPPOSITE_SEX_BEST_FRIEND else RelationStage.BEST_FRIEND,
             )
             RelationLevel.BONDED -> DirectionalStance(
                 metrics = distributePositivePoints(
                     targetTotal = 1350,
-                    favorCap = favorCap(RelationLevel.BONDED, specialRole),
+                    favorCap = favorCap(RelationLevel.BONDED, bond),
                     caps = caps,
                     minFavor = 750,
                 ),
-                stage = specialRole?.defaultStage() ?: if (oppositeSex) RelationStage.OPPOSITE_SEX_BEST_FRIEND else RelationStage.BEST_FRIEND,
+                stage = bond?.defaultStage() ?: if (oppositeSex) RelationStage.OPPOSITE_SEX_BEST_FRIEND else RelationStage.BEST_FRIEND,
             )
             RelationLevel.KINDRED -> DirectionalStance(
                 metrics = RelationMetrics(favor = 1650),
-                stage = if (specialRole == SpecialRelationType.SWORN_BOND) RelationStage.GOOD_BROTHER else specialRole?.defaultStage() ?: RelationStage.GOOD_BROTHER,
+                stage = if (bond == BondType.SWORN_BOND) RelationStage.GOOD_BROTHER else bond?.defaultStage() ?: RelationStage.GOOD_BROTHER,
             )
             RelationLevel.LIFEBOUND -> DirectionalStance(
                 metrics = RelationMetrics(favor = 2550),
-                stage = if (specialRole == SpecialRelationType.SWORN_BOND) RelationStage.BEST_BROTHER else specialRole?.defaultStage() ?: RelationStage.BEST_BROTHER,
+                stage = if (bond == BondType.SWORN_BOND) RelationStage.BEST_BROTHER else bond?.defaultStage() ?: RelationStage.BEST_BROTHER,
             )
         }
     }
@@ -381,12 +381,12 @@ object NativeSocialRules {
     private fun evaluateStageTransition(
         currentStage: RelationStage,
         metrics: RelationMetrics,
-        specialRole: SpecialRelationType?,
+        bond: BondType?,
         ownerTraits: Set<String>,
         oppositeSex: Boolean,
     ): StageEval {
-        if (specialRole != null) {
-            return evaluateSpecialStage(currentStage, metrics.total, specialRole)
+        if (bond != null) {
+            return evaluateBondStage(currentStage, metrics.total, bond)
         }
 
         // Preserve non-friendship native stages if somehow present without specialRole.
@@ -463,12 +463,12 @@ object NativeSocialRules {
         }
     }
 
-    private fun evaluateSpecialStage(
+    private fun evaluateBondStage(
         currentStage: RelationStage,
         total: Int,
-        specialRole: SpecialRelationType,
-    ): StageEval = when (specialRole) {
-        SpecialRelationType.SWORN_BOND -> {
+        bond: BondType,
+    ): StageEval = when (bond) {
+        BondType.SWORN_BOND -> {
             val next = when {
                 total >= 2500 || currentStage == RelationStage.BEST_BROTHER -> RelationStage.BEST_BROTHER
                 total >= 1600 || currentStage == RelationStage.GOOD_BROTHER -> RelationStage.GOOD_BROTHER
@@ -479,25 +479,13 @@ object NativeSocialRules {
                 promoted = next.ordinal > currentStage.ordinal && currentStage.path == RelationPath.SWORN_BROTHERHOOD,
             )
         }
-        SpecialRelationType.BELOVED -> StageEval(RelationStage.GIRLFRIEND)
-        SpecialRelationType.LOVER -> StageEval(RelationStage.LOVER)
-        SpecialRelationType.SPOUSE -> {
+        BondType.BELOVED -> StageEval(RelationStage.GIRLFRIEND)
+        BondType.LOVER -> StageEval(RelationStage.LOVER)
+        BondType.SPOUSE -> {
             val next = when {
                 currentStage == RelationStage.LOVE_UNTIL_DEATH || total >= 2500 -> RelationStage.LOVE_UNTIL_DEATH
                 currentStage == RelationStage.SOULMATE || total >= 1600 -> RelationStage.SOULMATE
                 else -> RelationStage.COUPLE
-            }
-            StageEval(stage = next)
-        }
-        SpecialRelationType.FATHER,
-        SpecialRelationType.MOTHER,
-        SpecialRelationType.CHILD,
-        SpecialRelationType.BROTHER,
-        SpecialRelationType.SISTER,
-        -> {
-            val next = when (currentStage) {
-                RelationStage.SAME_BLOOD_BEST, RelationStage.SAME_BLOOD_BETTER, RelationStage.SAME_BLOOD -> currentStage
-                else -> RelationStage.SAME_BLOOD
             }
             StageEval(stage = next)
         }
@@ -592,28 +580,9 @@ object NativeSocialRules {
     }
 }
 
-internal fun SpecialRelationType.defaultStage(): RelationStage = when (this) {
-    SpecialRelationType.SWORN_BOND -> RelationStage.BROTHER
-    SpecialRelationType.BELOVED -> RelationStage.GIRLFRIEND
-    SpecialRelationType.LOVER -> RelationStage.LOVER
-    SpecialRelationType.SPOUSE -> RelationStage.COUPLE
-    SpecialRelationType.FATHER,
-    SpecialRelationType.MOTHER,
-    SpecialRelationType.CHILD,
-    SpecialRelationType.BROTHER,
-    SpecialRelationType.SISTER,
-    -> RelationStage.SAME_BLOOD
-}
-
-internal fun parseLegacySpecialRelationOrNull(raw: String): SpecialRelationType? = when (raw) {
-    "SWORN_SIBLING", "SWORN_BOND" -> SpecialRelationType.SWORN_BOND
-    "PARENT", "FATHER" -> SpecialRelationType.FATHER
-    "MOTHER" -> SpecialRelationType.MOTHER
-    "CHILD", "CHILDREN" -> SpecialRelationType.CHILD
-    "SIBLING", "BROTHER" -> SpecialRelationType.BROTHER
-    "SISTER" -> SpecialRelationType.SISTER
-    "BELOVED" -> SpecialRelationType.BELOVED
-    "LOVER" -> SpecialRelationType.LOVER
-    "SPOUSE" -> SpecialRelationType.SPOUSE
-    else -> null
+internal fun BondType.defaultStage(): RelationStage = when (this) {
+    BondType.SWORN_BOND -> RelationStage.BROTHER
+    BondType.BELOVED -> RelationStage.GIRLFRIEND
+    BondType.LOVER -> RelationStage.LOVER
+    BondType.SPOUSE -> RelationStage.COUPLE
 }

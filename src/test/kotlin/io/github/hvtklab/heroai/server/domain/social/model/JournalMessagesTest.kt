@@ -5,8 +5,8 @@ import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -53,9 +53,9 @@ class JournalMessagesTest {
             add(JournalMessages.npcRomance(first, second, isMarriage = true, againstOdds = true))
             add(JournalMessages.npcRomance(first, second, isMarriage = false, battleBond = true))
             add(JournalMessages.npcRomance(first, second, isMarriage = false, againstOdds = true))
-            add(JournalMessages.bondEnded(first, second, SpecialRelationType.SPOUSE))
-            add(JournalMessages.bondEnded(first, second, SpecialRelationType.SWORN_BOND))
-            add(JournalMessages.bondEnded(first, second, SpecialRelationType.LOVER))
+            add(JournalMessages.bondEnded(first, second, BondType.SPOUSE))
+            add(JournalMessages.bondEnded(first, second, BondType.SWORN_BOND))
+            add(JournalMessages.bondEnded(first, second, BondType.LOVER))
             add(JournalMessages.bless(first, second))
             add(JournalMessages.rivalDeclined(first, second))
             add(JournalMessages.rivalChosen(first, second))
@@ -82,5 +82,13 @@ class JournalMessagesTest {
             }
             assertEquals(expected, actual, file.name)
         }
+    }
+
+    @Test
+    fun bondEndedFromLegacyTokenDecodesRetiredRolesWithoutCrashing() {
+        assertEquals("journal.bond_ended.divorce", JournalMessages.bondEndedFromLegacyToken(first, second, "SPOUSE").templateKey)
+        assertEquals("journal.bond_ended.severed_oath", JournalMessages.bondEndedFromLegacyToken(first, second, "SWORN_SIBLING").templateKey)
+        assertEquals("journal.bond_ended.breakup", JournalMessages.bondEndedFromLegacyToken(first, second, "BELOVED").templateKey)
+        assertEquals("journal.bond_ended.breakup", JournalMessages.bondEndedFromLegacyToken(first, second, "FATHER").templateKey)
     }
 }

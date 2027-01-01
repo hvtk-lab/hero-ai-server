@@ -6,9 +6,9 @@ import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -92,7 +92,7 @@ class DailySocialConflictTest {
         val calmB = HeroSnapshot(heroId = HeroId("hero_b"), name = "B", traits = listOf("Humble"))
         val swornRel = Relationship(
             pair = pair,
-            specialRole = SpecialRelationType.SWORN_BOND,
+            bond = BondType.SWORN_BOND,
             metrics = RelationMetrics(favor = 1500),
         )
 
@@ -157,7 +157,7 @@ class DailySocialConflictTest {
         val existing = mapOf(
             pair to Relationship(
                 pair = pair,
-                specialRole = SpecialRelationType.SWORN_BOND,
+                bond = BondType.SWORN_BOND,
                 metrics = RelationMetrics(favor = 1500),
                 compatibility = DynamicCompatibility(battle = 15, social = 6),
             ),

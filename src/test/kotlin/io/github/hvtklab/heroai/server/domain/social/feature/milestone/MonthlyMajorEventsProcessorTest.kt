@@ -6,10 +6,10 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -155,7 +155,7 @@ class MonthlyMajorEventsProcessorTest {
 
         assertTrue(result.commands.isEmpty())
         val updated = result.updatedRelationships.single()
-        assertEquals(null, updated.specialRole)
+        assertEquals(null, updated.bond)
         assertEquals(date.inWholeMonths + MonthlyMajorEventsProcessor.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
 
@@ -207,14 +207,14 @@ class MonthlyMajorEventsProcessorTest {
                 familyEdge("p2", "gp", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS),
             ),
         )
-        for (stageRole in listOf(null, SpecialRelationType.BELOVED)) {
+        for (stageBond in listOf(null, BondType.BELOVED)) {
             val res = processor.process(
                 event = DayTickEvent(date, listOf(cousinM, cousinF)),
-                existingRelationships = mapOf(cousinPair to baseRel.copy(specialRole = stageRole)),
+                existingRelationships = mapOf(cousinPair to baseRel.copy(bond = stageBond)),
                 playerHeroId = null,
                 familyEvidence = cousinEvidence,
             )
-            assertTrue(res.commands.isEmpty(), "Expected no commands for cousin with role=$stageRole")
+            assertTrue(res.commands.isEmpty(), "Expected no commands for cousin with bond=$stageBond")
             assertTrue(res.pendingChoices.isEmpty())
             assertTrue(res.memories.isEmpty())
             assertTrue(res.updatedRelationships.isEmpty())

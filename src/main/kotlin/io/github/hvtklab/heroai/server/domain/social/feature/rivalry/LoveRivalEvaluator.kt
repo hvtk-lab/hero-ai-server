@@ -5,7 +5,6 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationPath
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
@@ -15,6 +14,8 @@ import io.github.hvtklab.heroai.server.domain.social.model.BondRules
 import io.github.hvtklab.heroai.server.domain.social.model.MonthlyRound
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.isPresent
+import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 import io.github.hvtklab.heroai.server.domain.social.model.RivalContestEvaluation
 import io.github.hvtklab.heroai.server.domain.social.model.RivalContestMode
 import io.github.hvtklab.heroai.server.logging.DiagLog
@@ -251,12 +252,9 @@ internal object LoveRivalEvaluator {
         }
         val nativeTotal = target.nativeSocial?.playerRelationship?.total ?: target.nativePlayerMetrics.total
         if (nativeTotal >= BondRules.CONFESSION_MIN_POINTS) return true
-        val nativeSpecial = target.nativeSocial?.specialRelations?.get(playerHero.heroId)
+        val nativeRomance = target.nativeSocial?.bonds.observeRomanceToward(playerHero.heroId).isPresent
         val nativeStage = target.nativeSocial?.playerRelationship?.stage?.stage
-        if (nativeSpecial == SpecialRelationType.BELOVED ||
-            nativeSpecial == SpecialRelationType.LOVER ||
-            nativeStage?.path == RelationPath.ROMANCE
-        ) {
+        if (nativeRomance || nativeStage?.path == RelationPath.ROMANCE) {
             return true
         }
         val pair = HeroPair.of(playerHero.heroId, target.heroId)

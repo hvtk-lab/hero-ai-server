@@ -34,9 +34,6 @@
                     "historicalAffinity": {},
                     "isPlayerCrush": false,
                     "nativeSocial": {
-                        "specialRelations": {
-                            "parent-B": "FATHER"
-                        },
                         "scenarioFamily": {
                             "fathers": [
                                 "parent-B"
@@ -121,9 +118,6 @@
                     "historicalAffinity": {},
                     "isPlayerCrush": false,
                     "nativeSocial": {
-                        "specialRelations": {
-                            "parent-B": "FATHER"
-                        },
                         "scenarioFamily": {
                             "fathers": [
                                 "parent-B"
@@ -205,9 +199,6 @@
                     "historicalAffinity": {},
                     "isPlayerCrush": false,
                     "nativeSocial": {
-                        "specialRelations": {
-                            "parent-B": "FATHER"
-                        },
                         "scenarioFamily": {
                             "fathers": [
                                 "parent-B"

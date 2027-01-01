@@ -6,7 +6,7 @@ import io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.RevokeRelationCommand
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
-import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
+import io.github.hvtklab.heroai.server.infra.database.dao.SocialBondDao
 import io.github.hvtklab.heroai.contract.command.ServerCommandBatchResponse
 import io.github.hvtklab.heroai.contract.common.id.CampaignKey
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
@@ -22,7 +22,7 @@ class CommandQueueService(
     private val bridgeSessionDao: BridgeSessionDao? = null,
     private val campaignDao: CampaignDao? = null,
     private val log: Logger = DiagLog.bridge,
-    private val specialRelations: SpecialRelationDao? = null,
+    private val socialBonds: SocialBondDao? = null,
     private val relationships: RelationshipDao? = null,
 ) {
     /**
@@ -121,8 +121,22 @@ class CommandQueueService(
                         if (cmd.restoredLevelAToB != proof.restoredLevelAToB ||
                             cmd.restoredLevelBToA != proof.restoredLevelBToA) return@filter false
                         if (repair != null) {
-                            if (repair.role.toBondTypeOrNull() != cmd.relation) return@filter false
-                            repair.finish(key, cmd.pair, day, checkNotNull(specialRelations), checkNotNull(relationships))
+                            if (repair.bond != cmd.relation) return@filter false
+                            val verified = repair.finish(
+                                key, cmd.pair, day, checkNotNull(socialBonds), checkNotNull(relationships),
+                            )
+                            if (!verified) {
+                                log.warn(
+                                    DiagLog.line(
+                                        "bond_repair_stale_ack",
+                                        "campaignKey" to key,
+                                        "commandId" to id.value,
+                                        "pair" to "${cmd.pair.heroA.value}:${cmd.pair.heroB.value}",
+                                        "bond" to cmd.relation.name,
+                                        "expectedEpisodes" to repair.episodeIds.joinToString(","),
+                                    ),
+                                )
+                            }
                         }
                         true
                     }

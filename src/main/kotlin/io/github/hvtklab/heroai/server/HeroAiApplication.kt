@@ -35,7 +35,8 @@ fun main(args: Array<String>) {
         transactionRunner = transactionRunner,
         pendingChoiceDao = database.pendingChoiceDao(),
         bridgeSessionDao = database.bridgeSessionDao(),
-        specialRelationDao = database.specialRelationDao(),
+        bondEvidenceDao = database.bondEvidenceDao(),
+        socialBondDao = database.socialBondDao(),
         familyEvidenceDao = database.familyEvidenceDao(),
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
@@ -56,7 +57,8 @@ fun main(args: Array<String>) {
         pendingChoiceDao = database.pendingChoiceDao(),
         bridgeSessionDao = database.bridgeSessionDao(),
         playerCrushDao = database.playerCrushDao(),
-        specialRelationDao = database.specialRelationDao(),
+        bondEvidenceDao = database.bondEvidenceDao(),
+        socialBondDao = database.socialBondDao(),
         familyEvidenceDao = database.familyEvidenceDao(),
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
@@ -64,7 +66,7 @@ fun main(args: Array<String>) {
     )
     onCampaignReset = eventIngestionService::invalidateCampaign
     val commandQueueService = CommandQueueService(
-        specialRelations = database.specialRelationDao(), relationships = database.relationshipDao(),
+        socialBonds = database.socialBondDao(), relationships = database.relationshipDao(),
         pendingCommandDao = database.pendingCommandDao(),
         transactionRunner = transactionRunner,
         bridgeSessionDao = database.bridgeSessionDao(),
@@ -72,10 +74,11 @@ fun main(args: Array<String>) {
     )
     val socialOverviewService = SocialOverviewService(
         sessionService, database.bridgeSessionDao(), database.relationshipDao(), database.memoryDao(), transactionRunner,
-        database.playerCrushDao(), database.specialRelationDao(), database.familyEvidenceDao(),
+        database.playerCrushDao(), database.socialBondDao(), database.familyEvidenceDao(),
         scenarioProfileProvider = eventIngestionService::retainedProfileFor,
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
+        bondEvidenceDao = database.bondEvidenceDao(),
     )
     val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
         heroAiModule(

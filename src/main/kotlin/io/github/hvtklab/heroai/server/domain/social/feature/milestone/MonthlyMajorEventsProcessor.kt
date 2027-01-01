@@ -85,13 +85,13 @@ class MonthlyMajorEventsProcessor(
         for (rel in working.values) {
             if (rel.mutualPoints < MIN_CANDIDATE_POINTS ||
                 rel.cooldownUntilMonthIndex <= round.currentMonthIndex ||
-                !MilestoneEligibility.isMajorEventEligibleStage(rel.specialRole)
+                !MilestoneEligibility.isMajorEventEligibleStage(rel.bond)
             ) {
                 continue
             }
             val heroA = round.heroById[rel.pair.heroA] ?: continue
             val heroB = round.heroById[rel.pair.heroB] ?: continue
-            if (ProposalEligibility.isBlockedOrDeferred(heroA, heroB, rel.specialRole, familyEvidence)) continue
+            if (ProposalEligibility.isBlockedOrDeferred(heroA, heroB, familyEvidence = familyEvidence)) continue
             if (MilestoneEligibility.areAlreadyNativeSwornOrSpouse(heroA, heroB, playerHeroId)) continue
             cooldownSkipped++
             val effPts = MilestoneEligibility.effectivePoints(rel, heroA, heroB, playerHeroId)
@@ -119,7 +119,7 @@ class MonthlyMajorEventsProcessor(
             .filter { rel ->
                 rel.mutualPoints >= MIN_CANDIDATE_POINTS &&
                     rel.cooldownUntilMonthIndex <= round.currentMonthIndex &&
-                    MilestoneEligibility.isMajorEventEligibleStage(rel.specialRole)
+                    MilestoneEligibility.isMajorEventEligibleStage(rel.bond)
             }
             .shuffled(random)
 
@@ -142,7 +142,6 @@ class MonthlyMajorEventsProcessor(
                 heroA = heroA,
                 heroB = heroB,
                 action = ProposalKind.CONFESS,
-                specialRole = current.specialRole,
                 familyEvidence = familyEvidence,
             )
             if (!familyCheck.isAllowed) {

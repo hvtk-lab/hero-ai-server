@@ -2,8 +2,10 @@ package io.github.hvtklab.heroai.server.infra.database.dao
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File
@@ -47,7 +49,6 @@ class RelationshipDaoTest {
                         respect = 300,
                         favorBToA = 400,
                         respectBToA = 300,
-                        specialRole = SpecialRelationType.SPOUSE,
                         stageAToB = RelationStage.COUPLE,
                         stageBToA = RelationStage.COUPLE,
                     ),
@@ -91,7 +92,6 @@ class RelationshipDaoTest {
                         heroBId = "hero_guanyu",
                         gameDay = 10,
                         favor = 600,
-                        specialRole = SpecialRelationType.SWORN_BOND,
                         stageAToB = RelationStage.BROTHER,
                         stageBToA = RelationStage.BROTHER,
                     ),
@@ -102,7 +102,6 @@ class RelationshipDaoTest {
                         heroBId = "hero_sunce",
                         gameDay = 10,
                         favor = 500,
-                        specialRole = SpecialRelationType.LOVER,
                         stageAToB = RelationStage.LOVER,
                         stageBToA = RelationStage.LOVER,
                     ),
@@ -117,7 +116,6 @@ class RelationshipDaoTest {
                 ),
                 results.map { it.heroAId to it.heroBId },
             )
-            assertEquals(listOf(SpecialRelationType.SPOUSE, null), results.map { it.specialRole })
             assertEquals(listOf(RelationStage.COUPLE, RelationStage.FRIEND), results.map { it.stageAToB })
             assertEquals(listOf(12, 10), results.map { it.gameDay })
         } finally {
@@ -158,6 +156,7 @@ class RelationshipDaoTest {
             conn.execSQL("INSERT INTO relationships VALUES ('camp_v7', 'WJ10028', 'WJ10039', 72700, 521, 300, 200, 300, 0, 4, 'BELOVED', 72700, 0, 0)")
             conn.execSQL("INSERT INTO relationships VALUES ('camp_v7', 'WJ_A', 'WJ_B', 72700, 700, 200, 100, 100, 6, 4, 'FRIEND', 72700, 0, 0)")
             conn.execSQL("INSERT INTO relationships VALUES ('camp_v7', 'WJ_SUNCE', 'WJ_HUANGZU', 72700, 0, 0, 0, 0, 0, -6, 'HOSTILE', 72700, 0, 0)")
+            io.github.hvtklab.heroai.server.infra.database.downgradeV13TablesToVersion(conn, targetVersion = 7, restoreRelationshipsSpecialRole = false)
             conn.execSQL("PRAGMA user_version = 7")
         } finally {
             conn.close()
@@ -169,19 +168,20 @@ class RelationshipDaoTest {
             assertFalse(campaign.historicalSeeded, "Migration v7->v8 must reset historical_seeded so outgoingLevels backfill runs")
 
             val beloved = db.relationshipDao().findActivePair("camp_v7", "WJ10028", "WJ10039")!!
-            assertEquals(SpecialRelationType.BELOVED, beloved.specialRole)
             assertEquals(RelationStage.GIRLFRIEND, beloved.stageAToB)
             assertEquals(RelationStage.GIRLFRIEND, beloved.stageBToA)
             assertEquals(521, beloved.favor)
             assertEquals(521, beloved.favorBToA)
+            val migratedBond = db.socialBondDao().findByPair("camp_v7", "WJ10028", "WJ10039").single()
+            assertEquals(BondType.BELOVED, migratedBond.bondType)
+            assertEquals(SocialBondStatus.UNVERIFIED, migratedBond.status)
+            assertEquals(SocialBondSource.LEGACY, migratedBond.source)
 
             val bestFriend = db.relationshipDao().findActivePair("camp_v7", "WJ_A", "WJ_B")!!
-            assertNull(bestFriend.specialRole)
             assertEquals(RelationStage.BEST_FRIEND, bestFriend.stageAToB)
             assertEquals(1100, bestFriend.totalRelationPointsBToA)
 
             val legacyHostile = db.relationshipDao().findActivePair("camp_v7", "WJ_SUNCE", "WJ_HUANGZU")!!
-            assertNull(legacyHostile.specialRole)
             assertEquals(RelationStage.NONE, legacyHostile.stageAToB)
             assertEquals(0, legacyHostile.totalRelationPoints)
         } finally {

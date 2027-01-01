@@ -4,8 +4,11 @@ import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.Index
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 
+/**
+ * Directed relationship metrics, stages, compatibility, and cooldowns for one canonical pair (`#81`, D21).
+ * Mutable social bonds live in `social_bonds`; biological family evidence lives in `family_evidence_*`.
+ */
 @Entity(
     tableName = "relationships",
     primaryKeys = ["campaign_key", "hero_a_id", "hero_b_id", "game_day"],
@@ -43,8 +46,6 @@ data class RelationshipEntity(
     val battleCompat: Int = 0,
     @ColumnInfo(name = "social_compat")
     val socialCompat: Int = 0,
-    @ColumnInfo(name = "special_role")
-    val specialRole: SpecialRelationType? = null,
     @ColumnInfo(name = "stage_a_to_b", defaultValue = "'NONE'")
     val stageAToB: RelationStage = RelationStage.NONE,
     @ColumnInfo(name = "stage_b_to_a", defaultValue = "'NONE'")

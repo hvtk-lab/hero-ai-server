@@ -3,11 +3,12 @@ package io.github.hvtklab.heroai.server.domain.social.seeding
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
@@ -28,9 +29,9 @@ class HistoricalRelationSeederTest {
             heroId = HeroId("hero_liubei"),
             name = "Liu Bei",
             nativeSocial = NativeSocialSnapshot(
-                specialRelations = mapOf(
-                    HeroId("hero_guanyu") to SpecialRelationType.SWORN_BOND,
-                    HeroId("hero_gan") to SpecialRelationType.SPOUSE,
+                bonds = NativeBondSnapshot(
+                    sworn = setOf(HeroId("hero_guanyu")),
+                    spouse = setOf(HeroId("hero_gan")),
                 ),
             ),
         )
@@ -59,17 +60,17 @@ class HistoricalRelationSeederTest {
         ).associateBy { it.pair }
 
         val sworn = seeded.getValue(HeroPair.of(liubei.heroId, guanyu.heroId))
-        assertEquals(SpecialRelationType.SWORN_BOND, sworn.specialRole)
+        assertEquals(BondType.SWORN_BOND, sworn.bond)
         assertEquals(1100, sworn.aToB.total)
         assertEquals(1100, sworn.bToA.total)
 
         val spouse = seeded.getValue(HeroPair.of(liubei.heroId, gan.heroId))
-        assertEquals(SpecialRelationType.SPOUSE, spouse.specialRole)
+        assertEquals(BondType.SPOUSE, spouse.bond)
         assertEquals(1100, spouse.aToB.total)
         assertEquals(1100, spouse.bToA.total)
 
         val soulmate = seeded.getValue(HeroPair.of(sunce.heroId, zhouyu.heroId))
-        assertNull(soulmate.specialRole)
+        assertNull(soulmate.bond)
         assertEquals(550, soulmate.stanceOf(sunce.heroId).total)
         assertEquals(RelationStage.FRIEND, soulmate.stanceOf(sunce.heroId).stage)
         assertEquals(0, soulmate.stanceOf(zhouyu.heroId).total) // never synthesizes reverse direction
@@ -91,13 +92,13 @@ class HistoricalRelationSeederTest {
         val a = HeroSnapshot(
             heroId = HeroId("hero_a"),
             name = "A",
-            nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("hero_b") to SpecialRelationType.SWORN_BOND)),
+            nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(HeroId("hero_b")))),
             historicalAffinity = mapOf(HeroId("hero_b") to 2),
         )
         val b = HeroSnapshot(heroId = HeroId("hero_b"), name = "B")
 
         val seeded = seeder.seed(listOf(a, b), emptyMap(), gameDay = 100).single()
-        assertEquals(SpecialRelationType.SWORN_BOND, seeded.specialRole)
+        assertEquals(BondType.SWORN_BOND, seeded.bond)
         assertEquals(0, seeded.compatibility.social)
     }
 
@@ -204,13 +205,13 @@ class HistoricalRelationSeederTest {
         val playerBonds = nativePlayerBonds(listOf(caocao, zhangyan), player, seeded)
             .associateBy { it.pair }
         val caoBond = playerBonds.getValue(HeroPair.of(player, caocao.heroId))
-        assertNull(caoBond.specialRole)
+        assertNull(caoBond.bond)
         assertEquals(RelationStage.NONE, caoBond.aToB.stage)
         assertEquals(-193, caoBond.metrics.total)
         assertEquals(-2, caoBond.level)
 
         val zhangBond = playerBonds.getValue(HeroPair.of(player, zhangyan.heroId))
-        assertNull(zhangBond.specialRole)
+        assertNull(zhangBond.bond)
         assertEquals(-160, zhangBond.metrics.total)
         assertEquals(-2, zhangBond.level)
     }
@@ -233,7 +234,7 @@ class HistoricalRelationSeederTest {
         )
         val pair = HeroPair.of(player, lover.heroId)
         val existing = mapOf(
-            pair to Relationship(pair = pair, specialRole = SpecialRelationType.LOVER, metrics = RelationMetrics(favor = 1200)),
+            pair to Relationship(pair = pair, bond = BondType.LOVER, metrics = RelationMetrics(favor = 1200)),
         )
         val updated = nativePlayerBonds(listOf(lover), player, existing)
         assertTrue(updated.isEmpty())
@@ -246,17 +247,17 @@ class HistoricalRelationSeederTest {
         val deadSpouse = HeroId("WJ10038")
         val pair = HeroPair.of(player, npc)
 
-        // 1. Seeder skips active SPOUSE when partner is deceased (absent from live roster).
+        // 1. Seeder skips active SPOUSE when partner is explicitly deceased (deceasedHeroIds).
         val widow = HeroSnapshot(
             heroId = npc,
             name = "Wu Guotai",
             nativeSocial = NativeSocialSnapshot(
-                specialRelations = mapOf(deadSpouse to SpecialRelationType.SPOUSE),
+                bonds = NativeBondSnapshot(spouse = setOf(deadSpouse)),
             ),
         )
-        assertTrue(seeder.seed(listOf(widow), emptyMap(), gameDay = 100).isEmpty())
+        assertTrue(seeder.seed(listOf(widow), emptyMap(), gameDay = 100, deceasedHeroIds = setOf(deadSpouse)).isEmpty())
 
-        // 2. Complete native observation showing FRIEND (no bond) reconciles persisted SPOUSE down to null specialRole + FRIEND stage,
+        // 2. Complete native observation showing FRIEND (no bond) reconciles persisted SPOUSE down to null bond + FRIEND stage,
         //    unless pair is guarded by an unacked SetRelationCommand (pendingBondPairs).
         val divorcedSnapshot = HeroSnapshot(
             heroId = npc,
@@ -268,10 +269,10 @@ class HistoricalRelationSeederTest {
                     NativePlayerMetrics(500, 0, 0, 0),
                     500,
                 ),
-                specialRelations = emptyMap(),
+                bonds = NativeBondSnapshot(sworn = emptySet(), romance = emptyMap(), spouse = emptySet()),
             ),
         )
-        val existing = mapOf(pair to Relationship(pair = pair, specialRole = SpecialRelationType.SPOUSE, metrics = RelationMetrics(favor = 500)))
+        val existing = mapOf(pair to Relationship(pair = pair, bond = BondType.SPOUSE, metrics = RelationMetrics(favor = 500)))
 
         val guarded = nativePlayerBonds(
             listOf(divorcedSnapshot),
@@ -282,7 +283,7 @@ class HistoricalRelationSeederTest {
         assertTrue(guarded.isEmpty())
 
         val reconciled = nativePlayerBonds(listOf(divorcedSnapshot), player, existing).single()
-        assertNull(reconciled.specialRole)
+        assertNull(reconciled.bond)
         assertEquals(RelationStage.FRIEND, reconciled.aToB.stage)
 
         // 3. Stage GIRLFRIEND upgrades/aligns LOVER to BELOVED.
@@ -294,15 +295,56 @@ class HistoricalRelationSeederTest {
                     NativePlayerMetrics(900, 0, 0, 0),
                     900,
                 ),
-                specialRelations = mapOf(player to SpecialRelationType.BELOVED),
+                bonds = NativeBondSnapshot(romance = mapOf(player to BondType.BELOVED)),
             ),
         )
         val aligned = nativePlayerBonds(
             listOf(belovedSnapshot),
             player,
-            mapOf(pair to Relationship(pair = pair, specialRole = SpecialRelationType.LOVER, metrics = RelationMetrics(favor = 900))),
+            mapOf(pair to Relationship(pair = pair, bond = BondType.LOVER, metrics = RelationMetrics(favor = 900))),
         ).single()
-        assertEquals(SpecialRelationType.BELOVED, aligned.specialRole)
+        assertEquals(BondType.BELOVED, aligned.bond)
         assertEquals(RelationStage.GIRLFRIEND, aligned.aToB.stage)
+    }
+
+    @Test
+    fun rosterOrderDoesNotAlterSeededRelationshipAndNeverWritesBloodLabels() {
+        val father = HeroSnapshot(
+            heroId = HeroId("h_father"),
+            name = "Father",
+            nativeSocial = NativeSocialSnapshot(
+                bonds = NativeBondSnapshot(sworn = emptySet(), romance = emptyMap(), spouse = emptySet()),
+            ),
+        )
+        val child = HeroSnapshot(
+            heroId = HeroId("h_child"),
+            name = "Child",
+            nativeSocial = NativeSocialSnapshot(
+                bonds = NativeBondSnapshot(sworn = emptySet(), romance = emptyMap(), spouse = emptySet()),
+            ),
+        )
+        val orderAB = seeder.seed(listOf(father, child), emptyMap(), gameDay = 100)
+        val orderBA = seeder.seed(listOf(child, father), emptyMap(), gameDay = 100)
+        assertEquals(orderAB, orderBA)
+        assertTrue(orderAB.isEmpty())
+
+        val spouseA = HeroSnapshot(
+            heroId = HeroId("h_a"),
+            name = "A",
+            nativeSocial = NativeSocialSnapshot(
+                bonds = NativeBondSnapshot(sworn = setOf(HeroId("h_b")), spouse = setOf(HeroId("h_b"))),
+            ),
+        )
+        val spouseB = HeroSnapshot(
+            heroId = HeroId("h_b"),
+            name = "B",
+            nativeSocial = NativeSocialSnapshot(
+                bonds = NativeBondSnapshot(sworn = setOf(HeroId("h_a"))),
+            ),
+        )
+        val first = seeder.seed(listOf(spouseA, spouseB), emptyMap(), gameDay = 100)
+        val second = seeder.seed(listOf(spouseB, spouseA), emptyMap(), gameDay = 100)
+        assertEquals(first, second)
+        assertEquals(BondType.SPOUSE, first.single().bond)
     }
 }

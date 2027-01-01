@@ -12,12 +12,8 @@ enum class FamilyEvidenceSlot {
     UNKNOWN_ROLE_CODES,
 }
 
-/** Availability outcome of one (owner, source, slot) read. */
-enum class FamilyCoverageStatus {
-    PRESENT,
-    EMPTY,
-    UNAVAILABLE,
-}
+/** Availability outcome alias kept for source clarity; backed by shared [EvidenceCoverageStatus]. */
+typealias FamilyCoverageStatus = EvidenceCoverageStatus
 
 /** Directed role of target relative to owner (`UNKNOWN` carries an unmapped `unknownCode`). */
 enum class FamilyEdgeRole {

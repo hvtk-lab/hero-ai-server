@@ -13,7 +13,8 @@ import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.model.BondType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeClanSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeHouseholdSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
@@ -21,7 +22,7 @@ import io.github.hvtklab.heroai.server.domain.social.explainAffiliations
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
-import io.github.hvtklab.heroai.server.domain.social.model.OrganizationCoverageStatus
+import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSource
@@ -86,7 +87,7 @@ class OrganizationEvidenceTest {
             )
             assertTrue(departedAt101.affiliations.any { it.role == OrganizationEdgeRole.HOUSEHOLD_RETAINER })
             assertEquals(
-                OrganizationCoverageStatus.UNAVAILABLE,
+                EvidenceCoverageStatus.UNAVAILABLE,
                 departedAt101.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
             )
 
@@ -98,7 +99,7 @@ class OrganizationEvidenceTest {
             )
             assertTrue(departedAt102.affiliations.isEmpty())
             assertEquals(
-                OrganizationCoverageStatus.PRESENT,
+                EvidenceCoverageStatus.PRESENT,
                 departedAt102.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
             )
             val borrowedAt102 = dao.explainAffiliations(key.value, 102, "borrowed-B")
@@ -134,7 +135,7 @@ class OrganizationEvidenceTest {
             )
             assertTrue(reopened.affiliations.any { it.role == OrganizationEdgeRole.HOUSEHOLD_RETAINER })
             assertEquals(
-                OrganizationCoverageStatus.PRESENT,
+                EvidenceCoverageStatus.PRESENT,
                 reopened.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
             )
             assertTrue(dao.findEdgeHistoryByHero(key.value, "departed-D").all { it.endedDay == null })
@@ -188,7 +189,7 @@ class OrganizationEvidenceTest {
                                 HeroSnapshot(zhengHun, "Zheng Hun"),
                                 HeroSnapshot(
                                     xunYu, "Xun Yu",
-                                    nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(caoCao to SpecialRelationType.SWORN_BOND)),
+                                    nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(caoCao))),
                                 ),
                             ),
                             scenarioClans = mapOf(
@@ -216,7 +217,7 @@ class OrganizationEvidenceTest {
             )
             assertEquals(1, xunAt100.affiliations.size)
             assertEquals(
-                OrganizationCoverageStatus.PRESENT,
+                EvidenceCoverageStatus.PRESENT,
                 xunAt100.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
             )
 
@@ -260,11 +261,11 @@ class OrganizationEvidenceTest {
                         heroes = listOf(
                             HeroSnapshot(
                                 zhengHun, "Zheng Hun",
-                                nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(caoCao to SpecialRelationType.SWORN_BOND)),
+                                nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(caoCao))),
                             ),
                             HeroSnapshot(
                                 xunYu, "Xun Yu",
-                                nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(caoCao to SpecialRelationType.SWORN_BOND)),
+                                nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(caoCao))),
                             ),
                         ),
                         liveClans = mapOf(
@@ -302,10 +303,10 @@ class OrganizationEvidenceTest {
             )
             assertTrue(xunAt110.affiliations.isEmpty())
             assertEquals(
-                OrganizationCoverageStatus.PRESENT,
+                EvidenceCoverageStatus.PRESENT,
                 xunAt110.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
             )
-            assertEquals(SpecialRelationType.SWORN_BOND, db.specialRelationDao().findByOwner(key.value, xunYu.value).single().role)
+            assertEquals(BondType.SWORN_BOND, db.socialBondDao().findByHero(key.value, xunYu.value).single().bondType)
 
             // Day 115 (F2 failed read after confirmed membership): retainer read null -> Zheng Hun retained + UNAVAILABLE coverage.
             services.ingestion.ingest(
@@ -328,7 +329,7 @@ class OrganizationEvidenceTest {
             )
             assertEquals(1, zhengAt115.affiliations.size)
             assertEquals(
-                OrganizationCoverageStatus.UNAVAILABLE,
+                EvidenceCoverageStatus.UNAVAILABLE,
                 zhengAt115.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
             )
 
@@ -371,7 +372,7 @@ class OrganizationEvidenceTest {
             )
             assertTrue(xunAt125.affiliations.isEmpty())
             assertEquals(
-                OrganizationCoverageStatus.EMPTY,
+                EvidenceCoverageStatus.EMPTY,
                 xunAt125.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
             )
             key
@@ -444,7 +445,7 @@ class OrganizationEvidenceTest {
             )
             assertEquals(1, validExplanation.affiliations.size)
             assertEquals(
-                OrganizationCoverageStatus.UNAVAILABLE,
+                EvidenceCoverageStatus.UNAVAILABLE,
                 validExplanation.coverage.single { it.slot == OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS }.status,
             )
 
@@ -511,7 +512,7 @@ class OrganizationEvidenceTest {
                             listOf(
                                 HeroSnapshot(
                                     retainer, "R",
-                                    nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(player to SpecialRelationType.SWORN_BOND)),
+                                    nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(player))),
                                 ),
                             ),
                         ),
@@ -523,13 +524,15 @@ class OrganizationEvidenceTest {
         BundledSQLiteDriver().open(path).use {
             it.execSQL("DROP TABLE organization_evidence_edges")
             it.execSQL("DROP TABLE organization_evidence_coverage")
+            io.github.hvtklab.heroai.server.infra.database.downgradeV13TablesToVersion(it, targetVersion = 10)
+            it.execSQL("INSERT INTO special_relations (campaign_key, owner_id, partner_id, role, status, source, started_day, is_reverted) VALUES ('${key.value}', '${retainer.value}', '${player.value}', 'SWORN_BOND', 'ACTIVE', 'NATIVE', 100, 0)")
             it.execSQL("PRAGMA user_version = 10")
         }
         withDatabase(path) { db ->
             val services = Services(db)
             assertEquals(key, services.sync(2, start, playerHeroId = player))
             assertTrue(db.organizationEvidenceDao().explainAffiliations(key.value, 100).affiliations.isEmpty())
-            assertEquals(SpecialRelationType.SWORN_BOND, db.specialRelationDao().findByOwner(key.value, retainer.value).single().role)
+            assertEquals(BondType.SWORN_BOND, db.socialBondDao().findByHero(key.value, retainer.value).single().bondType)
 
             services.ingestion.ingest(
                 replay().copy(
@@ -573,7 +576,7 @@ class OrganizationEvidenceTest {
         private val session = SessionService(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
             pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
-            specialRelationDao = db.specialRelationDao(), nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
+            bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(), nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
             organizationEvidenceDao = db.organizationEvidenceDao(),
         )
@@ -581,7 +584,7 @@ class OrganizationEvidenceTest {
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
             BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
             pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
-            specialRelationDao = db.specialRelationDao(), nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
+            bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(), nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
             organizationEvidenceDao = db.organizationEvidenceDao(),
         )

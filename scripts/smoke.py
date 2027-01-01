@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
-EXPECTED_PROTOCOL_VERSION = 2
+EXPECTED_PROTOCOL_VERSION = 3
 
 
 def wait_until_ready(server, client, root, version, expected_protocol=EXPECTED_PROTOCOL_VERSION):
@@ -101,7 +101,69 @@ def main():
             verify_hero_journal(hero_journal, hero_id)
             if session["serverVersion"] != version:
                 sys.exit("Session version differs from the distribution")
-            print("Session sync and journal passed")
+
+            # Ingest one protocol v3 DayTick with 3-slot bonds + unclassifiedRomance, verify Lookup, and replay batch.
+            partner_id = "b"
+            day_tick_batch = dict(
+                schemaVersion=EXPECTED_PROTOCOL_VERSION,
+                campaignKey=session["campaignKey"],
+                sessionEpoch=session["sessionEpoch"],
+                batchSequence=1,
+                events=[
+                    dict(
+                        type="day_tick",
+                        date=dict(year=190, month=3, day=15),
+                        heroes=[
+                            dict(
+                                heroId=hero_id,
+                                name="Test",
+                                factionId="wei",
+                                nativeSocial=dict(
+                                    bonds=dict(
+                                        sworn=[partner_id],
+                                        romance={},
+                                        spouse=[],
+                                        unclassifiedRomance=["c"],
+                                    )
+                                ),
+                            ),
+                            dict(
+                                heroId=partner_id,
+                                name="Partner",
+                                factionId="wei",
+                                nativeSocial=dict(
+                                    bonds=dict(
+                                        sworn=[hero_id],
+                                        romance={},
+                                        spouse=[],
+                                    )
+                                ),
+                            ),
+                        ],
+                    )
+                ],
+            )
+            batch_req = Request(
+                base + "/events/batch",
+                json.dumps(day_tick_batch).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with client.open(batch_req, timeout=10) as response:
+                ack1 = json.load(response)
+            if ack1.get("processedEvents") != 1:
+                sys.exit(f"Unexpected DayTick ack: {ack1!r}")
+            with client.open(base + "/social/journal?" + query + f"&heroId={hero_id}", timeout=10) as response:
+                after_tick = json.load(response)
+            verify_hero_journal(after_tick, hero_id)
+            rows = after_tick["lookup"]["rows"]
+            if not any((row.get("partner") or {}).get("heroId") == partner_id for row in rows):
+                sys.exit(f"Expected partner '{partner_id}' in lookup rows after DayTick v3: {rows!r}")
+            # Replay same batch sequence — must succeed idempotently without duplicating bonds.
+            with client.open(batch_req, timeout=10) as response:
+                ack2 = json.load(response)
+            if ack2.get("accepted") is False:
+                sys.exit(f"Unexpected replay response: {ack2!r}")
+            print("Session sync, DayTick v3 ingest, Lookup, replay, and journal passed")
             server.stdin.close()
             if server.wait(timeout=15) != 0:
                 sys.exit("Server failed to exit cleanly on stdin EOF")

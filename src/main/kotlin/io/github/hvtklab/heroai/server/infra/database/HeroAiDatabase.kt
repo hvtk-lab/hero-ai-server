@@ -9,6 +9,7 @@ import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
@@ -20,7 +21,9 @@ import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
-import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
+import io.github.hvtklab.heroai.server.infra.database.dao.SocialBondDao
+import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceCoverageEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
@@ -36,7 +39,7 @@ import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 
@@ -53,13 +56,15 @@ import kotlinx.coroutines.Dispatchers
         PendingChoiceEntity::class,
         BridgeSessionEntity::class,
         PlayerCrushEntity::class,
-        SpecialRelationEntity::class,
+        BondEvidenceEdgeEntity::class,
+        BondEvidenceCoverageEntity::class,
+        SocialBondEntity::class,
         NativeOutgoingBaselineEntity::class,
         OrganizationEvidenceEdgeEntity::class,
         OrganizationEvidenceCoverageEntity::class,
         HeroDirectoryEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 4, to = 5),
@@ -83,7 +88,8 @@ abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun pendingChoiceDao(): PendingChoiceDao
     abstract fun bridgeSessionDao(): BridgeSessionDao
     abstract fun playerCrushDao(): PlayerCrushDao
-    abstract fun specialRelationDao(): SpecialRelationDao
+    abstract fun bondEvidenceDao(): BondEvidenceDao
+    abstract fun socialBondDao(): SocialBondDao
     abstract fun nativeOutgoingBaselineDao(): NativeOutgoingBaselineDao
 }
 
@@ -250,13 +256,60 @@ private val migration7To8 = object : Migration(7, 8) {
     }
 }
 
+internal const val SOCIAL_BONDS_ACTIVE_INSERT_TRIGGER_SQL =
+    "CREATE TRIGGER IF NOT EXISTS trg_social_bonds_no_duplicate_active_insert " +
+        "BEFORE INSERT ON social_bonds " +
+        "WHEN NEW.is_reverted = 0 AND NEW.status = 'ACTIVE' " +
+        "BEGIN " +
+        "SELECT RAISE(ABORT, 'Duplicate ACTIVE social_bonds pair') " +
+        "WHERE EXISTS (" +
+        "SELECT 1 FROM social_bonds " +
+        "WHERE campaign_key = NEW.campaign_key " +
+        "AND hero_a_id = NEW.hero_a_id " +
+        "AND hero_b_id = NEW.hero_b_id " +
+        "AND is_reverted = 0 " +
+        "AND status = 'ACTIVE'" +
+        "); " +
+        "END"
+
+internal const val SOCIAL_BONDS_ACTIVE_UPDATE_TRIGGER_SQL =
+    "CREATE TRIGGER IF NOT EXISTS trg_social_bonds_no_duplicate_active_update " +
+        "BEFORE UPDATE OF campaign_key, hero_a_id, hero_b_id, is_reverted, status ON social_bonds " +
+        "WHEN NEW.is_reverted = 0 AND NEW.status = 'ACTIVE' " +
+        "BEGIN " +
+        "SELECT RAISE(ABORT, 'Duplicate ACTIVE social_bonds pair') " +
+        "WHERE EXISTS (" +
+        "SELECT 1 FROM social_bonds " +
+        "WHERE id != NEW.id " +
+        "AND campaign_key = NEW.campaign_key " +
+        "AND hero_a_id = NEW.hero_a_id " +
+        "AND hero_b_id = NEW.hero_b_id " +
+        "AND is_reverted = 0 " +
+        "AND status = 'ACTIVE'" +
+        "); " +
+        "END"
+
 fun openHeroAiDatabase(dbPath: String): HeroAiDatabase {
     val dbFile = File(dbPath)
     dbFile.parentFile?.mkdirs()
 
     return Room.databaseBuilder<HeroAiDatabase>(name = dbFile.absolutePath)
         .setDriver(BundledSQLiteDriver())
-        .addMigrations(migration1To2, migration2To3, migration3To4, migration7To8)
+        .addMigrations(migration1To2, migration2To3, migration3To4, migration7To8, migration12To13)
+        .addCallback(
+            object : RoomDatabase.Callback() {
+                override suspend fun onCreate(connection: SQLiteConnection) {
+                    connection.execSQL(SOCIAL_BONDS_ACTIVE_INSERT_TRIGGER_SQL)
+                    connection.execSQL(SOCIAL_BONDS_ACTIVE_UPDATE_TRIGGER_SQL)
+                }
+
+                override suspend fun onOpen(connection: SQLiteConnection) {
+                    connection.execSQL("DROP INDEX IF EXISTS index_social_bonds_unique_active_pair")
+                    connection.execSQL(SOCIAL_BONDS_ACTIVE_INSERT_TRIGGER_SQL)
+                    connection.execSQL(SOCIAL_BONDS_ACTIVE_UPDATE_TRIGGER_SQL)
+                }
+            },
+        )
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()

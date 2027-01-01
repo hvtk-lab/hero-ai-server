@@ -2,11 +2,11 @@ package io.github.hvtklab.heroai.server.domain.social.feature.friendship
 
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -35,8 +35,8 @@ class FriendshipStageUpdaterTest {
         assertEquals(3, FriendshipStageUpdater.pointsToLevel(600))
         assertEquals(4, FriendshipStageUpdater.pointsToLevel(1000))
         assertEquals(5, FriendshipStageUpdater.pointsToLevel(1300))
-        assertEquals(6, FriendshipStageUpdater.pointsToLevel(1600, RelationStage.GOOD_BROTHER, SpecialRelationType.SWORN_BOND))
-        assertEquals(7, FriendshipStageUpdater.pointsToLevel(2500, RelationStage.BEST_BROTHER, SpecialRelationType.SWORN_BOND))
+        assertEquals(6, FriendshipStageUpdater.pointsToLevel(1600, RelationStage.GOOD_BROTHER, BondType.SWORN_BOND))
+        assertEquals(7, FriendshipStageUpdater.pointsToLevel(2500, RelationStage.BEST_BROTHER, BondType.SWORN_BOND))
 
         assertEquals(RelationLevel.BLOOD_FEUD, FriendshipStageUpdater.levelForPoints(-900))
         assertEquals(RelationLevel.MORTAL_ENEMIES, FriendshipStageUpdater.levelForPoints(-700))
@@ -70,11 +70,11 @@ class FriendshipStageUpdaterTest {
     }
 
     @Test
-    fun preservesSpecialRolesAndNegativeHostileLevels() {
+    fun preservesBondsAndNegativeHostileLevels() {
         val pair = HeroPair.of(HeroId("a"), HeroId("b"))
-        for (role in SpecialRelationType.entries) {
-            val rel = Relationship(pair = pair, specialRole = role, metrics = RelationMetrics(favor = 1500))
-            assertEquals(role, FriendshipStageUpdater.updateStage(rel).specialRole)
+        for (bond in BondType.entries) {
+            val rel = Relationship(pair = pair, bond = bond, metrics = RelationMetrics(favor = 1500))
+            assertEquals(bond, FriendshipStageUpdater.updateStage(rel).bond)
         }
 
         val grudge = Relationship(
@@ -83,7 +83,7 @@ class FriendshipStageUpdaterTest {
             stage = RelationStage.NONE,
         )
         assertEquals(-2, grudge.level)
-        assertNull(FriendshipStageUpdater.updateStage(grudge).specialRole)
+        assertNull(FriendshipStageUpdater.updateStage(grudge).bond)
         assertEquals(RelationStage.NONE, FriendshipStageUpdater.updateStage(grudge).aToB.stage)
     }
 }

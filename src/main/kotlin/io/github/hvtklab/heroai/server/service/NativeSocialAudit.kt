@@ -21,8 +21,8 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
     val negativeOutgoingLevels = sortedMapOf<String, Int>()
     val stageCodes = sortedMapOf<Int, Int>()
     val swornStages = sortedMapOf<String, Int>()
-    var specialMaps = 0
-    var emptySpecial = 0
+    var bondSnapshots = 0
+    var emptyBondSnapshots = 0
     for (hero in heroes) {
         val social = hero.nativeSocial ?: continue
         social.playerRelationship?.let { pair ->
@@ -49,9 +49,13 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
                 if (hero.heroId !in reverse) oneWayLevels++
             }
         }
-        social.specialRelations?.let {
-            specialMaps++
-            if (it.isEmpty()) emptySpecial++
+        social.bonds?.let { bonds ->
+            bondSnapshots++
+            val allEmpty = bonds.sworn?.isEmpty() == true &&
+                bonds.romance?.isEmpty() == true &&
+                bonds.unclassifiedRomance.isNullOrEmpty() &&
+                bonds.spouse?.isEmpty() == true
+            if (allEmpty) emptyBondSnapshots++
         }
     }
     report(
@@ -73,8 +77,8 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
             "negativeOutgoingLevels" to negativeOutgoingLevels.histogram(),
             "unknownStages" to stageCodes.values.sum(),
             "unknownStageCodes" to stageCodes.histogram(),
-            "specialMaps" to specialMaps,
-            "emptySpecialMaps" to emptySpecial,
+            "bondSnapshots" to bondSnapshots,
+            "emptyBondSnapshots" to emptyBondSnapshots,
             "referencedNames" to referencedHeroNames?.size,
         ),
     )

@@ -20,12 +20,8 @@ enum class OrganizationEvidenceSlot {
     BORROWED_RETAINERS,
 }
 
-/** Availability outcome of one (scope, organizationId, source, slot) read. */
-enum class OrganizationCoverageStatus {
-    PRESENT,
-    EMPTY,
-    UNAVAILABLE,
-}
+/** Availability outcome alias kept for source clarity; backed by shared [EvidenceCoverageStatus]. */
+typealias OrganizationCoverageStatus = EvidenceCoverageStatus
 
 /** Directed membership or service role held by a hero in an organization. */
 enum class OrganizationEdgeRole {

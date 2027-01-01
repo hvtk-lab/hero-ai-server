@@ -2,10 +2,10 @@ package io.github.hvtklab.heroai.server.domain.social.feature.decay
 
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,7 +36,7 @@ class MonthlyDecayProcessorTest {
                 ),
                 Relationship(
                     pair = npcLoverPair,
-                    specialRole = SpecialRelationType.LOVER,
+                    bond = BondType.LOVER,
                     metrics = RelationMetrics(favor = 0, respect = 600, gratitude = 240, approval = 10),
                     lastInteractionDay = 600,
                 ),
@@ -101,19 +101,16 @@ class MonthlyDecayProcessorTest {
     }
 
     @Test
-    fun exemptsSwornSiblingsSpousesAndBloodRelatives() {
+    fun exemptsSwornSiblingsAndSpouses() {
         val processor = MonthlyDecayProcessor()
-        val protectedRoles = listOf(
-            SpecialRelationType.SWORN_BOND,
-            SpecialRelationType.SPOUSE,
-            SpecialRelationType.FATHER,
-            SpecialRelationType.CHILD,
-            SpecialRelationType.BROTHER,
+        val protectedBonds = listOf(
+            BondType.SWORN_BOND,
+            BondType.SPOUSE,
         )
-        val relationships = protectedRoles.mapIndexed { idx, role ->
+        val relationships = protectedBonds.mapIndexed { idx, bond ->
             Relationship(
                 pair = HeroPair.of(HeroId("a"), HeroId("p_$idx")),
-                specialRole = role,
+                bond = bond,
                 metrics = RelationMetrics(favor = 1_200),
                 lastInteractionDay = 100,
             )

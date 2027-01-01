@@ -3,7 +3,6 @@ package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.server.domain.social.FamilyKinshipResolver
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipExplanation
@@ -541,28 +540,9 @@ object ProposalEligibility {
         heroA: HeroSnapshot,
         heroB: HeroSnapshot,
         action: ProposalKind,
-        specialRole: SpecialRelationType?,
+        directBloodRelative: Boolean = false,
         familyEvidence: PreparedFamilyEvidence? = null,
-    ): ProposalFamilyCheck {
-        val directBlood = MilestoneEligibility.areBloodRelatives(heroA, heroB, specialRole)
-        if (familyEvidence == null) {
-            return if (directBlood) {
-                ProposalFamilyCheck(
-                    decision = ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP,
-                    action = action,
-                    sources = setOf(FamilyEvidenceSource.LIVE),
-                    reason = "direct_blood_role",
-                )
-            } else {
-                ProposalFamilyCheck(
-                    decision = ProposalFamilyDecision.ALLOWED,
-                    action = action,
-                    reason = "clear",
-                )
-            }
-        }
-        return familyEvidence.check(heroA.heroId, heroB.heroId, action, directBlood)
-    }
+    ): ProposalFamilyCheck = checkByIds(heroA.heroId, heroB.heroId, action, directBloodRelative, familyEvidence)
 
     fun checkByIds(
         heroAId: HeroId,
@@ -594,7 +574,7 @@ object ProposalEligibility {
     fun isBlockedOrDeferred(
         heroA: HeroSnapshot,
         heroB: HeroSnapshot,
-        specialRole: SpecialRelationType?,
+        directBloodRelative: Boolean = false,
         familyEvidence: PreparedFamilyEvidence?,
-    ): Boolean = !check(heroA, heroB, ProposalKind.CONFESS, specialRole, familyEvidence).isAllowed
+    ): Boolean = !check(heroA, heroB, ProposalKind.CONFESS, directBloodRelative, familyEvidence).isAllowed
 }

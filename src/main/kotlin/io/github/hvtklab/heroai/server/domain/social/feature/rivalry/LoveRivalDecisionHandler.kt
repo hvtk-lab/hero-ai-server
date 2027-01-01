@@ -8,7 +8,6 @@ import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
@@ -53,7 +52,7 @@ internal class LoveRivalDecisionHandler(
             heroAId = context.suitorId,
             heroBId = context.crushId,
             action = if (context.isMarriage) ProposalKind.MARRY else ProposalKind.CONFESS,
-            directBloodRelative = directBloodRelative || suitorCrushRel.specialRole?.isBloodRelative == true,
+            directBloodRelative = directBloodRelative,
             familyEvidence = familyEvidence,
         )
         if (!familyCheck.isAllowed) {
@@ -187,16 +186,16 @@ internal class LoveRivalDecisionHandler(
                 val suitorScore = context.suitorContestScore + context.pairPoints / 2 + random.nextInt(0, 130)
                 val playerWon = playerScore >= suitorScore
                 if (playerWon) {
-                    val downgradedRole = if (suitorCrushRel.specialRole == SpecialRelationType.LOVER ||
-                        suitorCrushRel.specialRole == SpecialRelationType.BELOVED
+                    val downgradedBond = if (suitorCrushRel.bond == BondType.LOVER ||
+                        suitorCrushRel.bond == BondType.BELOVED
                     ) {
                         null
                     } else {
-                        suitorCrushRel.specialRole
+                        suitorCrushRel.bond
                     }
                     fun reduceStance(stance: DirectionalStance): DirectionalStance {
                         val reduced = stance.metrics.copy(favor = (stance.metrics.favor - 150).coerceAtLeast(0))
-                        val nextStage = if (downgradedRole == null) {
+                        val nextStage = if (downgradedBond == null) {
                             FriendshipStages.stageForPoints(reduced.total)
                         } else {
                             stance.stage
@@ -205,7 +204,7 @@ internal class LoveRivalDecisionHandler(
                     }
                     val updatedPair = FriendshipStages.updateStage(
                         suitorCrushRel.copy(
-                            specialRole = downgradedRole,
+                            bond = downgradedBond,
                             aToB = reduceStance(suitorCrushRel.aToB),
                             bToA = reduceStance(suitorCrushRel.bToA),
                             cooldownUntilMonthIndex = monthIndex + RIVAL_CONTEST_LOSS_COOLDOWN_MONTHS,
@@ -395,7 +394,6 @@ internal class LoveRivalDecisionHandler(
         gameDay: Int,
         commands: MutableList<ServerCommand>,
     ): Relationship {
-        val nextRole = if (context.isMarriage) SpecialRelationType.SPOUSE else SpecialRelationType.BELOVED
         val nextBond = if (context.isMarriage) BondType.SPOUSE else BondType.BELOVED
         fun updateStance(stance: DirectionalStance): DirectionalStance {
             val metrics = if (context.isMarriage) {
@@ -404,7 +402,7 @@ internal class LoveRivalDecisionHandler(
             } else {
                 stance.metrics.copy(favor = stance.metrics.favor + BondRules.CONFESSION_FAVOR_BONUS)
             }
-            return DirectionalStance(metrics = metrics, stage = nextRole.defaultStage())
+            return DirectionalStance(metrics = metrics, stage = nextBond.defaultStage())
         }
         commands += SetRelationCommand(nextCommandId(), suitorCrushRel.pair, nextBond)
         commands += ShowNotificationCommand(
@@ -425,7 +423,7 @@ internal class LoveRivalDecisionHandler(
             subjectHeroId = context.crushId,
         )
         return suitorCrushRel.copy(
-            specialRole = nextRole,
+            bond = nextBond,
             aToB = updateStance(suitorCrushRel.aToB),
             bToA = updateStance(suitorCrushRel.bToA),
             lastInteractionDay = gameDay,

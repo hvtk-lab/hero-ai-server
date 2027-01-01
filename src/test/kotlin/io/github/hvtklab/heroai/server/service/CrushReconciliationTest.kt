@@ -17,8 +17,9 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.session.ContractProtocol
+import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeClanSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeHouseholdSnapshot
@@ -27,14 +28,17 @@ import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondPr
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
+import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import kotlinx.coroutines.test.runTest
 import java.io.File
@@ -96,7 +100,8 @@ class CrushReconciliationTest {
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
             pendingChoiceDao = db.pendingChoiceDao(),
             bridgeSessionDao = db.bridgeSessionDao(),
-            specialRelationDao = db.specialRelationDao(),
+            bondEvidenceDao = db.bondEvidenceDao(),
+            socialBondDao = db.socialBondDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
             organizationEvidenceDao = db.organizationEvidenceDao(),
             heroDirectoryDao = db.heroDirectoryDao(),
@@ -108,7 +113,8 @@ class CrushReconciliationTest {
             pendingChoiceDao = db.pendingChoiceDao(),
             nextCommandId = nextCmd,
             bridgeSessionDao = db.bridgeSessionDao(),
-            specialRelationDao = db.specialRelationDao(),
+            bondEvidenceDao = db.bondEvidenceDao(),
+            socialBondDao = db.socialBondDao(),
             playerCrushDao = db.playerCrushDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
             organizationEvidenceDao = db.organizationEvidenceDao(),
@@ -117,7 +123,7 @@ class CrushReconciliationTest {
         )
         val overview = SocialOverviewService(
             session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
-            specialRelationDao = db.specialRelationDao(),
+            socialBondDao = db.socialBondDao(),
             playerCrushDao = db.playerCrushDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
             organizationEvidenceDao = db.organizationEvidenceDao(),
@@ -271,7 +277,7 @@ class CrushReconciliationTest {
     }
 
     @Test
-    fun existingSpecialGuardsStillWin() = runTest {
+    fun existingBondAndUnverifiedGuardsStillWin() = runTest {
         val dir = Files.createTempDirectory("hvtk-69-f6-special-guards").toFile()
         val dbFile = File(dir, "memory.db")
         val h = openHarness(dbFile)
@@ -279,37 +285,40 @@ class CrushReconciliationTest {
             val p = HeroId("hero_p")
             val sworn = HeroId("hero_sworn")
             val deadParent = HeroId("hero_dead_parent")
-            val pairSpecial = HeroId("hero_pair_special")
-            val reverseOnly = HeroId("hero_reverse_only")
+            val unverifiedBond = HeroId("hero_unverified_bond")
+            val widowedSpouse = HeroId("hero_widowed_spouse")
+            val otherHero = HeroId("hero_other")
             val key = h.session.syncSession(syncReq(p)).campaignKey
 
-            h.db.specialRelationDao().insertAll(
+            h.db.socialBondDao().insertAll(
                 listOf(
-                    SpecialRelationEntity(
-                        campaignKey = key.value, ownerId = p.value, partnerId = sworn.value,
-                        role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE,
-                        source = SpecialRelationSource.NATIVE, startedDay = 1,
+                    SocialBondEntity(
+                        campaignKey = key.value, heroAId = minOf(p.value, sworn.value), heroBId = maxOf(p.value, sworn.value),
+                        bondType = BondType.SWORN_BOND, status = SocialBondStatus.ACTIVE,
+                        source = SocialBondSource.NATIVE, startedDay = 1,
                     ),
-                    SpecialRelationEntity(
-                        campaignKey = key.value, ownerId = p.value, partnerId = deadParent.value,
-                        role = SpecialRelationType.FATHER, status = SpecialRelationStatus.ENDED,
-                        source = SpecialRelationSource.NATIVE, startedDay = 1, endedDay = 2,
+                    // Widowed (ENDED) spouse does NOT block crush.
+                    SocialBondEntity(
+                        campaignKey = key.value, heroAId = minOf(p.value, widowedSpouse.value), heroBId = maxOf(p.value, widowedSpouse.value),
+                        bondType = BondType.SPOUSE, status = SocialBondStatus.ENDED,
+                        source = SocialBondSource.NATIVE, startedDay = 1, endedDay = 2,
                     ),
-                    // Non-blood role in reverse direction only (reverseOnly -> P) does NOT widen P's guard.
-                    SpecialRelationEntity(
-                        campaignKey = key.value, ownerId = reverseOnly.value, partnerId = p.value,
-                        role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE,
-                        source = SpecialRelationSource.NATIVE, startedDay = 1,
+                    // UNVERIFIED legacy bond with player still blocks crush (C06).
+                    SocialBondEntity(
+                        campaignKey = key.value, heroAId = minOf(p.value, unverifiedBond.value), heroBId = maxOf(p.value, unverifiedBond.value),
+                        bondType = BondType.BELOVED, status = SocialBondStatus.UNVERIFIED,
+                        source = SocialBondSource.LEGACY, startedDay = 1,
                     ),
                 ),
             )
-            h.db.relationshipDao().upsert(
-                RelationshipEntity(
-                    campaignKey = key.value,
-                    heroAId = minOf(p.value, pairSpecial.value),
-                    heroBId = maxOf(p.value, pairSpecial.value),
-                    specialRole = SpecialRelationType.SPOUSE,
-                    gameDay = 1,
+            // Deceased blood relative stored in family_evidence_edges still blocks crush.
+            h.db.familyEvidenceDao().insertEdges(
+                listOf(
+                    FamilyEvidenceEdgeEntity(
+                        campaignKey = key.value, ownerId = p.value, targetId = deadParent.value,
+                        source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS,
+                        role = FamilyEdgeRole.FATHER, observedDay = 1,
+                    ),
                 ),
             )
 
@@ -318,9 +327,11 @@ class CrushReconciliationTest {
             assertFalse(h.overview.journal(key.value, 1L, p).canMarkCrush)
             h.db.playerCrushDao().upsert(PlayerCrushEntity(key.value, sworn.value, 10L))
             assertNotNull(h.overview.setCrush(key.value, 1L, sworn, false))
+            assertNull(h.overview.setCrush(key.value, 1L, unverifiedBond, true))
+            assertNull(h.overview.setCrush(key.value, 1L, deadParent, true))
 
-            // Seed all four and run roster sweep.
-            for (target in listOf(sworn, deadParent, pairSpecial, reverseOnly)) {
+            // Seed all five and run roster sweep.
+            for (target in listOf(sworn, deadParent, unverifiedBond, widowedSpouse, otherHero)) {
                 h.db.playerCrushDao().upsert(PlayerCrushEntity(key.value, target.value, 10L))
             }
             h.ingestion.ingest(
@@ -331,16 +342,16 @@ class CrushReconciliationTest {
                             date = GameDate(190, 3, 2),
                             heroes = listOf(
                                 HeroSnapshot(p, "P"), HeroSnapshot(sworn, "Sworn"),
-                                HeroSnapshot(pairSpecial, "PairSpecial"), HeroSnapshot(reverseOnly, "ReverseOnly"),
+                                HeroSnapshot(unverifiedBond, "Unverified"), HeroSnapshot(otherHero, "Other"),
                             ),
-                            deceasedHeroIds = setOf(deadParent),
+                            deceasedHeroIds = setOf(deadParent, widowedSpouse),
                         ),
                     ),
                 ),
             )
 
             val remaining = h.db.playerCrushDao().findHeroIdsByCampaign(key.value).toSet()
-            assertEquals(setOf(reverseOnly.value), remaining)
+            assertEquals(setOf(widowedSpouse.value, otherHero.value), remaining)
         } finally {
             h.db.close()
             dir.deleteRecursively()

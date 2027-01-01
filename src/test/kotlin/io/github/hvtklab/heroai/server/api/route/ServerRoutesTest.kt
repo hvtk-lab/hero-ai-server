@@ -14,8 +14,8 @@ import io.github.hvtklab.heroai.contract.session.ServerSyncSessionResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CityId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
@@ -237,6 +237,7 @@ class ServerRoutesTest {
                 memoryDao = db.memoryDao(),
                 transactionRunner = tx,
                 playerCrushDao = db.playerCrushDao(),
+                socialBondDao = db.socialBondDao(),
             )
             application {
                 heroAiModule(
@@ -340,6 +341,7 @@ class ServerRoutesTest {
                 memoryDao = db.memoryDao(),
                 transactionRunner = tx,
                 playerCrushDao = db.playerCrushDao(),
+                socialBondDao = db.socialBondDao(),
             )
             application {
                 heroAiModule(
@@ -378,7 +380,6 @@ class ServerRoutesTest {
                         gameDay = 10,
                         favor = 800,
                         favorBToA = 800,
-                        specialRole = SpecialRelationType.SPOUSE,
                         stageAToB = RelationStage.COUPLE,
                         stageBToA = RelationStage.COUPLE,
                     ),
@@ -461,7 +462,7 @@ class ServerRoutesTest {
             assertTrue(omittedResp.bodyAsText().contains("unsupported_protocol"))
             assertEquals(null, db.bridgeSessionDao().active())
 
-            // Explicit legacy schemaVersion = 1 is also rejected without creating a session.
+            // Explicit legacy schemaVersion = 1 and protocol v2 are rejected without creating a session (I01).
             val legacyReq = BridgeSyncSessionRequest(
                 schemaVersion = 1,
                 campaign = CampaignRef(HeroId("hero_caocao"), ScenarioId("scenario_190"), "Cao Cao", 155),
@@ -475,6 +476,14 @@ class ServerRoutesTest {
             }
             assertEquals(HttpStatusCode.Conflict, legacyResp.status)
             assertTrue(legacyResp.bodyAsText().contains("unsupported_protocol"))
+            assertEquals(null, db.bridgeSessionDao().active())
+
+            val v2Resp = client.post("/api/v1/session/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(legacyReq.copy(schemaVersion = 2)))
+            }
+            assertEquals(HttpStatusCode.Conflict, v2Resp.status)
+            assertTrue(v2Resp.bodyAsText().contains("unsupported_protocol"))
             assertEquals(null, db.bridgeSessionDao().active())
 
             // Matched protocol version succeeds and serves hero-scoped Lookup + global journal + overview.

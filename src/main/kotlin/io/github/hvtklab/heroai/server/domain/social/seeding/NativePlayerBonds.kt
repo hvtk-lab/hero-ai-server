@@ -2,32 +2,26 @@ package io.github.hvtklab.heroai.server.domain.social.seeding
 
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.RomanceObservation
 import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
-
-private val MANAGED_BOND_ROLES = setOf(
-    SpecialRelationType.SPOUSE,
-    SpecialRelationType.BELOVED,
-    SpecialRelationType.LOVER,
-    SpecialRelationType.SWORN_BOND,
-)
-
-private val ROMANTIC_ROLES = setOf(
-    SpecialRelationType.SPOUSE,
-    SpecialRelationType.BELOVED,
-    SpecialRelationType.LOVER,
-)
+import io.github.hvtklab.heroai.server.domain.social.model.isRomantic
+import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
+import io.github.hvtklab.heroai.server.service.RomanticBondPolicy
 
 /**
  * Reconciles `NPC <-> Player` relationships Native-First from `nativeSocial`, guarded by unacknowledged
  * metric commands ([pendingMetricPairs]) and unacknowledged bond commands ([pendingBondPairs]).
+ *
+ * Progression stage `SAME_BLOOD` never creates synthetic family edges or mutable bonds (`#81`, B09).
  */
 internal fun nativePlayerBonds(
     heroes: List<HeroSnapshot>,
@@ -42,8 +36,15 @@ internal fun nativePlayerBonds(
         val pair = HeroPair.of(playerHeroId, npc.heroId)
         val existing = working[pair] ?: Relationship(pair = pair)
         val observedPlayer = npc.nativeSocial?.playerRelationship
-        val observedSpecial = npc.nativeSocial?.specialRelations
-        val specialWithPlayer = observedSpecial?.get(playerHeroId)
+        val observedBonds = npc.nativeSocial?.bonds
+        val bondClaimsWithPlayer = observedBonds?.claimsToward(playerHeroId).orEmpty()
+        val bondWithPlayer = RomanticBondPolicy.selectWinningBond(bondClaimsWithPlayer)
+        val romanceWithPlayer = observedBonds.observeRomanceToward(playerHeroId)
+        val hasUnclassifiedRomanceWithPlayer = romanceWithPlayer is RomanceObservation.Unclassified
+        val observedBondsComplete = observedBonds != null &&
+            observedBonds.sworn != null &&
+            observedBonds.romance != null &&
+            observedBonds.spouse != null
 
         val metricsPending = pair in pendingMetricPairs
         val bondPending = pair in pendingBondPairs
@@ -61,58 +62,51 @@ internal fun nativePlayerBonds(
             bondPending -> existing.withBothStances(metrics = nextMetrics)
 
             observedPlayer != null -> {
-                val nativeRole = observedPlayer.deriveSpecialRole(specialWithPlayer)
-                val nextRole = if (metricsPending && nativeRole !in MANAGED_BOND_ROLES && existing.specialRole !in MANAGED_BOND_ROLES) {
-                    existing.specialRole
+                val nativeBond = observedPlayer.deriveBond(bondWithPlayer)
+                val nextBond = if (metricsPending && nativeBond == null && existing.bond == null) {
+                    null
                 } else {
-                    reconcilePlayerSpecialRole(
-                        existingRole = existing.specialRole,
-                        nativeRole = nativeRole,
-                        observedSpecialComplete = observedSpecial != null,
-                        specialWithPlayer = specialWithPlayer,
+                    reconcilePlayerBond(
+                        existingBond = existing.bond,
+                        nativeBond = nativeBond,
+                        observedBondsComplete = observedBondsComplete,
+                        bondWithPlayer = bondWithPlayer,
+                        hasUnclassifiedRomanceWithPlayer = hasUnclassifiedRomanceWithPlayer,
                     )
                 }
-                val rolePreservedOverNative = nextRole != nativeRole
+                val bondPreservedOverNative = nextBond != nativeBond
                 val nextStage = when {
-                    rolePreservedOverNative -> existing.aToB.stage
-                    metricsPending && nextRole == existing.specialRole -> existing.aToB.stage
-                    else -> observedPlayer.stage.stage ?: nextRole?.defaultStage() ?: existing.aToB.stage
+                    bondPreservedOverNative -> existing.aToB.stage
+                    metricsPending && nextBond == existing.bond -> existing.aToB.stage
+                    else -> observedPlayer.stage.stage ?: nextBond?.defaultStage() ?: existing.aToB.stage
                 }
                 val stance = DirectionalStance(metrics = nextMetrics, stage = nextStage)
-                existing.copy(specialRole = nextRole, aToB = stance, bToA = stance)
+                existing.copy(bond = nextBond, aToB = stance, bToA = stance)
             }
 
             else -> {
                 val withMetrics = existing.withBothStances(metrics = nextMetrics)
                 when {
-                    specialWithPlayer == SpecialRelationType.SPOUSE ->
+                    bondWithPlayer == BondType.SPOUSE ->
                         withMetrics.copy(
-                            specialRole = SpecialRelationType.SPOUSE,
-                            aToB = withMetrics.aToB.copy(stage = SpecialRelationType.SPOUSE.defaultStage()),
-                            bToA = withMetrics.bToA.copy(stage = SpecialRelationType.SPOUSE.defaultStage()),
+                            bond = BondType.SPOUSE,
+                            aToB = withMetrics.aToB.copy(stage = BondType.SPOUSE.defaultStage()),
+                            bToA = withMetrics.bToA.copy(stage = BondType.SPOUSE.defaultStage()),
                         )
 
-                    specialWithPlayer == SpecialRelationType.SWORN_BOND && withMetrics.specialRole !in ROMANTIC_ROLES ->
+                    bondWithPlayer == BondType.SWORN_BOND && withMetrics.bond?.isRomantic != true && !hasUnclassifiedRomanceWithPlayer ->
                         withMetrics.copy(
-                            specialRole = SpecialRelationType.SWORN_BOND,
-                            aToB = withMetrics.aToB.copy(stage = SpecialRelationType.SWORN_BOND.defaultStage()),
-                            bToA = withMetrics.bToA.copy(stage = SpecialRelationType.SWORN_BOND.defaultStage()),
+                            bond = BondType.SWORN_BOND,
+                            aToB = withMetrics.aToB.copy(stage = BondType.SWORN_BOND.defaultStage()),
+                            bToA = withMetrics.bToA.copy(stage = BondType.SWORN_BOND.defaultStage()),
                         )
 
-                    (specialWithPlayer == SpecialRelationType.BELOVED || specialWithPlayer == SpecialRelationType.LOVER) &&
-                        FriendshipStages.isMutableFriendshipStage(withMetrics.specialRole) ->
+                    (bondWithPlayer == BondType.BELOVED || bondWithPlayer == BondType.LOVER) &&
+                        FriendshipStages.isMutableFriendshipStage(withMetrics.bond) ->
                         withMetrics.copy(
-                            specialRole = specialWithPlayer,
-                            aToB = withMetrics.aToB.copy(stage = specialWithPlayer.defaultStage()),
-                            bToA = withMetrics.bToA.copy(stage = specialWithPlayer.defaultStage()),
-                        )
-
-                    specialWithPlayer?.isBloodRelative == true &&
-                        FriendshipStages.isMutableFriendshipStage(withMetrics.specialRole) ->
-                        withMetrics.copy(
-                            specialRole = specialWithPlayer,
-                            aToB = withMetrics.aToB.copy(stage = specialWithPlayer.defaultStage()),
-                            bToA = withMetrics.bToA.copy(stage = specialWithPlayer.defaultStage()),
+                            bond = bondWithPlayer,
+                            aToB = withMetrics.aToB.copy(stage = bondWithPlayer.defaultStage()),
+                            bToA = withMetrics.bToA.copy(stage = bondWithPlayer.defaultStage()),
                         )
 
                     metricsPending -> withMetrics
@@ -129,26 +123,32 @@ internal fun nativePlayerBonds(
     }
 }
 
-internal fun NativePlayerRelationship.deriveSpecialRole(
-    specialWithPlayer: SpecialRelationType?,
-): SpecialRelationType? = when (stage.stage) {
+internal fun NativeBondSnapshot.claimsToward(partnerId: HeroId): Set<BondType> = buildSet {
+    if (sworn?.contains(partnerId) == true) add(BondType.SWORN_BOND)
+    romance?.get(partnerId)?.let(::add)
+    if (spouse?.contains(partnerId) == true) add(BondType.SPOUSE)
+}
+
+internal fun NativePlayerRelationship.deriveBond(
+    bondWithPlayer: BondType?,
+): BondType? = when (stage.stage) {
     RelationStage.BROTHER,
     RelationStage.GOOD_BROTHER,
     RelationStage.BEST_BROTHER,
-    -> SpecialRelationType.SWORN_BOND
+    -> BondType.SWORN_BOND
 
-    RelationStage.GIRLFRIEND -> SpecialRelationType.BELOVED
-    RelationStage.LOVER -> SpecialRelationType.LOVER
+    RelationStage.GIRLFRIEND -> BondType.BELOVED
+    RelationStage.LOVER -> BondType.LOVER
 
     RelationStage.COUPLE,
     RelationStage.SOULMATE,
     RelationStage.LOVE_UNTIL_DEATH,
-    -> SpecialRelationType.SPOUSE
+    -> BondType.SPOUSE
 
     RelationStage.SAME_BLOOD,
     RelationStage.SAME_BLOOD_BETTER,
     RelationStage.SAME_BLOOD_BEST,
-    -> specialWithPlayer?.takeIf { it.isBloodRelative }
+    -> bondWithPlayer
 
     RelationStage.NONE,
     RelationStage.FRIEND,
@@ -159,30 +159,33 @@ internal fun NativePlayerRelationship.deriveSpecialRole(
     RelationStage.OPPOSITE_SEX_BEST_FRIEND,
     -> null
 
-    null -> specialWithPlayer
+    null -> bondWithPlayer
 }
 
-private fun reconcilePlayerSpecialRole(
-    existingRole: SpecialRelationType?,
-    nativeRole: SpecialRelationType?,
-    observedSpecialComplete: Boolean,
-    specialWithPlayer: SpecialRelationType?,
-): SpecialRelationType? {
-    // Romance takes priority over stale SWORN unless a complete specialRelations map confirms only SWORN remains.
-    if (nativeRole == SpecialRelationType.SWORN_BOND && existingRole in ROMANTIC_ROLES) {
-        return if (observedSpecialComplete && specialWithPlayer == SpecialRelationType.SWORN_BOND) {
-            SpecialRelationType.SWORN_BOND
+private fun reconcilePlayerBond(
+    existingBond: BondType?,
+    nativeBond: BondType?,
+    observedBondsComplete: Boolean,
+    bondWithPlayer: BondType?,
+    hasUnclassifiedRomanceWithPlayer: Boolean = false,
+): BondType? {
+    // D22 / R1: Unclassified romance preserves an existing romantic bond against SWORN or empty stage.
+    if (hasUnclassifiedRomanceWithPlayer && existingBond?.isRomantic == true &&
+        (nativeBond == null || nativeBond == BondType.SWORN_BOND)
+    ) {
+        return existingBond
+    }
+    // Romance takes priority over stale SWORN unless complete bond slots confirm only SWORN remains.
+    if (nativeBond == BondType.SWORN_BOND && existingBond?.isRomantic == true) {
+        return if (observedBondsComplete && bondWithPlayer == BondType.SWORN_BOND && !hasUnclassifiedRomanceWithPlayer) {
+            BondType.SWORN_BOND
         } else {
-            existingRole
+            existingBond
         }
     }
-    // Reconciling a persisted special bond downward requires both playerRelationship and a complete specialRelations map.
-    if (existingRole in MANAGED_BOND_ROLES && nativeRole !in MANAGED_BOND_ROLES) {
-        return if (observedSpecialComplete && specialWithPlayer == null) {
-            nativeRole
-        } else {
-            existingRole
-        }
+    // Reconciling a persisted bond downward requires both playerRelationship and complete bond slots.
+    if (existingBond != null && nativeBond == null) {
+        return if (observedBondsComplete && bondWithPlayer == null && !hasUnclassifiedRomanceWithPlayer) null else existingBond
     }
-    return nativeRole
+    return nativeBond
 }

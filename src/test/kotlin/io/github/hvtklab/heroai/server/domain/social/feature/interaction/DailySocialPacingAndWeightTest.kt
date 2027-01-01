@@ -3,8 +3,8 @@ package io.github.hvtklab.heroai.server.domain.social.feature.interaction
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.common.GameDate
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
@@ -89,15 +89,15 @@ class DailySocialPacingAndWeightTest {
         val pairs = mapOf(
             HeroPair.of(a.heroId, b.heroId) to Relationship(
                 pair = HeroPair.of(a.heroId, b.heroId),
-                specialRole = SpecialRelationType.SWORN_BOND,
+                bond = BondType.SWORN_BOND,
             ),
             HeroPair.of(a.heroId, c.heroId) to Relationship(
                 pair = HeroPair.of(a.heroId, c.heroId),
-                specialRole = SpecialRelationType.SPOUSE,
+                bond = BondType.SPOUSE,
             ),
             HeroPair.of(b.heroId, c.heroId) to Relationship(
                 pair = HeroPair.of(b.heroId, c.heroId),
-                specialRole = SpecialRelationType.BROTHER,
+                bond = BondType.BELOVED,
             ),
         )
 

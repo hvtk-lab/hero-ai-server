@@ -12,8 +12,9 @@ import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.SiblingRole
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.server.domain.social.FamilyKinshipResolver
@@ -21,7 +22,7 @@ import io.github.hvtklab.heroai.server.domain.social.explainKinship
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
-import io.github.hvtklab.heroai.server.domain.social.model.FamilyCoverageStatus
+import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceDirection
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
@@ -76,9 +77,9 @@ class FamilyEvidenceTest {
                 .filter { it.source == FamilyEvidenceSource.LIVE && it.slot == FamilyEvidenceSlot.FATHERS }
             assertEquals(
                 listOf(
-                    100 to FamilyCoverageStatus.PRESENT,
-                    101 to FamilyCoverageStatus.UNAVAILABLE,
-                    102 to FamilyCoverageStatus.EMPTY,
+                    100 to EvidenceCoverageStatus.PRESENT,
+                    101 to EvidenceCoverageStatus.UNAVAILABLE,
+                    102 to EvidenceCoverageStatus.EMPTY,
                 ),
                 liveFatherCoverage.map { it.observedDay to it.status },
             )
@@ -103,7 +104,7 @@ class FamilyEvidenceTest {
             // Mothers slot was confirmed EMPTY on Day 100 and stayed unchanged.
             val liveMothersCoverage = dao.findCoverageHistoryByOwner(key.value, child.value)
                 .filter { it.source == FamilyEvidenceSource.LIVE && it.slot == FamilyEvidenceSlot.MOTHERS }
-            assertEquals(listOf(100 to FamilyCoverageStatus.EMPTY), liveMothersCoverage.map { it.observedDay to it.status })
+            assertEquals(listOf(100 to EvidenceCoverageStatus.EMPTY), liveMothersCoverage.map { it.observedDay to it.status })
 
             // Sibling and unknown role code preserved distinctly on active edges.
             val activeChildEdges = dao.findActiveEdgesByOwner(key.value, child.value)
@@ -135,9 +136,9 @@ class FamilyEvidenceTest {
                     .none { it.source == FamilyEvidenceSource.SCENARIO },
             )
 
-            // Compatibility special_relations untouched and one-sided.
-            assertEquals(SpecialRelationType.FATHER, db.specialRelationDao().findByOwner(key.value, child.value).single().role)
-            assertTrue(db.specialRelationDao().findByOwner(key.value, father.value).isEmpty())
+            // Family evidence never writes into social_bonds.
+            assertTrue(db.socialBondDao().findByHero(key.value, child.value).isEmpty())
+            assertTrue(db.socialBondDao().findByHero(key.value, father.value).isEmpty())
             key
         }
 
@@ -165,7 +166,7 @@ class FamilyEvidenceTest {
             assertEquals(key, services.sync(3, start))
             val rewoundCoverage = dao.findCoverageHistoryByOwner(key.value, child.value)
                 .filter { it.source == FamilyEvidenceSource.LIVE && it.slot == FamilyEvidenceSlot.FATHERS }
-            assertEquals(listOf(100 to FamilyCoverageStatus.PRESENT), rewoundCoverage.map { it.observedDay to it.status })
+            assertEquals(listOf(100 to EvidenceCoverageStatus.PRESENT), rewoundCoverage.map { it.observedDay to it.status })
             val reopenedLiveFather = dao.findActiveEdgesByOwner(key.value, child.value)
                 .single { it.source == FamilyEvidenceSource.LIVE && it.slot == FamilyEvidenceSlot.FATHERS }
             assertEquals(father.value, reopenedLiveFather.targetId)
@@ -224,7 +225,7 @@ class FamilyEvidenceTest {
             val coverage = dao.findCoverageHistoryByOwner(key.value, child.value)
                 .filter { it.source == FamilyEvidenceSource.LIVE && it.slot == FamilyEvidenceSlot.FATHERS }
             assertEquals(
-                listOf(100 to FamilyCoverageStatus.PRESENT, 101 to FamilyCoverageStatus.UNAVAILABLE),
+                listOf(100 to EvidenceCoverageStatus.PRESENT, 101 to EvidenceCoverageStatus.UNAVAILABLE),
                 coverage.map { it.observedDay to it.status },
             )
         }
@@ -235,7 +236,7 @@ class FamilyEvidenceTest {
         val legacy = HeroSnapshot(
             child, "A",
             nativeSocial = NativeSocialSnapshot(
-                specialRelations = mapOf(father to SpecialRelationType.FATHER),
+                bonds = NativeBondSnapshot(sworn = emptySet(), romance = emptyMap(), spouse = emptySet()),
             ),
         )
         val key = withDatabase(path) { db ->
@@ -251,6 +252,7 @@ class FamilyEvidenceTest {
         BundledSQLiteDriver().open(path).use {
             it.execSQL("DROP TABLE family_evidence_edges")
             it.execSQL("DROP TABLE family_evidence_coverage")
+            io.github.hvtklab.heroai.server.infra.database.downgradeV13TablesToVersion(it, targetVersion = 9)
             it.execSQL("PRAGMA user_version = 9")
         }
         withDatabase(path) { db ->
@@ -283,10 +285,10 @@ class FamilyEvidenceTest {
             val fatherCoverage = dao.findCoverageHistoryByOwner(key.value, child.value)
                 .filter { it.source == FamilyEvidenceSource.LIVE && it.slot == FamilyEvidenceSlot.FATHERS }
             assertEquals(
-                listOf(FamilyCoverageStatus.PRESENT, FamilyCoverageStatus.UNAVAILABLE),
+                listOf(EvidenceCoverageStatus.PRESENT, EvidenceCoverageStatus.UNAVAILABLE),
                 fatherCoverage.map { it.status },
             )
-            assertEquals(SpecialRelationType.FATHER, db.specialRelationDao().findByOwner(key.value, child.value).single().role)
+            assertTrue(db.socialBondDao().findByHero(key.value, child.value).isEmpty())
         }
     }
 
@@ -493,7 +495,7 @@ class FamilyEvidenceTest {
             val key = services.sync(1, day100)
             val dao = db.familyEvidenceDao()
 
-            // Day 100: scenario names father A and clean mother M; Liu Bei is only in special_relations (adoption/sworn).
+            // Day 100: scenario names father A and clean mother M; Liu Bei is only in bonds (adoption/sworn).
             val day100Batch = replay().copy(
                 campaignKey = key,
                 events = listOf(
@@ -503,7 +505,7 @@ class FamilyEvidenceTest {
                             HeroSnapshot(
                                 liuFeng, "Liu Feng",
                                 nativeSocial = NativeSocialSnapshot(
-                                    specialRelations = mapOf(liuBei to SpecialRelationType.SWORN_BOND),
+                                    bonds = NativeBondSnapshot(sworn = setOf(liuBei)),
                                     scenarioFamily = NativeFamilySnapshot(fathers = setOf(fatherA), mothers = setOf(cleanMother)),
                                 ),
                             ),
@@ -575,7 +577,7 @@ class FamilyEvidenceTest {
             assertTrue(
                 at115.coverage.any {
                     it.ownerId == liuFeng.value && it.source == FamilyEvidenceSource.LIVE &&
-                        it.slot == FamilyEvidenceSlot.FATHERS && it.status == FamilyCoverageStatus.UNAVAILABLE &&
+                        it.slot == FamilyEvidenceSlot.FATHERS && it.status == EvidenceCoverageStatus.UNAVAILABLE &&
                         it.observedDay == 115
                 },
             )
@@ -849,7 +851,9 @@ class FamilyEvidenceTest {
                             listOf(
                                 HeroSnapshot(
                                     childA, "A",
-                                    nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(parent to SpecialRelationType.FATHER)),
+                                    nativeSocial = NativeSocialSnapshot(
+                                        bonds = NativeBondSnapshot(sworn = emptySet(), romance = emptyMap(), spouse = emptySet()),
+                                    ),
                                 ),
                             ),
                         ),
@@ -861,6 +865,7 @@ class FamilyEvidenceTest {
         BundledSQLiteDriver().open(path).use {
             it.execSQL("DROP TABLE family_evidence_edges")
             it.execSQL("DROP TABLE family_evidence_coverage")
+            io.github.hvtklab.heroai.server.infra.database.downgradeV13TablesToVersion(it, targetVersion = 9)
             it.execSQL("PRAGMA user_version = 9")
         }
         val expected = withDatabase(path) { db ->
@@ -911,14 +916,14 @@ class FamilyEvidenceTest {
         private val session = SessionService(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
             pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
-            specialRelationDao = db.specialRelationDao(), nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
+            bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(), nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
         )
         val ingestion = EventIngestionService(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
             BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
             pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
-            specialRelationDao = db.specialRelationDao(), nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
+            bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(), nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
         )
 

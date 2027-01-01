@@ -6,7 +6,6 @@ import io.github.hvtklab.heroai.contract.command.SetRelationCommand
 import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
@@ -48,7 +47,7 @@ internal class ProposalDecisionHandler(
             heroAId = playerHeroId,
             heroBId = context.npcId,
             action = context.kind,
-            directBloodRelative = directBloodRelative || existing.specialRole?.isBloodRelative == true,
+            directBloodRelative = directBloodRelative,
             familyEvidence = familyEvidence,
         )
         if (!familyCheck.isAllowed) {
@@ -116,10 +115,10 @@ internal class ProposalDecisionHandler(
         }
 
         // Native ceremonies (1903005 Sworn, 1172008/1197308 Confess, wedding) apply their own favor bonuses.
-        val (nextRole, category) = when (context.kind) {
-            ProposalKind.SWORN -> SpecialRelationType.SWORN_BOND to MemoryCategory.MILESTONE
-            ProposalKind.MARRY -> SpecialRelationType.SPOUSE to MemoryCategory.ROMANCE
-            ProposalKind.CONFESS -> SpecialRelationType.BELOVED to MemoryCategory.ROMANCE
+        val (nextBond, category) = when (context.kind) {
+            ProposalKind.SWORN -> BondType.SWORN_BOND to MemoryCategory.MILESTONE
+            ProposalKind.MARRY -> BondType.SPOUSE to MemoryCategory.ROMANCE
+            ProposalKind.CONFESS -> BondType.BELOVED to MemoryCategory.ROMANCE
         }
 
         if (!isProposalStillValid(context.kind, existing, playerHeroId, context.npcId, relationships, liveHeroIds)) {
@@ -131,7 +130,7 @@ internal class ProposalDecisionHandler(
                     "playerHeroId" to playerHeroId.value,
                     "npcId" to context.npcId.value,
                     "npcName" to context.npcName,
-                    "existingType" to (existing.specialRole?.name ?: "NONE"),
+                    "existingType" to (existing.bond?.name ?: "NONE"),
                 ),
             )
             return PlayerDecisionResult()
@@ -139,7 +138,7 @@ internal class ProposalDecisionHandler(
 
         val basePoints = maxOf(existing.metrics.total, context.effectivePoints)
         val currentDeficit = basePoints - existing.metrics.total
-        val minMilestone = if (nextRole == SpecialRelationType.SWORN_BOND || nextRole == SpecialRelationType.SPOUSE) {
+        val minMilestone = if (nextBond == BondType.SWORN_BOND || nextBond == BondType.SPOUSE) {
             BondRules.MILESTONE_POINTS
         } else {
             0
@@ -149,16 +148,16 @@ internal class ProposalDecisionHandler(
             favor = existing.metrics.favor + currentDeficit + extraForMilestone,
         )
         val updated = existing
-            .withBothStances(metrics = updatedMetrics, stage = nextRole.defaultStage())
+            .withBothStances(metrics = updatedMetrics, stage = nextBond.defaultStage())
             .copy(
-                specialRole = nextRole,
+                bond = nextBond,
                 lastInteractionDay = gameDay,
             )
 
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = pair,
-            relation = nextRole.toBondTypeOrNull() ?: BondType.BELOVED,
+            relation = nextBond,
         )
         commands += ShowNotificationCommand(
             commandId = nextCommandId(),
@@ -173,7 +172,7 @@ internal class ProposalDecisionHandler(
             message = LocalizedText(
                 templateKey = "social.proposal.accepted.body",
                 params = mapOf("hero" to HeroParam(context.npcId, context.npcName)),
-                fallbackText = "You and ${context.npcName} formed a bond (${nextRole.name}).",
+                fallbackText = "You and ${context.npcName} formed a bond (${nextBond.name}).",
             ),
             importance = NotificationImportance.HIGH,
             subjectHeroId = context.npcId,
@@ -209,7 +208,7 @@ internal class ProposalDecisionHandler(
                 "playerHeroId" to playerHeroId.value,
                 "npcId" to context.npcId.value,
                 "npcName" to context.npcName,
-                "nextType" to nextRole.name,
+                "nextType" to nextBond.name,
                 "favorTotal" to updatedMetrics.total,
             ),
         )
@@ -230,11 +229,7 @@ internal class ProposalDecisionHandler(
         liveHeroIds: Set<HeroId>?,
     ): Boolean = when (kind) {
         ProposalKind.SWORN -> {
-            if (existing.specialRole == SpecialRelationType.SWORN_BOND ||
-                existing.specialRole == SpecialRelationType.BELOVED ||
-                existing.specialRole == SpecialRelationType.LOVER ||
-                existing.specialRole == SpecialRelationType.SPOUSE
-            ) return false
+            if (existing.bond != null) return false
             val maxSworn = maxSwornSiblings
                 .coerceIn(SocialSettings.MIN_SWORN_SIBLINGS, SocialSettings.MAX_SWORN_SIBLINGS)
             val npcSwornCount = countSwornSiblings(npcId, relationships)
@@ -242,18 +237,12 @@ internal class ProposalDecisionHandler(
         }
 
         ProposalKind.CONFESS -> {
-            if (existing.specialRole == SpecialRelationType.SWORN_BOND ||
-                existing.specialRole == SpecialRelationType.BELOVED ||
-                existing.specialRole == SpecialRelationType.LOVER ||
-                existing.specialRole == SpecialRelationType.SPOUSE
-            ) return false
+            if (existing.bond != null) return false
             !npcHasOtherRomancePartner(npcId, playerHeroId, relationships, liveHeroIds)
         }
 
         ProposalKind.MARRY -> {
-            if (existing.specialRole == SpecialRelationType.SWORN_BOND ||
-                existing.specialRole == SpecialRelationType.SPOUSE
-            ) return false
+            if (existing.bond == BondType.SWORN_BOND || existing.bond == BondType.SPOUSE) return false
             !npcHasOtherRomancePartner(npcId, playerHeroId, relationships, liveHeroIds)
         }
     }
@@ -262,7 +251,7 @@ internal class ProposalDecisionHandler(
         heroId: HeroId,
         relationships: Map<HeroPair, Relationship>,
     ): Int = relationships.values.count { rel ->
-        rel.specialRole == SpecialRelationType.SWORN_BOND &&
+        rel.bond == BondType.SWORN_BOND &&
             (rel.pair.heroA == heroId || rel.pair.heroB == heroId)
     }
 
@@ -272,9 +261,9 @@ internal class ProposalDecisionHandler(
         relationships: Map<HeroPair, Relationship>,
         liveHeroIds: Set<HeroId>?,
     ): Boolean = relationships.values.any { rel ->
-        if (rel.specialRole != SpecialRelationType.BELOVED &&
-            rel.specialRole != SpecialRelationType.LOVER &&
-            rel.specialRole != SpecialRelationType.SPOUSE
+        if (rel.bond != BondType.BELOVED &&
+            rel.bond != BondType.LOVER &&
+            rel.bond != BondType.SPOUSE
         ) {
             return@any false
         }

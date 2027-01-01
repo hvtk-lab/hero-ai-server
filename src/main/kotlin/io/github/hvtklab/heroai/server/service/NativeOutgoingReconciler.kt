@@ -3,10 +3,10 @@ package io.github.hvtklab.heroai.server.service
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.memory.journalDetail
@@ -15,6 +15,8 @@ import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.NativeSocialRules
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
+import io.github.hvtklab.heroai.server.domain.social.model.isPresent
+import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
 import io.github.hvtklab.heroai.server.infra.database.entity.NativeOutgoingBaselineEntity
 import io.github.hvtklab.heroai.server.logging.DiagLog
@@ -72,13 +74,6 @@ internal data class NativeOutgoingSyncDiff(
  *   (with `HOSTILITY_EASED` / `FRIENDSHIP_PROMOTED` journal).
  */
 internal object NativeOutgoingReconciler {
-    private val mutableBondRoles = setOf(
-        SpecialRelationType.SPOUSE,
-        SpecialRelationType.SWORN_BOND,
-        SpecialRelationType.BELOVED,
-        SpecialRelationType.LOVER,
-    )
-
     fun reconcile(
         campaignKey: String,
         playerHeroId: HeroId,
@@ -111,19 +106,30 @@ internal object NativeOutgoingReconciler {
         var normalizedUnmarriedLovers = 0
 
         fun isDeceased(heroId: HeroId): Boolean =
-            if (deceasedHeroIds != null) heroId in deceasedHeroIds else heroId !in heroById
+            deceasedHeroIds != null && heroId in deceasedHeroIds
 
-        fun hasNativeMutableBond(owner: HeroSnapshot, partnerId: HeroId): Boolean {
-            val ownerRole = owner.nativeSocial?.specialRelations?.get(partnerId)
-            if (ownerRole != null && ownerRole in mutableBondRoles) return true
-            val partnerRole = heroById[partnerId]?.nativeSocial?.specialRelations?.get(owner.heroId)
-            return partnerRole != null && partnerRole in mutableBondRoles
+        fun hasNativeBond(owner: HeroSnapshot, partnerId: HeroId): Boolean {
+            val ownerBonds = owner.nativeSocial?.bonds
+            if (ownerBonds?.sworn?.contains(partnerId) == true ||
+                ownerBonds?.spouse?.contains(partnerId) == true ||
+                ownerBonds.observeRomanceToward(partnerId).isPresent
+            ) {
+                return true
+            }
+            val partnerBonds = heroById[partnerId]?.nativeSocial?.bonds
+            return partnerBonds?.sworn?.contains(owner.heroId) == true ||
+                partnerBonds?.spouse?.contains(owner.heroId) == true ||
+                partnerBonds.observeRomanceToward(owner.heroId).isPresent
         }
 
         for (owner in heroes) {
             if (owner.heroId == playerHeroId) continue
             val outgoing = owner.nativeSocial?.outgoingLevels ?: continue
-            val ownerSpecial = owner.nativeSocial?.specialRelations
+            val ownerBonds = owner.nativeSocial?.bonds
+            val ownerBondsComplete = ownerBonds != null &&
+                ownerBonds.sworn != null &&
+                ownerBonds.romance != null &&
+                ownerBonds.spouse != null
 
             for ((partnerId, nativeLevel) in outgoing) {
                 if (partnerId == playerHeroId || partnerId == owner.heroId) continue
@@ -138,9 +144,8 @@ internal object NativeOutgoingReconciler {
                 var current = working[pair] ?: Relationship(pair = pair)
                 val target = heroById[partnerId]
 
-                // 2.2A: Keep established native mutable bonds intact ("sự đã rồi").
-                if (pair in freshPendingBondPairs || hasNativeMutableBond(owner, partnerId) ||
-                    !owner.nativeSocial?.mutableBonds?.get(partnerId).isNullOrEmpty()) {
+                // 2.2A: Keep established native mutable bonds intact.
+                if (pair in freshPendingBondPairs || hasNativeBond(owner, partnerId)) {
                     keptNativeBonds++
                     if (prevBaseline != tier) {
                         val entity = NativeOutgoingBaselineEntity(campaignKey, owner.heroId.value, partnerId.value, tier, gameDay)
@@ -150,15 +155,15 @@ internal object NativeOutgoingReconciler {
                     continue
                 }
 
-                // 2.2B: Revoke ghost mutable bond in DB when complete native specialRelations lacks it
-                // and native outgoing level is hostile (guarding only fresh same-day pending commands).
-                if (current.specialRole in mutableBondRoles &&
-                    ownerSpecial != null &&
+                // 2.2B: Revoke ghost mutable bond in DB when complete native bond slots lack it
+                // and native outgoing level is hostile.
+                if (current.bond != null &&
+                    ownerBondsComplete &&
                     tier < 0 &&
                     pair !in freshPendingBondPairs
                 ) {
                     current = current.copy(
-                        specialRole = null,
+                        bond = null,
                         aToB = current.aToB.copy(stage = RelationStage.NONE),
                         bToA = current.bToA.copy(stage = RelationStage.NONE),
                     )
@@ -170,10 +175,7 @@ internal object NativeOutgoingReconciler {
                 val otherStance = current.stanceOf(otherId)
 
                 if (prevBaseline == null) {
-                    // First observation of this edge (new save, legacy v1.2.1 sweep, or mid-campaign native event).
-                    // TODO(post-#27): Once v1.2.1 legacy saves are retired, remove the isInitialSweep legacy branch
-                    // while keeping liveDrops/liveRises baseline tracking permanently for live native sync.
-                    val seeded = NativeSocialRules.seedStanceFromLevel(level, owner, target, current.specialRole)
+                    val seeded = NativeSocialRules.seedStanceFromLevel(level, owner, target, current.bond)
                     val updated = when {
                         tier < 0 -> {
                             // 2.2C / 2.2E: Overwrite stale positive or milder stance on this exact direction.
@@ -232,7 +234,7 @@ internal object NativeOutgoingReconciler {
                     updatedBaselines += entity
                 } else if (tier < prevBaseline) {
                     // Live native drop (e.g. execution created Blood Feud or deepened hostility).
-                    val seeded = NativeSocialRules.seedStanceFromLevel(level, owner, target, current.specialRole)
+                    val seeded = NativeSocialRules.seedStanceFromLevel(level, owner, target, current.bond)
                     if (tier < 0 && (!currentStance.isHostile || currentStance.level.tier > tier)) {
                         val updated = applyNegativeStance(current, owner.heroId, seeded, level, otherStance, gameDay)
                         working[pair] = updated
@@ -264,7 +266,7 @@ internal object NativeOutgoingReconciler {
                     updatedBaselines += entity
                 } else if (tier > prevBaseline) {
                     // Live native rise (e.g. story/scripted reconciliation or friendship boost in game).
-                    val seeded = NativeSocialRules.seedStanceFromLevel(level, owner, target, current.specialRole)
+                    val seeded = NativeSocialRules.seedStanceFromLevel(level, owner, target, current.bond)
                     if (currentStance.total < seeded.total) {
                         val updated = if (tier < 0) {
                             applyNegativeStance(current, owner.heroId, seeded, level, otherStance, gameDay)
@@ -323,20 +325,20 @@ internal object NativeOutgoingReconciler {
             }
         }
 
-        // Normalize legacy/simulated unmarried NPC-NPC LOVER pairs to BELOVED; preserve true married affairs as LOVER.
+        // Normalize legacy/simulated unmarried NPC-NPC LOVER pairs to BELOVED; never overwrite directly confirmed native LOVER.
         val heroesWithLivingSpouse = hashSetOf<HeroId>()
         for (hero in heroes) {
             if (isDeceased(hero.heroId)) continue
-            val special = hero.nativeSocial?.specialRelations ?: continue
-            for ((partnerId, role) in special) {
-                if (role == SpecialRelationType.SPOUSE && !isDeceased(partnerId)) {
+            val spouses = hero.nativeSocial?.bonds?.spouse ?: continue
+            for (partnerId in spouses) {
+                if (!isDeceased(partnerId)) {
                     heroesWithLivingSpouse += hero.heroId
                     heroesWithLivingSpouse += partnerId
                 }
             }
         }
         for (rel in working.values) {
-            if (rel.specialRole == SpecialRelationType.SPOUSE &&
+            if (rel.bond == BondType.SPOUSE &&
                 !isDeceased(rel.pair.heroA) &&
                 !isDeceased(rel.pair.heroB)
             ) {
@@ -344,16 +346,18 @@ internal object NativeOutgoingReconciler {
                 heroesWithLivingSpouse += rel.pair.heroB
             }
         }
-        // TODO(post-#27): Legacy pre-v1.3 sweep converting unmarried NPC-NPC LOVER rows to BELOVED.
-        // Safe to remove once pre-v1.3 saves are no longer supported (ConfessionHandler and LoveRivalDecisionHandler emit BELOVED).
-        val belovedStage = SpecialRelationType.BELOVED.defaultStage()
+        val belovedStage = BondType.BELOVED.defaultStage()
         for ((pair, rel) in working.toList()) {
-            if (rel.specialRole != SpecialRelationType.LOVER || pair in freshPendingBondPairs) continue
+            if (rel.bond != BondType.LOVER || pair in freshPendingBondPairs) continue
             if (pair.heroA == playerHeroId || pair.heroB == playerHeroId) continue
             if (isDeceased(pair.heroA) || isDeceased(pair.heroB)) continue
             if (pair.heroA in heroesWithLivingSpouse || pair.heroB in heroesWithLivingSpouse) continue
+            val confirmedNativeLover =
+                heroById[pair.heroA]?.nativeSocial?.bonds?.romance?.get(pair.heroB) == BondType.LOVER ||
+                    heroById[pair.heroB]?.nativeSocial?.bonds?.romance?.get(pair.heroA) == BondType.LOVER
+            if (confirmedNativeLover) continue
             working[pair] = rel.copy(
-                specialRole = SpecialRelationType.BELOVED,
+                bond = BondType.BELOVED,
                 aToB = if (rel.aToB.stage == RelationStage.LOVER) rel.aToB.copy(stage = belovedStage) else rel.aToB,
                 bToA = if (rel.bToA.stage == RelationStage.LOVER) rel.bToA.copy(stage = belovedStage) else rel.bToA,
             )

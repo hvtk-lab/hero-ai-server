@@ -7,7 +7,6 @@ import io.github.hvtklab.heroai.contract.command.ShowNotificationCommand
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.BondType
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
@@ -72,13 +71,13 @@ internal class RomanceEligibility(
             return false
         }
 
-        if (!MilestoneEligibility.partnersAvailable(heroA, heroB, playerHeroId, working, heroById.keys)) {
+        if (!MilestoneEligibility.partnersAvailable(heroA, heroB, playerHeroId, working, deceasedHeroIds, nativeRomancePartnersByHero)) {
             logBlocked(round, "ROMANCE", "partner_unavailable", relationship, involvesPlayer, effPts, totalCompat)
             return false
         }
 
-        val alreadyLovers = relationship.specialRole == SpecialRelationType.LOVER ||
-            relationship.specialRole == SpecialRelationType.BELOVED
+        val alreadyLovers = relationship.bond == BondType.LOVER ||
+            relationship.bond == BondType.BELOVED
         val handler = if (
             alreadyLovers ||
             (effPts >= BondRules.DIRECT_MARRIAGE_MIN_POINTS &&
@@ -91,7 +90,7 @@ internal class RomanceEligibility(
         val isMarriageStep = handler === MarriageHandler
         val milestoneName = if (isMarriageStep) "MARRY" else "CONFESS"
         val actionKind = if (isMarriageStep) ProposalKind.MARRY else ProposalKind.CONFESS
-        val familyCheck = ProposalEligibility.check(heroA, heroB, actionKind, relationship.specialRole, familyEvidence)
+        val familyCheck = ProposalEligibility.check(heroA, heroB, actionKind, familyEvidence = familyEvidence)
         if (!familyCheck.isAllowed) {
             logBlocked(
                 round, milestoneName, familyCheck.reason, relationship, involvesPlayer, effPts, totalCompat,
@@ -289,7 +288,7 @@ internal class RomanceEligibility(
     }
 }
 
-internal sealed class RomanceHandler(private val nextRole: SpecialRelationType) {
+internal sealed class RomanceHandler(private val nextBond: BondType) {
     abstract fun eligible(points: Int, compatibility: Int): Boolean
     abstract fun eligibleForPlayer(points: Int, compatibility: Int): Boolean
     fun isEligible(points: Int, compatibility: Int, involvesPlayer: Boolean): Boolean =
@@ -308,9 +307,9 @@ internal sealed class RomanceHandler(private val nextRole: SpecialRelationType) 
         showNpcNotifications: Boolean = true,
         fromLovers: Boolean = false,
     ): Relationship = with(round) {
-        val isMarriage = nextRole == SpecialRelationType.SPOUSE
+        val isMarriage = nextBond == BondType.SPOUSE
         val updated = relationship.copy(
-            specialRole = nextRole,
+            bond = nextBond,
             aToB = updatedStance(relationship.aToB),
             bToA = updatedStance(relationship.bToA),
             lastInteractionDay = gameDay,
@@ -319,7 +318,7 @@ internal sealed class RomanceHandler(private val nextRole: SpecialRelationType) 
         commands += SetRelationCommand(
             commandId = nextCommandId(),
             pair = updated.pair,
-            relation = nextRole.toBondTypeOrNull() ?: BondType.BELOVED,
+            relation = nextBond,
         )
         if (showNpcNotifications) {
             commands += ShowNotificationCommand(

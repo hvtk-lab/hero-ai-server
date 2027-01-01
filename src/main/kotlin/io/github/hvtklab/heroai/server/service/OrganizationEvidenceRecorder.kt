@@ -1,8 +1,8 @@
 package io.github.hvtklab.heroai.server.service
 
+import io.github.hvtklab.heroai.contract.common.id.ClanId
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.social.observation.NativeClanSnapshot
-import io.github.hvtklab.heroai.server.domain.social.model.OrganizationCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSource
@@ -29,9 +29,8 @@ private data class OrgHeroRoleKey(
 internal fun playerHouseholdOrgId(principalHeroId: String): String = "player:$principalHeroId"
 
 /**
- * Records normalized organization/service edges and per-slot coverage transitions inside the batch transaction.
- * A failed/unavailable read (`null`) records an `UNAVAILABLE` coverage transition without ending prior edges.
- * Only a complete read of the same (scope, organizationId, source, slot) can close omitted edges.
+ * Records normalized organization/service edges and per-slot coverage transitions inside the batch transaction
+ * using the shared [EvidenceDiffAccumulator] (`#81`, D19/D20).
  */
 internal suspend fun OrganizationEvidenceDao.recordOrganizationEvidence(
     campaignKey: String,
@@ -40,88 +39,53 @@ internal suspend fun OrganizationEvidenceDao.recordOrganizationEvidence(
 ) {
     val day = tick.date.gameDay
 
-    val activeEdgesBySlot = findActiveEdgesByCampaign(campaignKey)
-        .groupBy { OrgSlotKey(it.organizationScope, it.organizationId, it.source, it.slot) }
-        .mapValues { (_, list) -> list.toMutableList() }
-        .toMutableMap()
-
-    val latestCoverageBySlot = findLatestCoverageAt(campaignKey, day)
-        .associateBy { OrgSlotKey(it.organizationScope, it.organizationId, it.source, it.slot) }
-        .toMutableMap()
-
-    val edgesToInsert = mutableListOf<OrganizationEvidenceEdgeEntity>()
-    val edgeIdsToEnd = mutableListOf<Long>()
-    val coverageToInsert = mutableListOf<OrganizationEvidenceCoverageEntity>()
-
-    fun applySlot(
-        key: OrgSlotKey,
-        observed: Set<OrgHeroRoleKey>?,
-    ) {
-        val newStatus = when {
-            observed == null -> OrganizationCoverageStatus.UNAVAILABLE
-            observed.isEmpty() -> OrganizationCoverageStatus.EMPTY
-            else -> OrganizationCoverageStatus.PRESENT
-        }
-        val priorStatus = latestCoverageBySlot[key]?.status
-        if (priorStatus == null && newStatus == OrganizationCoverageStatus.UNAVAILABLE) return
-
-        if (priorStatus != newStatus) {
-            val row = OrganizationEvidenceCoverageEntity(
+    val diff = EvidenceDiffAccumulator(
+        activeEdges = findActiveEdgesByCampaign(campaignKey),
+        latestCoverage = findLatestCoverageAt(campaignKey, day),
+        edgeSlotKey = { OrgSlotKey(it.organizationScope, it.organizationId, it.source, it.slot) },
+        edgeKey = { OrgHeroRoleKey(it.heroId, it.role) },
+        edgeId = { it.id },
+        coverageSlotKey = { OrgSlotKey(it.organizationScope, it.organizationId, it.source, it.slot) },
+        coverageStatus = { it.status },
+        edgeOrder = orgHeroRoleOrder,
+        buildEdge = { key, edge ->
+            OrganizationEvidenceEdgeEntity(
+                campaignKey = campaignKey,
+                organizationScope = key.scope,
+                organizationId = key.organizationId,
+                heroId = edge.heroId,
+                source = key.source,
+                slot = key.slot,
+                role = edge.role,
+                observedDay = day,
+            )
+        },
+        buildCoverage = { key, status ->
+            OrganizationEvidenceCoverageEntity(
                 campaignKey = campaignKey,
                 organizationScope = key.scope,
                 organizationId = key.organizationId,
                 source = key.source,
                 slot = key.slot,
-                status = newStatus,
+                status = status,
                 observedDay = day,
             )
-            coverageToInsert += row
-            latestCoverageBySlot[key] = row
-        }
-
-        if (observed == null) return
-
-        val currentRows = activeEdgesBySlot.getOrPut(key) { mutableListOf() }
-        val currentByHeroRole = currentRows.associateBy { OrgHeroRoleKey(it.heroId, it.role) }
-
-        for ((edgeKey, existing) in currentByHeroRole) {
-            if (edgeKey !in observed) {
-                if (existing.id > 0) edgeIdsToEnd += existing.id
-                currentRows.remove(existing)
-            }
-        }
-        for (edgeKey in observed.sortedWith(orgHeroRoleOrder)) {
-            if (edgeKey !in currentByHeroRole) {
-                val row = OrganizationEvidenceEdgeEntity(
-                    campaignKey = campaignKey,
-                    organizationScope = key.scope,
-                    organizationId = key.organizationId,
-                    heroId = edgeKey.heroId,
-                    source = key.source,
-                    slot = key.slot,
-                    role = edgeKey.role,
-                    observedDay = day,
-                )
-                edgesToInsert += row
-                currentRows += row
-            }
-        }
-    }
+        },
+    )
 
     fun applyClanSource(
         source: OrganizationEvidenceSource,
-        clans: Map<io.github.hvtklab.heroai.contract.common.id.ClanId, NativeClanSnapshot>?,
+        clans: Map<ClanId, NativeClanSnapshot>?,
     ) {
-        val knownClanIds = (activeEdgesBySlot.keys + latestCoverageBySlot.keys)
+        val knownClanIds = diff.knownSlotKeys()
             .filter { it.scope == OrganizationScope.CLAN && it.source == source }
             .map { it.organizationId }
             .toMutableSet()
 
         if (clans == null) {
-            // Whole-source read failed: mark all previously observed clans for this source UNAVAILABLE without ending edges.
             for (clanId in knownClanIds.sorted()) {
-                applySlot(OrgSlotKey(OrganizationScope.CLAN, clanId, source, OrganizationEvidenceSlot.CLAN_HEAD), null)
-                applySlot(OrgSlotKey(OrganizationScope.CLAN, clanId, source, OrganizationEvidenceSlot.CLAN_MEMBERS), null)
+                diff.applySlot(OrgSlotKey(OrganizationScope.CLAN, clanId, source, OrganizationEvidenceSlot.CLAN_HEAD), null)
+                diff.applySlot(OrgSlotKey(OrganizationScope.CLAN, clanId, source, OrganizationEvidenceSlot.CLAN_MEMBERS), null)
             }
             return
         }
@@ -133,23 +97,20 @@ internal suspend fun OrganizationEvidenceDao.recordOrganizationEvidence(
             val headKey = OrgSlotKey(OrganizationScope.CLAN, clanId, source, OrganizationEvidenceSlot.CLAN_HEAD)
             val membersKey = OrgSlotKey(OrganizationScope.CLAN, clanId, source, OrganizationEvidenceSlot.CLAN_MEMBERS)
             if (snap == null) {
-                // Complete clan map omitted this previously observed clan -> confirmed empty in this source.
-                applySlot(headKey, emptySet())
-                applySlot(membersKey, emptySet())
+                diff.applySlot(headKey, emptySet())
+                diff.applySlot(membersKey, emptySet())
                 continue
             }
             val observedMembers = snap.memberHeroIds?.mapTo(linkedSetOf()) {
                 OrgHeroRoleKey(it.value, OrganizationEdgeRole.CLAN_MEMBER)
             }
-            // Head is confirmed empty when memberHeroIds is confirmed empty and headHeroId is null;
-            // if headHeroId is null while memberHeroIds is null (or scenario source omits head), treat head as UNAVAILABLE.
             val observedHead = when {
                 snap.headHeroId != null -> setOf(OrgHeroRoleKey(snap.headHeroId!!.value, OrganizationEdgeRole.CLAN_HEAD))
                 snap.memberHeroIds != null && snap.memberHeroIds!!.isEmpty() -> emptySet()
                 else -> null
             }
-            applySlot(headKey, observedHead)
-            applySlot(membersKey, observedMembers)
+            diff.applySlot(headKey, observedHead)
+            diff.applySlot(membersKey, observedMembers)
         }
     }
 
@@ -158,11 +119,22 @@ internal suspend fun OrganizationEvidenceDao.recordOrganizationEvidence(
 
     val household = tick.playerHousehold
     val expectedHouseholdOrgId = playerHouseholdOrgId(expectedPlayerHeroId)
+    val retainersKey = OrgSlotKey(
+        OrganizationScope.PLAYER_HOUSEHOLD,
+        expectedHouseholdOrgId,
+        OrganizationEvidenceSource.LIVE,
+        OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS,
+    )
+    val borrowedKey = OrgSlotKey(
+        OrganizationScope.PLAYER_HOUSEHOLD,
+        expectedHouseholdOrgId,
+        OrganizationEvidenceSource.LIVE,
+        OrganizationEvidenceSlot.BORROWED_RETAINERS,
+    )
     if (household == null) {
-        applySlot(OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS), null)
-        applySlot(OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.BORROWED_RETAINERS), null)
+        diff.applySlot(retainersKey, null)
+        diff.applySlot(borrowedKey, null)
     } else if (household.principalHeroId.value != expectedPlayerHeroId) {
-        // Never attribute service to an unexpected principal; mark expected player's household UNAVAILABLE and preserve prior edges.
         organizationRecorderLogger.warn(
             "Ignoring playerHousehold with mismatched principal={} for campaign={} (expected player={}) on day={}",
             household.principalHeroId.value,
@@ -170,24 +142,24 @@ internal suspend fun OrganizationEvidenceDao.recordOrganizationEvidence(
             expectedPlayerHeroId,
             day,
         )
-        applySlot(OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS), null)
-        applySlot(OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.BORROWED_RETAINERS), null)
+        diff.applySlot(retainersKey, null)
+        diff.applySlot(borrowedKey, null)
     } else {
-        applySlot(
-            OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.HOUSEHOLD_RETAINERS),
+        diff.applySlot(
+            retainersKey,
             household.retainerHeroIds?.mapTo(linkedSetOf()) { OrgHeroRoleKey(it.value, OrganizationEdgeRole.HOUSEHOLD_RETAINER) },
         )
-        applySlot(
-            OrgSlotKey(OrganizationScope.PLAYER_HOUSEHOLD, expectedHouseholdOrgId, OrganizationEvidenceSource.LIVE, OrganizationEvidenceSlot.BORROWED_RETAINERS),
+        diff.applySlot(
+            borrowedKey,
             household.borrowedRetainerHeroIds?.mapTo(linkedSetOf()) { OrgHeroRoleKey(it.value, OrganizationEdgeRole.BORROWED_RETAINER) },
         )
     }
 
-    if (edgeIdsToEnd.isNotEmpty()) {
-        edgeIdsToEnd.chunked(500).forEach { chunk -> markEdgesEnded(chunk, day) }
+    if (diff.edgeIdsToEnd.isNotEmpty()) {
+        diff.edgeIdsToEnd.chunked(500).forEach { chunk -> markEdgesEnded(chunk, day) }
     }
-    if (edgesToInsert.isNotEmpty()) insertEdges(edgesToInsert)
-    if (coverageToInsert.isNotEmpty()) insertCoverage(coverageToInsert)
+    if (diff.edgesToInsert.isNotEmpty()) insertEdges(diff.edgesToInsert)
+    if (diff.coverageToInsert.isNotEmpty()) insertCoverage(diff.coverageToInsert)
 }
 
 private val orgHeroRoleOrder = compareBy<OrgHeroRoleKey>({ it.heroId }, { it.role.name })

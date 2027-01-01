@@ -10,10 +10,10 @@ import io.github.hvtklab.heroai.contract.common.i18n.TextParam
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationPath
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.memory.journalDetail
@@ -193,14 +193,14 @@ internal class SocialInteractionResolver(
             delta = RelationMetrics(favor = lossA),
             owner = canonicalA,
             target = canonicalB,
-            specialRole = relationship.specialRole,
+            bond = relationship.bond,
         )
         val transB = NativeSocialRules.applyMetricDelta(
             stance = relationship.bToA,
             delta = RelationMetrics(favor = lossB),
             owner = canonicalB,
             target = canonicalA,
-            specialRole = relationship.specialRole,
+            bond = relationship.bond,
         )
         val updated = relationship.copy(
             aToB = transA.updated,
@@ -275,8 +275,8 @@ internal class SocialInteractionResolver(
         var baseGain = random.nextInt(MIN_BASE_HARMONY_GAIN, MAX_BASE_HARMONY_GAIN_EXCLUSIVE) +
             (totalCompat / 4).coerceIn(-10, 15)
         if (involvesPlayer &&
-            (relationship.specialRole == SpecialRelationType.BELOVED ||
-                relationship.specialRole == SpecialRelationType.LOVER)
+            (relationship.bond == BondType.BELOVED ||
+                relationship.bond == BondType.LOVER)
         ) {
             baseGain = (baseGain * COURTING_GAIN_MULTIPLIER).roundToInt()
         }
@@ -357,7 +357,7 @@ internal class SocialInteractionResolver(
             actor = canonicalA,
             target = canonicalB,
             currentStance = relationship.aToB,
-            specialRole = relationship.specialRole,
+            bond = relationship.bond,
             baseFavorGain = baseGain,
             baseCompat = compatibility.base.score,
         )
@@ -365,7 +365,7 @@ internal class SocialInteractionResolver(
             actor = canonicalB,
             target = canonicalA,
             currentStance = relationship.bToA,
-            specialRole = relationship.specialRole,
+            bond = relationship.bond,
             baseFavorGain = baseGain,
             baseCompat = compatibility.base.score,
         )
@@ -374,14 +374,14 @@ internal class SocialInteractionResolver(
             delta = deltaA,
             owner = canonicalA,
             target = canonicalB,
-            specialRole = relationship.specialRole,
+            bond = relationship.bond,
         )
         val transB = NativeSocialRules.applyMetricDelta(
             stance = relationship.bToA,
             delta = deltaB,
             owner = canonicalB,
             target = canonicalA,
-            specialRole = relationship.specialRole,
+            bond = relationship.bond,
         )
         val updated = relationship.copy(
             aToB = transA.updated,
@@ -477,13 +477,12 @@ internal class SocialInteractionResolver(
     ): LocalizedText {
         val first = HeroParam(heroA.heroId, heroA.name)
         val second = HeroParam(heroB.heroId, heroB.name)
-        val role = relationship.specialRole
-        if (role == SpecialRelationType.BELOVED || role == SpecialRelationType.LOVER) {
+        val bond = relationship.bond
+        if (bond == BondType.BELOVED || bond == BondType.LOVER) {
             return JournalMessages.harmonyCourting(first, second, favorDelta)
         }
-        if (role == SpecialRelationType.SPOUSE ||
-            role == SpecialRelationType.SWORN_BOND ||
-            role?.isBloodRelative == true
+        if (bond == BondType.SPOUSE || bond == BondType.SWORN_BOND ||
+            relationship.aToB.stage.path == RelationPath.BLOOD_RELATION
         ) {
             return JournalMessages.harmonyKinship(first, second, favorDelta)
         }
@@ -565,21 +564,20 @@ internal class SocialInteractionResolver(
         if (minTier <= RelationLevel.ANTAGONISTIC.tier) return 25
         if (minTier < 0) return 15
         val points = maxOf(relationship.mutualPoints, 0)
-        return when (relationship.specialRole) {
-            SpecialRelationType.SWORN_BOND,
-            SpecialRelationType.SPOUSE,
-            SpecialRelationType.FATHER,
-            SpecialRelationType.MOTHER,
-            SpecialRelationType.CHILD,
-            SpecialRelationType.BROTHER,
-            SpecialRelationType.SISTER,
+        return when (relationship.bond) {
+            BondType.SWORN_BOND,
+            BondType.SPOUSE,
             -> -3
 
-            SpecialRelationType.BELOVED,
-            SpecialRelationType.LOVER,
+            BondType.BELOVED,
+            BondType.LOVER,
             -> -(points / 250)
 
-            null -> if (relationship.aToB.stage.path == RelationPath.FRIENDSHIP ||
+            null -> if (relationship.aToB.stage.path == RelationPath.BLOOD_RELATION ||
+                relationship.bToA.stage.path == RelationPath.BLOOD_RELATION
+            ) {
+                -3
+            } else if (relationship.aToB.stage.path == RelationPath.FRIENDSHIP ||
                 relationship.bToA.stage.path == RelationPath.FRIENDSHIP
             ) {
                 -(points / 250)
