@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
-EXPECTED_PROTOCOL_VERSION = 2
+EXPECTED_PROTOCOL_VERSION = 3
 
 
 def wait_until_ready(server, client, root, version, expected_protocol=EXPECTED_PROTOCOL_VERSION):

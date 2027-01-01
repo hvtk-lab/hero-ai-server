@@ -10,11 +10,12 @@ import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
@@ -71,9 +72,9 @@ class NativeSocialRulesAndSimulationTest {
         assertEquals(600, NativeSocialRules.favorCap(RelationLevel.FRIEND, null))
         assertEquals(700, NativeSocialRules.favorCap(RelationLevel.GOOD_FRIEND, null))
         assertEquals(800, NativeSocialRules.favorCap(RelationLevel.BEST_FRIEND, null))
-        assertEquals(1200, NativeSocialRules.favorCap(RelationLevel.FRIEND, SpecialRelationType.BELOVED))
-        assertEquals(Int.MAX_VALUE, NativeSocialRules.favorCap(RelationLevel.BONDED, SpecialRelationType.SWORN_BOND))
-        assertEquals(Int.MAX_VALUE, NativeSocialRules.favorCap(RelationLevel.BONDED, SpecialRelationType.SPOUSE))
+        assertEquals(1200, NativeSocialRules.favorCap(RelationLevel.FRIEND, BondType.BELOVED))
+        assertEquals(Int.MAX_VALUE, NativeSocialRules.favorCap(RelationLevel.BONDED, BondType.SWORN_BOND))
+        assertEquals(Int.MAX_VALUE, NativeSocialRules.favorCap(RelationLevel.BONDED, BondType.SPOUSE))
     }
 
     @Test
@@ -93,7 +94,7 @@ class NativeSocialRulesAndSimulationTest {
             delta = RelationMetrics(favor = 10),
             owner = sincereSameSex,
             target = peerMale,
-            specialRole = null,
+            bond = null,
         )
         assertEquals(RelationStage.NONE, at350.updated.stage)
         assertFalse(at350.sincereBonusApplied)
@@ -104,7 +105,7 @@ class NativeSocialRulesAndSimulationTest {
             delta = RelationMetrics(favor = 1),
             owner = sincereSameSex,
             target = peerMale,
-            specialRole = null,
+            bond = null,
         )
         assertEquals(RelationStage.FRIEND, promoted.updated.stage)
         assertEquals(RelationStage.FRIEND, promoted.promotedStage)
@@ -117,7 +118,7 @@ class NativeSocialRulesAndSimulationTest {
             delta = RelationMetrics(favor = -114),
             owner = sincereSameSex,
             target = peerMale,
-            specialRole = null,
+            bond = null,
         )
         assertEquals(257, retained.updated.total)
         assertEquals(RelationStage.FRIEND, retained.updated.stage)
@@ -127,7 +128,7 @@ class NativeSocialRulesAndSimulationTest {
             delta = RelationMetrics(favor = -120),
             owner = sincereSameSex,
             target = peerMale,
-            specialRole = null,
+            bond = null,
         )
         assertEquals(137, demoted.updated.total)
         assertEquals(RelationStage.NONE, demoted.updated.stage)
@@ -139,7 +140,7 @@ class NativeSocialRulesAndSimulationTest {
             delta = RelationMetrics(favor = 10),
             owner = sincereSameSex,
             target = peerFemale,
-            specialRole = null,
+            bond = null,
         )
         assertEquals(RelationStage.NONE, oppBelow.updated.stage)
         val oppPromoted = NativeSocialRules.applyMetricDelta(
@@ -147,7 +148,7 @@ class NativeSocialRulesAndSimulationTest {
             delta = RelationMetrics(favor = 5),
             owner = sincereSameSex,
             target = peerFemale,
-            specialRole = null,
+            bond = null,
         )
         assertEquals(RelationStage.OPPOSITE_SEX_FRIEND, oppPromoted.updated.stage)
     }
@@ -398,13 +399,13 @@ class NativeSocialRulesAndSimulationTest {
         // 3. Opposite-sex high-compat pair progresses smoothly into romance (LOVER or SPOUSE)
         val romRel = bonds.getValue(HeroPair.of(romM.heroId, romF.heroId))
         assertTrue(
-            romRel.specialRole == SpecialRelationType.LOVER || romRel.specialRole == SpecialRelationType.SPOUSE,
-            "Expected opposite-sex high-compat pair to form romance under default settings (got role=${romRel.specialRole}, mutual=${romRel.mutualPoints})",
+            romRel.bond == BondType.LOVER || romRel.bond == BondType.SPOUSE,
+            "Expected opposite-sex high-compat pair to form romance under default settings (got bond=${romRel.bond}, mutual=${romRel.mutualPoints})",
         )
 
         // 4. Asymmetric Blood Feud pair NEVER forms SWORN_BOND or SPOUSE despite B liking A at +1050
         val asymRel = bonds.getValue(HeroPair.of(haterA.heroId, admirerB.heroId))
-        assertNull(asymRel.specialRole, "One-sided admiration must never form sworn/romance while A hates B")
+        assertNull(asymRel.bond, "One-sided admiration must never form sworn/romance while A hates B")
         assertTrue(asymRel.stanceOf(haterA.heroId).total < 0, "Sun Ce's Blood Feud toward Huang Zu should remain hostile")
     }
 
@@ -432,7 +433,7 @@ class NativeSocialRulesAndSimulationTest {
             traits = listOf("LikeWine", "LikeForce", "Proud", "HotTempered"),
             nativeSocial = NativeSocialSnapshot(
                 outgoingLevels = mapOf(HeroId("lb_huangzu") to NativeRelationLevel(RelationLevel.BLOOD_FEUD)),
-                specialRelations = mapOf(HeroId("wu_zhouyu") to SpecialRelationType.SWORN_BOND),
+                bonds = NativeBondSnapshot(sworn = setOf(HeroId("wu_zhouyu"))),
             ),
         )
         val zhouYu = HeroSnapshot(
@@ -441,7 +442,7 @@ class NativeSocialRulesAndSimulationTest {
             stats = HeroStats(leadership = 96, intelligence = 95, charm = 94),
             traits = listOf("LikeWine", "LikeBook", "Appreciate"),
             nativeSocial = NativeSocialSnapshot(
-                specialRelations = mapOf(HeroId("wu_sunce") to SpecialRelationType.SWORN_BOND),
+                bonds = NativeBondSnapshot(sworn = setOf(HeroId("wu_sunce"))),
             ),
         )
         val huangZu = HeroSnapshot(
@@ -493,7 +494,7 @@ class NativeSocialRulesAndSimulationTest {
             stats = HeroStats(charm = 95, politics = 74),
             traits = listOf("LikeBook", "Gentle"),
             nativeSocial = NativeSocialSnapshot(
-                specialRelations = mapOf(HeroId("wu_sunce") to SpecialRelationType.SPOUSE),
+                bonds = NativeBondSnapshot(spouse = setOf(HeroId("wu_sunce"))),
             ),
         )
         val xiaoQiao = HeroSnapshot(
@@ -502,7 +503,7 @@ class NativeSocialRulesAndSimulationTest {
             stats = HeroStats(charm = 95, intelligence = 76),
             traits = listOf("LikeBook", "Gentle"),
             nativeSocial = NativeSocialSnapshot(
-                specialRelations = mapOf(HeroId("wu_zhouyu") to SpecialRelationType.SPOUSE),
+                bonds = NativeBondSnapshot(spouse = setOf(HeroId("wu_zhouyu"))),
             ),
         )
 

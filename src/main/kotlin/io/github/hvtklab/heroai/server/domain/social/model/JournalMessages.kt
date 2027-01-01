@@ -259,17 +259,38 @@ internal object JournalMessages {
     fun bondEnded(
         first: HeroParam,
         second: HeroParam,
-        role: io.github.hvtklab.heroai.contract.social.model.SpecialRelationType,
+        bond: io.github.hvtklab.heroai.contract.social.model.BondType,
     ): LocalizedText {
-        val (template, fallback) = when (role) {
-            io.github.hvtklab.heroai.contract.social.model.SpecialRelationType.SPOUSE -> Template.BOND_ENDED_DIVORCE to
+        val (template, fallback) = when (bond) {
+            io.github.hvtklab.heroai.contract.social.model.BondType.SPOUSE -> Template.BOND_ENDED_DIVORCE to
                 "${first.fallbackName} and ${second.fallbackName} dissolved their marriage and parted ways."
-            io.github.hvtklab.heroai.contract.social.model.SpecialRelationType.SWORN_BOND -> Template.BOND_ENDED_SEVERED_OATH to
+            io.github.hvtklab.heroai.contract.social.model.BondType.SWORN_BOND -> Template.BOND_ENDED_SEVERED_OATH to
                 "${first.fallbackName} and ${second.fallbackName} broke their sworn oath and severed ties."
-            else -> Template.BOND_ENDED_BREAKUP to
+            io.github.hvtklab.heroai.contract.social.model.BondType.BELOVED,
+            io.github.hvtklab.heroai.contract.social.model.BondType.LOVER,
+            -> Template.BOND_ENDED_BREAKUP to
                 "${first.fallbackName} and ${second.fallbackName} ended their romance and went their separate ways."
         }
         return text(template, fallback, "first" to first, "second" to second)
+    }
+
+    /** Decodes retired `SpecialRelationType` tokens for historical journal display (`#81`, B12). */
+    fun bondEndedFromLegacyToken(
+        first: HeroParam,
+        second: HeroParam,
+        rawRoleToken: String,
+    ): LocalizedText {
+        val bond = LegacySpecialRelationDecoder.decodeBondOrNull(rawRoleToken)
+        return if (bond != null) {
+            bondEnded(first, second, bond)
+        } else {
+            text(
+                Template.BOND_ENDED_BREAKUP,
+                "${first.fallbackName} and ${second.fallbackName} ended their tie and went their separate ways.",
+                "first" to first,
+                "second" to second,
+            )
+        }
     }
 
     fun proposal(hero: HeroParam, kind: ProposalKind, accepted: Boolean): LocalizedText {

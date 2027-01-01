@@ -3,9 +3,10 @@ package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.SiblingRole
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
@@ -30,13 +31,13 @@ class ProposalEligibilityTest {
     private fun hero(
         id: String,
         gender: HeroGender = HeroGender.MALE,
-        specialRelations: Map<HeroId, SpecialRelationType>? = null,
+        bonds: NativeBondSnapshot? = null,
     ) = HeroSnapshot(
         heroId = HeroId(id),
         name = id,
         gender = gender,
         age = 25,
-        nativeSocial = specialRelations?.let { NativeSocialSnapshot(specialRelations = it) },
+        nativeSocial = bonds?.let { NativeSocialSnapshot(bonds = it) },
     )
 
     private fun edge(
@@ -67,11 +68,11 @@ class ProposalEligibilityTest {
         b: HeroSnapshot,
         prepared: PreparedFamilyEvidence,
         expected: ProposalFamilyDecision,
-        specialRole: SpecialRelationType? = null,
+        isSpouse: Boolean = false,
     ) {
         for (action in allActions) {
-            val forward = ProposalEligibility.check(a, b, action, specialRole, prepared)
-            val reverse = ProposalEligibility.check(b, a, action, specialRole, prepared)
+            val forward = ProposalEligibility.check(a, b, action, isSpouse, prepared)
+            val reverse = ProposalEligibility.check(b, a, action, isSpouse, prepared)
             assertEquals(expected, forward.decision, "Forward ${a.heroId.value}->${b.heroId.value} $action: ${forward.reason}")
             assertEquals(expected, reverse.decision, "Reverse ${b.heroId.value}->${a.heroId.value} $action: ${reverse.reason}")
             assertEquals(forward.decision, reverse.decision, "Input order must not alter verdict")
@@ -119,7 +120,7 @@ class ProposalEligibilityTest {
             val prepared = PreparedFamilyEvidence.prepare(campaign, 50, edges)
             assertAllActions(hero(pair.first), hero(pair.second), prepared, ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP)
             assertTrue(
-                ProposalEligibility.isBlockedOrDeferred(hero(pair.first), hero(pair.second), null, prepared),
+                ProposalEligibility.isBlockedOrDeferred(hero(pair.first), hero(pair.second), false, prepared),
                 "Expected blocked for $label",
             )
         }
@@ -147,7 +148,7 @@ class ProposalEligibilityTest {
         )
         for ((a, b) in newPairs) {
             assertAllActions(hero(a), hero(b), prepared, ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP)
-            val check = ProposalEligibility.check(hero(a), hero(b), ProposalKind.CONFESS, null, prepared)
+            val check = ProposalEligibility.check(hero(a), hero(b), ProposalKind.CONFESS, false, prepared)
             assertTrue(FamilyEvidenceSource.CURATED_HISTORICAL in check.sources)
             assertFalse(check.reason.contains("placeholder:"), "Placeholder must not leak into check reason")
         }
@@ -238,11 +239,9 @@ class ProposalEligibilityTest {
         val prepared = PreparedFamilyEvidence.prepare(campaign, 50, edges)
         assertAllActions(hero("a"), hero("b"), prepared, ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP)
 
-        // Direct native blood role blocks even with no family_evidence_edges.
-        val emptyPrepared = PreparedFamilyEvidence.prepare(campaign, 50, emptyList())
-        val a = hero("a", specialRelations = mapOf(HeroId("b") to SpecialRelationType.FATHER))
-        val b = hero("b")
-        assertAllActions(a, b, emptyPrepared, ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP)
+        // Direct family edge blocks even when bond snapshot is unrelated.
+        val directFatherPrepared = PreparedFamilyEvidence.prepare(campaign, 50, listOf(edge("a", "b", FamilyEdgeRole.FATHER)))
+        assertAllActions(hero("a", bonds = NativeBondSnapshot(sworn = setOf(HeroId("b")))), hero("b"), directFatherPrepared, ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP)
 
         // Disjoint complete parents disprove explicit sibling claim -> ALLOWED.
         val disprovedSibling = listOf(
@@ -286,9 +285,9 @@ class ProposalEligibilityTest {
         assertEquals(1, prepared.graphPreparationCount)
 
         for (action in allActions) {
-            ProposalEligibility.check(hero("a"), hero("b"), action, null, prepared)
-            ProposalEligibility.check(hero("b"), hero("a"), action, null, prepared)
-            ProposalEligibility.check(hero("x"), hero("y"), action, null, prepared)
+            ProposalEligibility.check(hero("a"), hero("b"), action, false, prepared)
+            ProposalEligibility.check(hero("b"), hero("a"), action, false, prepared)
+            ProposalEligibility.check(hero("x"), hero("y"), action, false, prepared)
         }
         assertEquals(1, prepared.graphPreparationCount)
         assertEquals(2, prepared.resolvedPairCount)

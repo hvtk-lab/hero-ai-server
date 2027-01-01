@@ -15,8 +15,6 @@ interface RelationshipDao {
 
     /**
      * Finds the latest non-reverted snapshot for one canonical pair via B-Tree index seek.
-     *
-     * Complexity: Time `O(log R)`, Space `O(1)` where `R` is total rows in `relationships`.
      */
     @Query(
         "SELECT * FROM relationships " +
@@ -35,8 +33,6 @@ interface RelationshipDao {
 
     /**
      * Loads the latest non-reverted snapshot per pair for a campaign, sorted by highest directional total.
-     *
-     * Complexity: Time `O(R_c log R_c)`, Space `O(R_c)` due to grouping and sorting `R_c` active campaign rows.
      */
     @Query(
         "SELECT r.* FROM relationships r " +
@@ -63,7 +59,7 @@ interface RelationshipDao {
      * Loads the latest non-reverted known (non-stranger) snapshot per pair involving [heroId],
      * sorted by total relation points descending.
      *
-     * Complexity: Time `O(R_c log R_c)`, Space `O(R_h)` due to grouping campaign rows and sorting [heroId] rows.
+     * Note: Full separation of row-creation condition from neutral score loading belongs to Server `#68`.
      */
     @Query(
         "SELECT r.* FROM relationships r " +
@@ -79,8 +75,7 @@ interface RelationshipDao {
             "AND r.hero_b_id = latest.hero_b_id " +
             "AND r.game_day = latest.max_game_day " +
             "AND r.is_reverted = 0 " +
-            "WHERE r.special_role IS NOT NULL " +
-            "OR r.stage_a_to_b != 'NONE' " +
+            "WHERE r.stage_a_to_b != 'NONE' " +
             "OR r.stage_b_to_a != 'NONE' " +
             "OR (r.favor + r.respect + r.gratitude + r.approval) >= 100 " +
             "OR (r.favor + r.respect + r.gratitude + r.approval) <= -50 " +
@@ -94,8 +89,6 @@ interface RelationshipDao {
 
     /**
      * Soft-reverts all active snapshots strictly after [cutoffGameDay].
-     *
-     * Complexity: Time `O(log R + K)` via `(campaign_key, is_reverted, game_day)` index range update, where `K` = reverted rows.
      */
     @Query(
         "UPDATE relationships SET is_reverted = 1 " +

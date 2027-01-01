@@ -11,7 +11,7 @@ import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
@@ -73,16 +73,20 @@ class SwornBrotherhoodHandlerTest {
             playerHeroId = null,
         )
 
-        // A reverse-only native tie must suppress an otherwise eligible oath.
-        for (tie in listOf(SpecialRelationType.BROTHER, SpecialRelationType.SWORN_BOND, SpecialRelationType.SPOUSE)) {
-            val blocked = evaluate(b.copy(nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(a.heroId to tie))))
+        // A reverse-only native bond tie must suppress an otherwise eligible oath.
+        for (bonds in listOf(
+            NativeBondSnapshot(sworn = setOf(a.heroId)),
+            NativeBondSnapshot(spouse = setOf(a.heroId)),
+            NativeBondSnapshot(romance = mapOf(a.heroId to BondType.LOVER)),
+        )) {
+            val blocked = evaluate(b.copy(nativeSocial = NativeSocialSnapshot(bonds = bonds)))
             assertTrue(blocked.commands.isEmpty())
             assertTrue(blocked.updatedRelationships.isEmpty())
             assertTrue(blocked.memories.isEmpty())
         }
         val result = evaluate(b)
         val updated = result.updatedRelationships.single()
-        assertEquals(SpecialRelationType.SWORN_BOND, updated.specialRole)
+        assertEquals(BondType.SWORN_BOND, updated.bond)
         val setCmd = result.commands.filterIsInstance<SetRelationCommand>().single()
         assertEquals(BondType.SWORN_BOND, setCmd.relation)
         assertEquals(1, result.memories.size)
@@ -193,14 +197,14 @@ class SwornBrotherhoodHandlerTest {
         assertTrue(runWith(passingRandom, points = 999, targetCompat = 20).commands.isEmpty())
         assertTrue(runWith(passingRandom, points = 1000, targetCompat = 19).commands.isEmpty())
         assertEquals(
-            SpecialRelationType.SWORN_BOND,
-            runWith(passingRandom, points = 1000, targetCompat = 20).updatedRelationships.single().specialRole,
+            BondType.SWORN_BOND,
+            runWith(passingRandom, points = 1000, targetCompat = 20).updatedRelationships.single().bond,
         )
 
         val missed = runWith(failingRandom, points = 1000, targetCompat = 20)
         assertTrue(missed.commands.isEmpty())
         val updated = missed.updatedRelationships.single()
-        assertEquals(null, updated.specialRole)
+        assertEquals(null, updated.bond)
         assertEquals(date.inWholeMonths + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
 
@@ -255,7 +259,7 @@ class SwornBrotherhoodHandlerTest {
         assertTrue(playerResult.commands.isEmpty())
         assertTrue(playerResult.pendingChoices.isEmpty())
 
-        val other = npc.copy(heroId = HeroId("hero_other"), nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("hero_a") to SpecialRelationType.LOVER)))
+        val other = npc.copy(heroId = HeroId("hero_other"), nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(romance = mapOf(HeroId("hero_a") to BondType.LOVER))))
         val heroA = player.copy(heroId = HeroId("hero_a"))
         val npcPair = HeroPair.of(heroA.heroId, other.heroId)
         val npcResult = processor.process(
@@ -360,6 +364,6 @@ class SwornBrotherhoodHandlerTest {
             playerBondsSynced = true,
             markedCrushes = setOf(crushNpc.heroId),
         )
-        assertEquals(SpecialRelationType.SWORN_BOND, npcResult.updatedRelationships.single().specialRole)
+        assertEquals(BondType.SWORN_BOND, npcResult.updatedRelationships.single().bond)
     }
 }

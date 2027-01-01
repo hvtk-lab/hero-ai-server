@@ -12,7 +12,7 @@ import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SiblingRole
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
@@ -20,16 +20,16 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestDa
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
-import io.github.hvtklab.heroai.server.domain.social.model.FamilyCoverageStatus
+import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -71,23 +71,19 @@ class KinshipBondReconcilerTest {
             HeroSnapshot(
                 caoCao, "Cao Cao", gender = HeroGender.MALE,
                 nativeSocial = NativeSocialSnapshot(
-                    specialRelations = mapOf(
-                        caoRen to SpecialRelationType.SWORN_BOND,
-                        caoDe to SpecialRelationType.BROTHER,
-                    ),
-                    mutableBonds = mapOf(caoDe to setOf(BondType.SWORN_BOND)),
+                    bonds = NativeBondSnapshot(sworn = setOf(caoRen, caoDe)),
                 ),
             ),
             HeroSnapshot(
                 caoDe, "Cao De", gender = HeroGender.MALE,
                 nativeSocial = NativeSocialSnapshot(
-                    specialRelations = mapOf(caoChun to SpecialRelationType.SPOUSE),
+                    bonds = NativeBondSnapshot(spouse = setOf(caoChun)),
                 ),
             ),
             HeroSnapshot(
                 caoRen, "Cao Ren", gender = HeroGender.MALE,
                 nativeSocial = NativeSocialSnapshot(
-                    specialRelations = mapOf(player to SpecialRelationType.SWORN_BOND),
+                    bonds = NativeBondSnapshot(sworn = setOf(player)),
                 ),
             ),
             HeroSnapshot(caoChun, "Cao Chun", gender = HeroGender.MALE),
@@ -96,33 +92,33 @@ class KinshipBondReconcilerTest {
         val relationships = mapOf(
             cousinPair to Relationship(
                 pair = cousinPair,
-                specialRole = SpecialRelationType.SWORN_BOND,
+                bond = BondType.SWORN_BOND,
                 aToB = DirectionalStance(RelationMetrics(favor = 1200), RelationStage.BROTHER),
                 bToA = DirectionalStance(RelationMetrics(favor = 750), RelationStage.BROTHER),
             ),
             siblingPair to Relationship(
                 pair = siblingPair,
-                specialRole = SpecialRelationType.SWORN_BOND,
+                bond = BondType.SWORN_BOND,
                 aToB = DirectionalStance(RelationMetrics(favor = 1100), RelationStage.BROTHER),
                 bToA = DirectionalStance(RelationMetrics(favor = 1100), RelationStage.BROTHER),
             ),
             playerCousinPair to Relationship(
                 pair = playerCousinPair,
-                specialRole = SpecialRelationType.SWORN_BOND,
+                bond = BondType.SWORN_BOND,
                 metrics = RelationMetrics(favor = 1200),
             ),
             spouseCousinPair to Relationship(
                 pair = spouseCousinPair,
-                specialRole = SpecialRelationType.SPOUSE,
+                bond = BondType.SPOUSE,
                 metrics = RelationMetrics(favor = 1200),
             ),
         )
 
-        val specialRows = listOf(
-            SpecialRelationEntity(id = 1, campaignKey = campaign, ownerId = cousinPair.heroA.value, partnerId = cousinPair.heroB.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1),
-            SpecialRelationEntity(id = 2, campaignKey = campaign, ownerId = siblingPair.heroA.value, partnerId = siblingPair.heroB.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1),
-            SpecialRelationEntity(id = 3, campaignKey = campaign, ownerId = playerCousinPair.heroA.value, partnerId = playerCousinPair.heroB.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1),
-            SpecialRelationEntity(id = 4, campaignKey = campaign, ownerId = spouseCousinPair.heroA.value, partnerId = spouseCousinPair.heroB.value, role = SpecialRelationType.SPOUSE, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1),
+        val bondEpisodes = listOf(
+            SocialBondEntity(id = 1, campaignKey = campaign, heroAId = cousinPair.heroA.value, heroBId = cousinPair.heroB.value, bondType = BondType.SWORN_BOND, status = SocialBondStatus.ACTIVE, source = SocialBondSource.NATIVE, startedDay = 1),
+            SocialBondEntity(id = 2, campaignKey = campaign, heroAId = siblingPair.heroA.value, heroBId = siblingPair.heroB.value, bondType = BondType.SWORN_BOND, status = SocialBondStatus.ACTIVE, source = SocialBondSource.NATIVE, startedDay = 1),
+            SocialBondEntity(id = 3, campaignKey = campaign, heroAId = playerCousinPair.heroA.value, heroBId = playerCousinPair.heroB.value, bondType = BondType.SWORN_BOND, status = SocialBondStatus.ACTIVE, source = SocialBondSource.NATIVE, startedDay = 1),
+            SocialBondEntity(id = 4, campaignKey = campaign, heroAId = spouseCousinPair.heroA.value, heroBId = spouseCousinPair.heroB.value, bondType = BondType.SPOUSE, status = SocialBondStatus.ACTIVE, source = SocialBondSource.NATIVE, startedDay = 1),
         )
 
         val diff = KinshipBondReconciler.reconcile(
@@ -130,7 +126,7 @@ class KinshipBondReconcilerTest {
             gameDay = 100,
             heroes = heroes,
             relationships = relationships,
-            activeSpecialRows = specialRows,
+            activeBondEpisodes = bondEpisodes,
             familyEvidence = evidence,
             pendingBondPairs = emptySet(),
             nextCommandId = { CommandId("rev-${++seq}") },
@@ -138,11 +134,11 @@ class KinshipBondReconcilerTest {
 
         // Endings: only cousin (id=1) and direct sibling (id=2); player (id=3) and SPOUSE (id=4) untouched.
         assertEquals(setOf(1L, 2L), diff.endings.map { it.id }.toSet())
-        assertTrue(diff.endings.all { it.endReason == SpecialRelationEndReason.REVOKED_KINSHIP })
+        assertTrue(diff.endings.all { it.endReason == SocialBondEndReason.REVOKED_KINSHIP })
 
-        // Extended cousin: specialRole=null, friendship stage capped, positive directional RelationLevel restored.
+        // Extended cousin: bond=null, friendship stage capped, positive directional RelationLevel restored.
         val updatedCousin = diff.updatedRelationships.single { it.pair == cousinPair }
-        assertNull(updatedCousin.specialRole)
+        assertNull(updatedCousin.bond)
         assertEquals(1200, updatedCousin.aToB.total)
         assertEquals(750, updatedCousin.bToA.total)
         assertEquals(RelationStage.BEST_FRIEND, updatedCousin.aToB.stage)
@@ -152,9 +148,9 @@ class KinshipBondReconcilerTest {
         assertEquals(RelationLevel.BEST_FRIEND, cousinCmd.restoredLevelAToB)
         assertEquals(RelationLevel.GOOD_FRIEND, cousinCmd.restoredLevelBToA)
 
-        // Direct native sibling: restored to BROTHER + SAME_BLOOD with null restored levels.
+        // Direct native sibling: bond cleared, SAME_BLOOD stage restored, null restored levels.
         val updatedSibling = diff.updatedRelationships.single { it.pair == siblingPair }
-        assertEquals(SpecialRelationType.BROTHER, updatedSibling.specialRole)
+        assertNull(updatedSibling.bond)
         assertEquals(RelationStage.SAME_BLOOD, updatedSibling.aToB.stage)
         val siblingCmd = diff.commands.single { it.pair == siblingPair }
         assertNull(siblingCmd.restoredLevelAToB)
@@ -166,7 +162,7 @@ class KinshipBondReconcilerTest {
             gameDay = 100,
             heroes = heroes,
             relationships = relationships,
-            activeSpecialRows = specialRows,
+            activeBondEpisodes = bondEpisodes,
             familyEvidence = evidence,
             pendingBondPairs = setOf(cousinPair, siblingPair),
             nextCommandId = { CommandId("rev-dup-${++seq}") },
@@ -191,8 +187,8 @@ class KinshipBondReconcilerTest {
             playerHeroId = player,
             gameDay = 100,
             heroes = listOf(HeroSnapshot(a, "A"), HeroSnapshot(b, "B")),
-            relationships = mapOf(pair to Relationship(pair, specialRole = SpecialRelationType.SWORN_BOND, metrics = RelationMetrics(favor = 1200))),
-            activeSpecialRows = emptyList(),
+            relationships = mapOf(pair to Relationship(pair, bond = BondType.SWORN_BOND, metrics = RelationMetrics(favor = 1200))),
+            activeBondEpisodes = emptyList(),
             familyEvidence = disputed,
             pendingBondPairs = emptySet(),
             nextCommandId = { CommandId("cmd-never") },
@@ -219,20 +215,18 @@ class KinshipBondReconcilerTest {
                 ),
             ),
         )
-        // Only the graph identifies the father. Neither direction supplies a scalar role.
+        // Only the graph identifies the father. Neither direction supplies a bond or blood label.
         val heroes = listOf(
             HeroSnapshot(
                 child, "Child", gender = HeroGender.MALE,
                 nativeSocial = NativeSocialSnapshot(
-                    specialRelations = emptyMap(),
-                    mutableBonds = mapOf(father to setOf(BondType.SWORN_BOND)),
+                    bonds = NativeBondSnapshot(sworn = setOf(father)),
                 ),
             ),
             HeroSnapshot(
                 father, "Father", gender = HeroGender.MALE,
                 nativeSocial = NativeSocialSnapshot(
-                    specialRelations = emptyMap(),
-                    mutableBonds = mapOf(child to setOf(BondType.SWORN_BOND)),
+                    bonds = NativeBondSnapshot(sworn = setOf(child)),
                 ),
             ),
         )
@@ -243,21 +237,20 @@ class KinshipBondReconcilerTest {
             relationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    specialRole = SpecialRelationType.SWORN_BOND,
+                    bond = BondType.SWORN_BOND,
                     aToB = DirectionalStance(RelationMetrics(favor = 750), RelationStage.BROTHER),
                     bToA = DirectionalStance(RelationMetrics(favor = 750), RelationStage.BROTHER),
                 ),
             ),
-            activeSpecialRows = listOf(
-                SpecialRelationEntity(id = 10, campaignKey = campaign, ownerId = child.value, partnerId = father.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1),
+            activeBondEpisodes = listOf(
+                SocialBondEntity(id = 10, campaignKey = campaign, heroAId = child.value, heroBId = father.value, bondType = BondType.SWORN_BOND, status = SocialBondStatus.ACTIVE, source = SocialBondSource.NATIVE, startedDay = 1),
             ),
             familyEvidence = evidence,
             pendingBondPairs = emptySet(),
             nextCommandId = { CommandId("rev-fc") },
         )
         val updated = diff.updatedRelationships.single()
-        assertEquals(SpecialRelationType.FATHER, updated.specialRole)
-        assertEquals(SpecialRelationType.CHILD, diff.repairs.getValue(pair).reverse)
+        assertNull(updated.bond)
         assertEquals(RelationStage.SAME_BLOOD, updated.aToB.stage)
         assertEquals(RelationStage.SAME_BLOOD, updated.bToA.stage)
         val cmd = diff.commands.single()
@@ -273,15 +266,13 @@ class KinshipBondReconcilerTest {
             HeroSnapshot(
                 caoCao, "Cao Cao", gender = HeroGender.MALE,
                 nativeSocial = NativeSocialSnapshot(
-                    specialRelations = emptyMap(),
-                    mutableBonds = mapOf(caoRen to setOf(BondType.SWORN_BOND)),
+                    bonds = NativeBondSnapshot(sworn = setOf(caoRen)),
                 ),
             ),
             HeroSnapshot(
                 caoRen, "Cao Ren", gender = HeroGender.MALE,
                 nativeSocial = NativeSocialSnapshot(
-                    specialRelations = emptyMap(),
-                    mutableBonds = mapOf(caoCao to setOf(BondType.SWORN_BOND)),
+                    bonds = NativeBondSnapshot(sworn = setOf(caoCao)),
                 ),
             ),
         )
@@ -292,13 +283,13 @@ class KinshipBondReconcilerTest {
             relationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    specialRole = SpecialRelationType.SWORN_BOND,
+                    bond = BondType.SWORN_BOND,
                     aToB = DirectionalStance(RelationMetrics(favor = 1500), RelationStage.BROTHER),
                     bToA = DirectionalStance(RelationMetrics(favor = 750), RelationStage.BROTHER),
                 ),
             ),
-            activeSpecialRows = listOf(
-                SpecialRelationEntity(id = 20, campaignKey = campaign, ownerId = pair.heroA.value, partnerId = pair.heroB.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1),
+            activeBondEpisodes = listOf(
+                SocialBondEntity(id = 20, campaignKey = campaign, heroAId = pair.heroA.value, heroBId = pair.heroB.value, bondType = BondType.SWORN_BOND, status = SocialBondStatus.ACTIVE, source = SocialBondSource.NATIVE, startedDay = 1),
             ),
             familyEvidence = evidence,
             pendingBondPairs = emptySet(),
@@ -315,8 +306,8 @@ class KinshipBondReconcilerTest {
         assertEquals(1500, updated.aToB.total)
         assertEquals(750, updated.bToA.total)
 
-        // Complete empty mutableBonds -> closes stale rows locally with REVOKED_KINSHIP and NO native command.
-        val cleanHeroes = heroes.map { it.copy(nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap(), mutableBonds = emptyMap())) }
+        // Complete empty bonds -> closes stale rows locally with REVOKED_KINSHIP and NO native command.
+        val cleanHeroes = heroes.map { it.copy(nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()))) }
         val staleDiff = KinshipBondReconciler.reconcile(
             playerHeroId = player,
             gameDay = 101,
@@ -324,20 +315,20 @@ class KinshipBondReconcilerTest {
             relationships = mapOf(
                 pair to Relationship(
                     pair = pair,
-                    specialRole = SpecialRelationType.SWORN_BOND,
+                    bond = BondType.SWORN_BOND,
                     aToB = DirectionalStance(RelationMetrics(favor = 1500), RelationStage.BROTHER),
                     bToA = DirectionalStance(RelationMetrics(favor = 750), RelationStage.BROTHER),
                 ),
             ),
-            activeSpecialRows = listOf(
-                SpecialRelationEntity(id = 21, campaignKey = campaign, ownerId = pair.heroA.value, partnerId = pair.heroB.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1),
+            activeBondEpisodes = listOf(
+                SocialBondEntity(id = 21, campaignKey = campaign, heroAId = pair.heroA.value, heroBId = pair.heroB.value, bondType = BondType.SWORN_BOND, status = SocialBondStatus.ACTIVE, source = SocialBondSource.NATIVE, startedDay = 1),
             ),
             familyEvidence = evidence,
             pendingBondPairs = emptySet(),
             nextCommandId = { CommandId("rev-never") },
         )
         assertEquals(listOf(21L), staleDiff.endings.map { it.id })
-        assertEquals(SpecialRelationEndReason.REVOKED_KINSHIP, staleDiff.endings.single().endReason)
+        assertEquals(SocialBondEndReason.REVOKED_KINSHIP, staleDiff.endings.single().endReason)
         assertTrue(staleDiff.commands.isEmpty())
     }
 
@@ -365,11 +356,11 @@ class KinshipBondReconcilerTest {
             FamilyEvidenceEdgeEntity(campaignKey = campaign, ownerId = b.value, targetId = shared.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
         )
         val loverHeroes = listOf(
-            HeroSnapshot(a, "A", gender = HeroGender.MALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(b to setOf(BondType.LOVER)))),
-            HeroSnapshot(b, "B", gender = HeroGender.FEMALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(a to setOf(BondType.LOVER)))),
+            HeroSnapshot(a, "A", gender = HeroGender.MALE, nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(romance = mapOf(b to BondType.LOVER)))),
+            HeroSnapshot(b, "B", gender = HeroGender.FEMALE, nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(romance = mapOf(a to BondType.LOVER)))),
         )
-        val loverRel = mapOf(pair to Relationship(pair, specialRole = SpecialRelationType.LOVER, metrics = RelationMetrics(favor = 900)))
-        val loverRow = listOf(SpecialRelationEntity(id = 30, campaignKey = campaign, ownerId = a.value, partnerId = b.value, role = SpecialRelationType.LOVER, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1))
+        val loverRel = mapOf(pair to Relationship(pair, bond = BondType.LOVER, metrics = RelationMetrics(favor = 900)))
+        val loverRow = listOf(SocialBondEntity(id = 30, campaignKey = campaign, heroAId = a.value, heroBId = b.value, bondType = BondType.LOVER, status = SocialBondStatus.ACTIVE, source = SocialBondSource.NATIVE, startedDay = 1))
 
         // T15: shared deceased/off-roster child PRESENT -> LOVER preserved, SWORN_BOND still revoked.
         val withChild = PreparedFamilyEvidence.prepare(
@@ -383,13 +374,13 @@ class KinshipBondReconcilerTest {
         assertTrue(preservedLover.isEmpty)
 
         val swornHeroes = listOf(
-            HeroSnapshot(a, "A", gender = HeroGender.MALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(b to setOf(BondType.SWORN_BOND)))),
-            HeroSnapshot(b, "B", gender = HeroGender.FEMALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(a to setOf(BondType.SWORN_BOND)))),
+            HeroSnapshot(a, "A", gender = HeroGender.MALE, nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(b)))),
+            HeroSnapshot(b, "B", gender = HeroGender.FEMALE, nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(a)))),
         )
         val swornRevoked = KinshipBondReconciler.reconcile(
             player, 100, swornHeroes,
-            mapOf(pair to Relationship(pair, specialRole = SpecialRelationType.SWORN_BOND, metrics = RelationMetrics(favor = 900))),
-            listOf(SpecialRelationEntity(id = 31, campaignKey = campaign, ownerId = a.value, partnerId = b.value, role = SpecialRelationType.SWORN_BOND, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1)),
+            mapOf(pair to Relationship(pair, bond = BondType.SWORN_BOND, metrics = RelationMetrics(favor = 900))),
+            listOf(SocialBondEntity(id = 31, campaignKey = campaign, heroAId = a.value, heroBId = b.value, bondType = BondType.SWORN_BOND, status = SocialBondStatus.ACTIVE, source = SocialBondSource.NATIVE, startedDay = 1)),
             withChild, emptySet(),
             nextCommandId = { CommandId("c-sworn") },
         )
@@ -404,15 +395,15 @@ class KinshipBondReconcilerTest {
         val absentChild = PreparedFamilyEvidence.prepare(
             campaign, 100, baseSiblingEdges,
             coverage = listOf(
-                FamilyEvidenceCoverageEntity(campaignKey = campaign, ownerId = a.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN, status = FamilyCoverageStatus.EMPTY, observedDay = 100),
-                FamilyEvidenceCoverageEntity(campaignKey = campaign, ownerId = b.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN, status = FamilyCoverageStatus.EMPTY, observedDay = 100),
+                FamilyEvidenceCoverageEntity(campaignKey = campaign, ownerId = a.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN, status = EvidenceCoverageStatus.EMPTY, observedDay = 100),
+                FamilyEvidenceCoverageEntity(campaignKey = campaign, ownerId = b.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN, status = EvidenceCoverageStatus.EMPTY, observedDay = 100),
             ),
         )
         val sharedRoles = loverHeroes.map { h ->
             val other = if (h.heroId == a) b else a
-            h.copy(nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(other to setOf(BondType.LOVER, BondType.SWORN_BOND))))
+            h.copy(nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(other), romance = mapOf(other to BondType.LOVER))))
         }
-        val oath = loverRow.single().copy(id = 31, role = SpecialRelationType.SWORN_BOND)
+        val oath = loverRow.single().copy(id = 31, bondType = BondType.SWORN_BOND)
         for (rows in listOf(loverRow + oath, listOf(oath) + loverRow)) {
             val mixed = KinshipBondReconciler.reconcile(player, 100, sharedRoles, loverRel, rows, withChild,
                 emptySet(), nextCommandId = { CommandId("only-oath") })
@@ -422,7 +413,7 @@ class KinshipBondReconcilerTest {
             assertNull(cmd.restoredLevelAToB)
             assertTrue(mixed.updatedRelationships.isEmpty())
         }
-        val partial = listOf(swornHeroes.first().copy(nativeSocial = NativeSocialSnapshot(mutableBonds = emptyMap())),
+        val partial = listOf(swornHeroes.first().copy(nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()))),
             swornHeroes.last().copy(nativeSocial = null))
         assertTrue(KinshipBondReconciler.reconcile(player, 100, partial, emptyMap(), listOf(oath), withChild,
             emptySet(), nextCommandId = { error("incomplete absence") }).isEmpty)
@@ -430,7 +421,7 @@ class KinshipBondReconcilerTest {
             campaign, 100, baseSiblingEdges, coverage = listOf(a, b).map {
                 FamilyEvidenceCoverageEntity(campaignKey = campaign, ownerId = it.value,
                     source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN,
-                    status = FamilyCoverageStatus.EMPTY, observedDay = 1)
+                    status = EvidenceCoverageStatus.EMPTY, observedDay = 1)
             },
         )
         assertEquals("UNKNOWN", old.sharedChildStatus(a.value, b.value).name)
@@ -445,13 +436,13 @@ class KinshipBondReconcilerTest {
         assertEquals(BondType.LOVER, repairedLover.commands.single().relation)
 
         val spouseHeroes = listOf(
-            HeroSnapshot(a, "A", gender = HeroGender.MALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(b to setOf(BondType.SPOUSE)))),
-            HeroSnapshot(b, "B", gender = HeroGender.FEMALE, nativeSocial = NativeSocialSnapshot(mutableBonds = mapOf(a to setOf(BondType.SPOUSE)))),
+            HeroSnapshot(a, "A", gender = HeroGender.MALE, nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(spouse = setOf(b)))),
+            HeroSnapshot(b, "B", gender = HeroGender.FEMALE, nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(spouse = setOf(a)))),
         )
         val preservedSpouse = KinshipBondReconciler.reconcile(
             player, 100, spouseHeroes,
-            mapOf(pair to Relationship(pair, specialRole = SpecialRelationType.SPOUSE, metrics = RelationMetrics(favor = 900))),
-            listOf(SpecialRelationEntity(id = 32, campaignKey = campaign, ownerId = a.value, partnerId = b.value, role = SpecialRelationType.SPOUSE, status = SpecialRelationStatus.ACTIVE, source = SpecialRelationSource.NATIVE, startedDay = 1)),
+            mapOf(pair to Relationship(pair, bond = BondType.SPOUSE, metrics = RelationMetrics(favor = 900))),
+            listOf(SocialBondEntity(id = 32, campaignKey = campaign, heroAId = a.value, heroBId = b.value, bondType = BondType.SPOUSE, status = SocialBondStatus.ACTIVE, source = SocialBondSource.NATIVE, startedDay = 1)),
             absentChild, emptySet(),
             nextCommandId = { CommandId("c-never") },
         )

@@ -15,10 +15,10 @@ import io.github.hvtklab.heroai.contract.social.lookup.LookupSiblingCertainty
 import io.github.hvtklab.heroai.contract.social.lookup.SocialLookupDto
 import io.github.hvtklab.heroai.contract.social.lookup.SocialLookupRowDto
 import io.github.hvtklab.heroai.contract.social.lookup.SocialLookupScoreDto
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.DatedOrganizationAffiliation
@@ -36,10 +36,10 @@ import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceS
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
 import io.github.hvtklab.heroai.server.domain.social.model.ParentalRole
 import io.github.hvtklab.heroai.server.domain.social.model.SiblingCertainty
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import kotlin.math.abs
 
 internal data class HeroDirectoryEntry(
@@ -57,12 +57,33 @@ internal data class HeroDirectoryEntry(
  * instead of scanning whole-campaign pairs.
  */
 internal object SocialLookupProjector {
+    /** Projects directed `fromHeroId -> toHeroId` family facts using Lookup vocabulary (for Overview DTOs). */
+    fun projectFamilyFacts(
+        fromHeroId: String,
+        toHeroId: String,
+        preparedFamily: PreparedFamilyEvidence?,
+        familyCoverage: List<FamilyEvidenceCoverageEntity>,
+    ): List<LookupFactDto> {
+        if (preparedFamily == null || fromHeroId == toHeroId) return emptyList()
+        val explanation = preparedFamily.explain(fromHeroId, toHeroId)
+        val familyCoverageBySlot = hashMapOf<FamilyCoverageKey, FamilyCoverageStatus>()
+        for (cov in familyCoverage) {
+            familyCoverageBySlot[FamilyCoverageKey(cov.ownerId, cov.source, cov.slot)] = cov.status
+        }
+        return orderFacts(
+            buildFamilyFacts(
+                explanation = explanation,
+                familyCoverageBySlot = familyCoverageBySlot,
+            ).facts,
+        )
+    }
+
     fun project(
         selectedHeroId: String,
         viewerHeroId: String,
         directory: Map<String, HeroDirectoryEntry>,
         relationships: List<RelationshipEntity>,
-        specialRelations: List<SpecialRelationEntity>,
+        socialBonds: List<SocialBondEntity>,
         preparedFamily: PreparedFamilyEvidence?,
         familyCoverage: List<FamilyEvidenceCoverageEntity>,
         organizations: OrganizationAffiliationExplanation?,
@@ -77,19 +98,17 @@ internal object SocialLookupProjector {
             relationshipsByPartner[partnerId] = rel
         }
 
-        val activeBondsByPartner = linkedMapOf<String, MutableList<SpecialRelationType>>()
-        val legacyBloodByPartner = linkedMapOf<String, SpecialRelationType>()
-        for (row in specialRelations) {
-            if (row.ownerId != selectedHeroId) continue
-            if (row.role.isBloodRelative) {
-                // Blood kinship survives deceased status; active rows overwrite earlier ones.
-                if (row.status == SpecialRelationStatus.ACTIVE || row.partnerId !in legacyBloodByPartner) {
-                    legacyBloodByPartner[row.partnerId] = row.role
-                }
-            } else if (row.status == SpecialRelationStatus.ACTIVE) {
-                val list = activeBondsByPartner.getOrPut(row.partnerId) { mutableListOf() }
-                if (row.role !in list) list += row.role
+        // Only ACTIVE canonical episodes surface as confirmed bonds; UNVERIFIED never reports native confirmation.
+        val activeBondsByPartner = linkedMapOf<String, MutableList<BondType>>()
+        for (ep in socialBonds) {
+            if (ep.isReverted || ep.status != SocialBondStatus.ACTIVE) continue
+            val partnerId = when (selectedHeroId) {
+                ep.heroAId -> ep.heroBId
+                ep.heroBId -> ep.heroAId
+                else -> continue
             }
+            val list = activeBondsByPartner.getOrPut(partnerId) { mutableListOf() }
+            if (ep.bondType !in list) list += ep.bondType
         }
 
         // Index organization affiliations and latest coverage once.
@@ -163,7 +182,6 @@ internal object SocialLookupProjector {
         val candidates = linkedSetOf<String>()
         candidates += relationshipsByPartner.keys
         candidates += activeBondsByPartner.keys
-        candidates += legacyBloodByPartner.keys
         if (preparedFamily != null) {
             candidates += preparedFamily.graph.cleanNeighborhood(selectedHeroId, maxHops = 5)
         }
@@ -220,7 +238,7 @@ internal object SocialLookupProjector {
             if (CuratedGenealogyCatalogue.isPlaceholderId(partnerId)) continue
             val dirEntry = directory[partnerId]
             val rel = relationshipsByPartner[partnerId]
-            val hasStoredRecord = rel != null || partnerId in activeBondsByPartner || partnerId in legacyBloodByPartner
+            val hasStoredRecord = rel != null || partnerId in activeBondsByPartner
             if (dirEntry == null && !hasStoredRecord) {
                 // Unknown intermediary outside real world directory and stored records.
                 continue
@@ -230,10 +248,9 @@ internal object SocialLookupProjector {
             val detailsOnlyFacts = mutableListOf<LookupFactDto>()
             val filters = linkedSetOf<LookupFilter>()
 
-            // 1. Mutable bonds (preserving simultaneous bonds).
-            val bonds = linkedSetOf<SpecialRelationType>()
+            // 1. Active canonical social bonds.
+            val bonds = linkedSetOf<BondType>()
             bonds += activeBondsByPartner[partnerId].orEmpty()
-            rel?.specialRole?.takeIf { !it.isBloodRelative }?.let { bonds += it }
             for (bond in orderedBonds(bonds)) {
                 rowFacts += LookupFactDto(
                     category = LookupFactCategory.BOND,
@@ -243,14 +260,10 @@ internal object SocialLookupProjector {
                 filters += LookupFilter.BONDS
             }
 
-            // 2. Family kinship paths (via #66 + #68 curated verification, with F2 freshness & F4 sibling merge).
+            // 2. Family kinship paths (strictly from directed family evidence + verified curated packs; no legacy blood fallback).
             val familyExplanation = preparedFamily?.explain(selectedHeroId, partnerId)
             val familyOutcome = buildFamilyFacts(
-                selectedHeroId = selectedHeroId,
-                partnerId = partnerId,
-                preparedFamily = preparedFamily,
                 explanation = familyExplanation,
-                legacyBloodRole = resolveLegacyBloodRole(selectedHeroId, rel, legacyBloodByPartner[partnerId]),
                 familyCoverageBySlot = familyCoverageBySlot,
             )
             if (familyOutcome.facts.isNotEmpty()) {
@@ -270,17 +283,14 @@ internal object SocialLookupProjector {
                     RelationMetrics(entity.favor, entity.respect, entity.gratitude, entity.approval)
                 }
                 val stage = if (useBToA) entity.stageBToA else entity.stageAToB
-                val primarySpecialRole = bonds.firstOrNull()
-                    ?: resolveLegacyBloodRole(selectedHeroId, entity, legacyBloodByPartner[partnerId])
+                val primaryBond = orderedBonds(bonds).firstOrNull()
                 val capAtBestFriend = preparedFamily != null &&
-                    entity.specialRole == null &&
                     bonds.isEmpty() &&
-                    legacyBloodByPartner[partnerId] == null &&
                     preparedFamily.hasConfirmedKinship(entity.heroAId, entity.heroBId)
                 val level = FriendshipStages.levelForPoints(
                     points = metrics.total,
                     stage = stage,
-                    specialRole = primarySpecialRole,
+                    bond = primaryBond,
                     capAtBestFriend = capAtBestFriend,
                 )
                 SocialLookupScoreDto(
@@ -490,16 +500,12 @@ internal object SocialLookupProjector {
     }
 
     private fun buildFamilyFacts(
-        selectedHeroId: String,
-        partnerId: String,
-        preparedFamily: PreparedFamilyEvidence?,
         explanation: io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipExplanation?,
-        legacyBloodRole: SpecialRelationType?,
         familyCoverageBySlot: Map<FamilyCoverageKey, FamilyCoverageStatus>,
     ): FamilyFactsOutcome {
         if (explanation != null && explanation.supportedPaths.isNotEmpty()) {
             val evaluated = explanation.supportedPaths.map { path ->
-                evaluateFamilyPath(selectedHeroId, path, familyCoverageBySlot)
+                evaluateFamilyPath(explanation.heroAId, path, familyCoverageBySlot)
             }
             val (siblingPaths, otherPaths) = evaluated.partition {
                 it.code == LookupFactCode.SIBLING ||
@@ -510,7 +516,6 @@ internal object SocialLookupProjector {
             val result = mutableListOf<LookupFactDto>()
             var incomplete = false
 
-            // F4 + F4a + F2: Collapse all directed SIBLING paths for this pair into a single fact.
             if (siblingPaths.isNotEmpty()) {
                 val winningStatus = if (siblingPaths.any { it.status == LookupFactStatus.ACTIVE }) {
                     LookupFactStatus.ACTIVE
@@ -519,22 +524,8 @@ internal object SocialLookupProjector {
                 }
                 val winningPaths = siblingPaths.filter { it.status == winningStatus }
                 val explicitCodes = winningPaths.mapNotNullTo(linkedSetOf()) { it.explicitForwardSiblingCode }
-                val hadDirectSiblingEvidence = siblingPaths.any { it.hasAnyForwardSiblingEdge }
-                val liveSiblingSlotCoverage = familyCoverageBySlot[
-                    FamilyCoverageKey(
-                        selectedHeroId,
-                        FamilyEvidenceSource.LIVE,
-                        io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot.SIBLINGS,
-                    ),
-                ]
-                val allowLegacySiblingFallback = !hadDirectSiblingEvidence && liveSiblingSlotCoverage == null
                 val code = when {
                     explicitCodes.size == 1 -> explicitCodes.single()
-                    explicitCodes.size > 1 -> LookupFactCode.SIBLING
-                    winningStatus == LookupFactStatus.ACTIVE &&
-                        allowLegacySiblingFallback &&
-                        (legacyBloodRole == SpecialRelationType.BROTHER || legacyBloodRole == SpecialRelationType.SISTER) ->
-                        legacyBloodRole.toFactCode()
                     else -> LookupFactCode.SIBLING
                 }
                 val certainties = if (winningStatus == LookupFactStatus.ACTIVE) {
@@ -560,7 +551,6 @@ internal object SocialLookupProjector {
                 )
             }
 
-            // F2a: Group non-sibling paths AFTER computing fresh effective (code, lineage) and source.
             val groupedOther = otherPaths.groupBy { it.code to it.lineage }
             for ((codeAndLineage, group) in groupedOther) {
                 val winningStatus = if (group.any { it.status == LookupFactStatus.ACTIVE }) {
@@ -585,27 +575,6 @@ internal object SocialLookupProjector {
             }
 
             return FamilyFactsOutcome(result, incomplete)
-        }
-
-        // Never resurrect a quarantined claim from a legacy blood label.
-        if (explanation != null && explanation.quarantinedClaims.isNotEmpty()) {
-            return FamilyFactsOutcome(emptyList(), incomplete = false)
-        }
-        // Only fall back to legacy blood role when no family evidence edges exist for either hero.
-        val hasGraphEvidence = preparedFamily != null &&
-            (preparedFamily.graph.hasEvidenceForHero(selectedHeroId) || preparedFamily.graph.hasEvidenceForHero(partnerId))
-        if (!hasGraphEvidence && legacyBloodRole != null && legacyBloodRole.isBloodRelative) {
-            return FamilyFactsOutcome(
-                facts = listOf(
-                    LookupFactDto(
-                        category = LookupFactCategory.FAMILY,
-                        code = legacyBloodRole.toFactCode(),
-                        source = FamilyEvidenceSource.LIVE,
-                        status = LookupFactStatus.ACTIVE,
-                    ),
-                ),
-                incomplete = false,
-            )
         }
         return FamilyFactsOutcome(emptyList(), incomplete = false)
     }
@@ -758,18 +727,6 @@ internal object SocialLookupProjector {
         )
     }
 
-    private fun resolveLegacyBloodRole(
-        selectedHeroId: String,
-        relationship: RelationshipEntity?,
-        directedBloodRole: SpecialRelationType?,
-    ): SpecialRelationType? {
-        if (directedBloodRole != null && directedBloodRole.isBloodRelative) return directedBloodRole
-        val relRole = relationship?.specialRole ?: return null
-        if (!relRole.isBloodRelative) return null
-        // Canonical blood label on RelationshipEntity describes B from A; never mirror onto A.
-        return if (relationship.heroBId == selectedHeroId) null else relRole
-    }
-
     private fun buildHouseholdFact(
         selectedHeroId: String,
         partnerId: String,
@@ -897,27 +854,21 @@ internal object SocialLookupProjector {
         FamilyEvidenceSource.CURATED_HISTORICAL -> 2
     }
 
-    private fun orderedBonds(bonds: Set<SpecialRelationType>): List<SpecialRelationType> =
+    private fun orderedBonds(bonds: Set<BondType>): List<BondType> =
         bonds.sortedBy {
             when (it) {
-                SpecialRelationType.SPOUSE -> 0
-                SpecialRelationType.LOVER -> 1
-                SpecialRelationType.BELOVED -> 2
-                SpecialRelationType.SWORN_BOND -> 3
-                else -> 4
+                BondType.SPOUSE -> 0
+                BondType.LOVER -> 1
+                BondType.BELOVED -> 2
+                BondType.SWORN_BOND -> 3
             }
         }
 
-    private fun SpecialRelationType.toFactCode(): LookupFactCode = when (this) {
-        SpecialRelationType.SPOUSE -> LookupFactCode.SPOUSE
-        SpecialRelationType.LOVER -> LookupFactCode.LOVER
-        SpecialRelationType.BELOVED -> LookupFactCode.BELOVED
-        SpecialRelationType.SWORN_BOND -> LookupFactCode.SWORN_BOND
-        SpecialRelationType.FATHER -> LookupFactCode.FATHER
-        SpecialRelationType.MOTHER -> LookupFactCode.MOTHER
-        SpecialRelationType.CHILD -> LookupFactCode.CHILD
-        SpecialRelationType.BROTHER -> LookupFactCode.BROTHER
-        SpecialRelationType.SISTER -> LookupFactCode.SISTER
+    private fun BondType.toFactCode(): LookupFactCode = when (this) {
+        BondType.SPOUSE -> LookupFactCode.SPOUSE
+        BondType.LOVER -> LookupFactCode.LOVER
+        BondType.BELOVED -> LookupFactCode.BELOVED
+        BondType.SWORN_BOND -> LookupFactCode.SWORN_BOND
     }
 
     private fun RelationLevel.isHostile(): Boolean = when (this) {

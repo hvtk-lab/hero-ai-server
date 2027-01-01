@@ -19,8 +19,9 @@ import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingCommandDao
+import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
-import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
+import io.github.hvtklab.heroai.server.infra.database.dao.SocialBondDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.logging.DiagLog
@@ -50,7 +51,8 @@ class SessionService(
     private val serverVersion: String = BUILD_VERSION,
     private val pendingChoiceDao: PendingChoiceDao? = null,
     private val bridgeSessionDao: BridgeSessionDao? = null,
-    private val specialRelationDao: SpecialRelationDao? = null,
+    private val bondEvidenceDao: BondEvidenceDao? = null,
+    private val socialBondDao: SocialBondDao? = null,
     private val nativeOutgoingBaselineDao: NativeOutgoingBaselineDao? = null,
     private val familyEvidenceDao: FamilyEvidenceDao? = null,
     private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
@@ -163,8 +165,9 @@ class SessionService(
                 )
                 pendingCommandDao.reopenAppliedAfter(key.value, incomingDay)
                 pendingChoiceDao?.reopenResolvedAfter(key.value, incomingDay)
-                specialRelationDao?.markRevertedAfter(key.value, incomingDay)
-                specialRelationDao?.reopenEndedAfter(key.value, incomingDay)
+                bondEvidenceDao?.markRevertedAfter(key.value, incomingDay)
+                socialBondDao?.markRevertedAfter(key.value, incomingDay)
+                socialBondDao?.reopenEndedAfter(key.value, incomingDay)
                 familyEvidenceDao?.markRevertedAfter(key.value, incomingDay)
                 organizationEvidenceDao?.markRevertedAfter(key.value, incomingDay)
                 heroDirectoryDao?.markRevertedAfter(key.value, incomingDay)

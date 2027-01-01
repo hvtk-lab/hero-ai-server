@@ -2,20 +2,21 @@ package io.github.hvtklab.heroai.server.infra.database
 
 import androidx.room3.ColumnTypeConverter
 import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
-import io.github.hvtklab.heroai.server.domain.social.model.FamilyCoverageStatus
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSource
-import io.github.hvtklab.heroai.server.domain.social.model.OrganizationCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSource
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 
 internal class RelationTypeConverters {
     @ColumnTypeConverter
@@ -25,28 +26,46 @@ internal class RelationTypeConverters {
     fun toRelationStage(raw: String): RelationStage = RelationStage.valueOf(raw)
 
     @ColumnTypeConverter
-    fun fromSpecialRelationType(value: SpecialRelationType): String = value.name
+    fun fromBondType(value: BondType): String = value.name
 
     @ColumnTypeConverter
-    fun toSpecialRelationType(raw: String): SpecialRelationType = SpecialRelationType.valueOf(raw)
+    fun toBondType(raw: String): BondType = BondType.valueOf(raw)
 
     @ColumnTypeConverter
-    fun fromSpecialRelationStatus(value: SpecialRelationStatus): String = value.name
+    fun fromBondEvidenceSource(value: BondEvidenceSource): String = value.name
 
     @ColumnTypeConverter
-    fun toSpecialRelationStatus(raw: String): SpecialRelationStatus = SpecialRelationStatus.valueOf(raw)
+    fun toBondEvidenceSource(raw: String): BondEvidenceSource = BondEvidenceSource.valueOf(raw)
 
     @ColumnTypeConverter
-    fun fromSpecialRelationEndReason(value: SpecialRelationEndReason): String = value.name
+    fun fromBondEvidenceSlot(value: BondEvidenceSlot): String = value.name
 
     @ColumnTypeConverter
-    fun toSpecialRelationEndReason(raw: String): SpecialRelationEndReason = SpecialRelationEndReason.valueOf(raw)
+    fun toBondEvidenceSlot(raw: String): BondEvidenceSlot = BondEvidenceSlot.valueOf(raw)
 
     @ColumnTypeConverter
-    fun fromSpecialRelationSource(value: SpecialRelationSource): String = value.name
+    fun fromSocialBondStatus(value: SocialBondStatus): String = value.name
 
     @ColumnTypeConverter
-    fun toSpecialRelationSource(raw: String): SpecialRelationSource = SpecialRelationSource.valueOf(raw)
+    fun toSocialBondStatus(raw: String): SocialBondStatus = SocialBondStatus.valueOf(raw)
+
+    @ColumnTypeConverter
+    fun fromSocialBondSource(value: SocialBondSource): String = value.name
+
+    @ColumnTypeConverter
+    fun toSocialBondSource(raw: String): SocialBondSource = SocialBondSource.valueOf(raw)
+
+    @ColumnTypeConverter
+    fun fromSocialBondEndReason(value: SocialBondEndReason): String = value.name
+
+    @ColumnTypeConverter
+    fun toSocialBondEndReason(raw: String): SocialBondEndReason = SocialBondEndReason.valueOf(raw)
+
+    @ColumnTypeConverter
+    fun fromEvidenceCoverageStatus(value: EvidenceCoverageStatus): String = value.name
+
+    @ColumnTypeConverter
+    fun toEvidenceCoverageStatus(raw: String): EvidenceCoverageStatus = EvidenceCoverageStatus.valueOf(raw)
 
     @ColumnTypeConverter
     fun fromFamilyEvidenceSource(value: FamilyEvidenceSource): String = value.name
@@ -59,12 +78,6 @@ internal class RelationTypeConverters {
 
     @ColumnTypeConverter
     fun toFamilyEvidenceSlot(raw: String): FamilyEvidenceSlot = FamilyEvidenceSlot.valueOf(raw)
-
-    @ColumnTypeConverter
-    fun fromFamilyCoverageStatus(value: FamilyCoverageStatus): String = value.name
-
-    @ColumnTypeConverter
-    fun toFamilyCoverageStatus(raw: String): FamilyCoverageStatus = FamilyCoverageStatus.valueOf(raw)
 
     @ColumnTypeConverter
     fun fromFamilyEdgeRole(value: FamilyEdgeRole): String = value.name
@@ -89,12 +102,6 @@ internal class RelationTypeConverters {
 
     @ColumnTypeConverter
     fun toOrganizationEvidenceSlot(raw: String): OrganizationEvidenceSlot = OrganizationEvidenceSlot.valueOf(raw)
-
-    @ColumnTypeConverter
-    fun fromOrganizationCoverageStatus(value: OrganizationCoverageStatus): String = value.name
-
-    @ColumnTypeConverter
-    fun toOrganizationCoverageStatus(raw: String): OrganizationCoverageStatus = OrganizationCoverageStatus.valueOf(raw)
 
     @ColumnTypeConverter
     fun fromOrganizationEdgeRole(value: OrganizationEdgeRole): String = value.name

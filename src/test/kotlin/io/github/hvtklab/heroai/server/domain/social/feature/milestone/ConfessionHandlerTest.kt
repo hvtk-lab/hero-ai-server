@@ -10,7 +10,6 @@ import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -70,7 +69,7 @@ class ConfessionHandlerTest {
         )
 
         val updated = result.updatedRelationships.single()
-        assertEquals(SpecialRelationType.BELOVED, updated.specialRole)
+        assertEquals(BondType.BELOVED, updated.bond)
         val setCmd = result.commands.filterIsInstance<SetRelationCommand>().single()
         assertEquals(BondType.BELOVED, setCmd.relation)
     }
@@ -238,14 +237,14 @@ class ConfessionHandlerTest {
         assertTrue(runWith(passingRandom, points = 600, targetCompat = 15).commands.isEmpty())
         assertTrue(runWith(passingRandom, points = 599, targetCompat = 22).commands.isEmpty())
         assertEquals(
-            SpecialRelationType.BELOVED,
-            runWith(passingRandom, points = 900, targetCompat = 16).updatedRelationships.single().specialRole,
+            BondType.BELOVED,
+            runWith(passingRandom, points = 900, targetCompat = 16).updatedRelationships.single().bond,
         )
 
         val missed = runWith(failingRandom, points = 900, targetCompat = 16)
         assertTrue(missed.commands.isEmpty())
         val updated = missed.updatedRelationships.single()
-        assertEquals(null, updated.specialRole)
+        assertEquals(null, updated.bond)
         assertEquals(date.inWholeMonths + BondRules.REJECTION_COOLDOWN_MONTHS, updated.cooldownUntilMonthIndex)
     }
 }

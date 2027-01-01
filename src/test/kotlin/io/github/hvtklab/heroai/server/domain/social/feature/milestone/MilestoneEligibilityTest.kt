@@ -6,10 +6,11 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
@@ -125,9 +126,8 @@ class MilestoneEligibilityTest {
             stats = HeroStats(valor = 90),
             traits = listOf("LikeWine"),
             nativeSocial = NativeSocialSnapshot(
-                specialRelations = mapOf(
-                    HeroId("native_1") to SpecialRelationType.SWORN_BOND,
-                    HeroId("native_2") to SpecialRelationType.SWORN_BOND,
+                bonds = NativeBondSnapshot(
+                    sworn = setOf(HeroId("native_1"), HeroId("native_2")),
                 ),
             ),
         )
@@ -147,7 +147,7 @@ class MilestoneEligibilityTest {
             existingRelationships = mapOf(
                 organicPair to Relationship(
                     pair = organicPair,
-                    specialRole = SpecialRelationType.SWORN_BOND,
+                    bond = BondType.SWORN_BOND,
                     metrics = RelationMetrics(favor = 1200),
                 ),
                 candPair to Relationship(
@@ -213,7 +213,7 @@ class MilestoneEligibilityTest {
             age = 26,
             stats = HeroStats(valor = 90),
             traits = listOf("LikeWine"),
-            nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("hero_other_sworn") to SpecialRelationType.SWORN_BOND)),
+            nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(HeroId("hero_other_sworn")))),
             nativePlayerMetrics = RelationMetrics(favor = 1300),
         )
 
@@ -227,7 +227,7 @@ class MilestoneEligibilityTest {
         )
 
         val synced = result.updatedRelationships.first { it.pair == HeroPair.of(player.heroId, existingSwornNpc.heroId) }
-        assertEquals(SpecialRelationType.SWORN_BOND, synced.specialRole)
+        assertEquals(BondType.SWORN_BOND, synced.bond)
         val prompts = result.commands.filterIsInstance<PromptPlayerChoiceCommand>()
         assertEquals(1, prompts.size)
         assertTrue(prompts.single().description.fallbackText?.contains("Candidate") == true)
@@ -268,7 +268,7 @@ class MilestoneEligibilityTest {
             traits = listOf("LikeWine"),
             nativePlayerMetrics = RelationMetrics(favor = 950),
             nativeSocial = NativeSocialSnapshot(
-                specialRelations = mapOf(deadSunJian to SpecialRelationType.SPOUSE),
+                bonds = NativeBondSnapshot(spouse = setOf(deadSunJian)),
             ),
         )
         val marriedLady = HeroSnapshot(
@@ -281,7 +281,7 @@ class MilestoneEligibilityTest {
             traits = listOf("LikeWine"),
             nativePlayerMetrics = RelationMetrics(favor = 950),
             nativeSocial = NativeSocialSnapshot(
-                specialRelations = mapOf(livingSpouse.heroId to SpecialRelationType.SPOUSE),
+                bonds = NativeBondSnapshot(spouse = setOf(livingSpouse.heroId)),
             ),
         )
 
@@ -293,7 +293,7 @@ class MilestoneEligibilityTest {
             existingRelationships = mapOf(
                 HeroPair.of(deadSunJian, widowedWuGuotai.heroId) to Relationship(
                     pair = HeroPair.of(deadSunJian, widowedWuGuotai.heroId),
-                    specialRole = SpecialRelationType.SPOUSE,
+                    bond = BondType.SPOUSE,
                     metrics = RelationMetrics(favor = 1100),
                 ),
                 HeroPair.of(player.heroId, widowedWuGuotai.heroId) to Relationship(

@@ -6,6 +6,7 @@ import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
@@ -78,7 +79,8 @@ class NativeSocialAuditTest {
         val input = tick.copy(
             heroes = listOf(
                 tick.heroes.first().copy(nativeSocial = NativeSocialSnapshot(
-                    outgoingLevels = emptyMap(), specialRelations = emptyMap(),
+                    outgoingLevels = emptyMap(),
+                    bonds = NativeBondSnapshot(sworn = emptySet(), romance = emptyMap(), spouse = emptySet()),
                 )),
                 tick.heroes.last().copy(nativeSocial = observed),
             ),
@@ -92,7 +94,7 @@ class NativeSocialAuditTest {
             "playerObservations=1", "totalVsSumDifferences=1",
             "levelMaps=2", "emptyLevelMaps=1", "oneWayLevels=1", "unknownLevels=3",
             "unknownPlayerLevelCodes=[0:1]", "unknownOutgoingLevelCodes=[-5:1,0:1]",
-            "unknownStageCodes=[31:1]", "unknownStages=1", "specialMaps=1", "emptySpecialMaps=1", "referencedNames=1",
+            "unknownStageCodes=[31:1]", "unknownStages=1", "bondSnapshots=1", "emptyBondSnapshots=1", "referencedNames=1",
         )) assertTrue(field in line.split(' '), line)
     }
 }

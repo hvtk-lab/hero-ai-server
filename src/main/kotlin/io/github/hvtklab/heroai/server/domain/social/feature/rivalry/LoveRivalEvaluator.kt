@@ -5,7 +5,6 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationPath
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.i18n.HeroParam
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.i18n.TextParam
@@ -251,12 +250,9 @@ internal object LoveRivalEvaluator {
         }
         val nativeTotal = target.nativeSocial?.playerRelationship?.total ?: target.nativePlayerMetrics.total
         if (nativeTotal >= BondRules.CONFESSION_MIN_POINTS) return true
-        val nativeSpecial = target.nativeSocial?.specialRelations?.get(playerHero.heroId)
+        val nativeRomance = target.nativeSocial?.bonds?.romance?.containsKey(playerHero.heroId) == true
         val nativeStage = target.nativeSocial?.playerRelationship?.stage?.stage
-        if (nativeSpecial == SpecialRelationType.BELOVED ||
-            nativeSpecial == SpecialRelationType.LOVER ||
-            nativeStage?.path == RelationPath.ROMANCE
-        ) {
+        if (nativeRomance || nativeStage?.path == RelationPath.ROMANCE) {
             return true
         }
         val pair = HeroPair.of(playerHero.heroId, target.heroId)

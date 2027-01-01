@@ -6,11 +6,12 @@ import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ProvinceId
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.hero.HeroStats
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
@@ -19,14 +20,17 @@ import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompat
 import io.github.hvtklab.heroai.server.domain.social.compatibility.PairCompatibility
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.SocialInteractionResolver
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.domain.social.settings.ConflictLevel
+import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.NativeOutgoingBaselineEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -55,7 +59,7 @@ class NativeOutgoingReconcilerTest {
                 name = "Sun Ce",
                 nativeSocial = NativeSocialSnapshot(
                     outgoingLevels = mapOf(huangZu to NativeRelationLevel(RelationLevel.BLOOD_FEUD)),
-                    specialRelations = emptyMap(),
+                    bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()),
                 ),
             ),
             HeroSnapshot(
@@ -63,16 +67,16 @@ class NativeOutgoingReconcilerTest {
                 name = "Huang Zu",
                 nativeSocial = NativeSocialSnapshot(
                     outgoingLevels = emptyMap(),
-                    specialRelations = emptyMap(),
+                    bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()),
                 ),
             ),
-            // 2.2E: Yuan Shao & Yuan Shu are blood brothers AND mutually Antagonistic (-3).
+            // 2.2E: Yuan Shao & Yuan Shu are mutually Antagonistic (-3); kinship lives outside bonds.
             HeroSnapshot(
                 heroId = yuanShao,
                 name = "Yuan Shao",
                 nativeSocial = NativeSocialSnapshot(
                     outgoingLevels = mapOf(yuanShu to NativeRelationLevel(RelationLevel.ANTAGONISTIC)),
-                    specialRelations = mapOf(yuanShu to SpecialRelationType.BROTHER),
+                    bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()),
                 ),
             ),
             HeroSnapshot(
@@ -80,7 +84,7 @@ class NativeOutgoingReconcilerTest {
                 name = "Yuan Shu",
                 nativeSocial = NativeSocialSnapshot(
                     outgoingLevels = mapOf(yuanShao to NativeRelationLevel(RelationLevel.ANTAGONISTIC)),
-                    specialRelations = mapOf(yuanShao to SpecialRelationType.BROTHER),
+                    bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()),
                 ),
             ),
             // 2.2A: Established real native SWORN_BOND is preserved even if outgoingLevels had a stale negative entry.
@@ -89,7 +93,7 @@ class NativeOutgoingReconcilerTest {
                 name = "Liu Bei",
                 nativeSocial = NativeSocialSnapshot(
                     outgoingLevels = mapOf(guanYu to NativeRelationLevel(RelationLevel.GRUDGE)),
-                    specialRelations = mapOf(guanYu to SpecialRelationType.SWORN_BOND),
+                    bonds = NativeBondSnapshot(sworn = setOf(guanYu)),
                 ),
             ),
             HeroSnapshot(
@@ -97,30 +101,29 @@ class NativeOutgoingReconcilerTest {
                 name = "Guan Yu",
                 nativeSocial = NativeSocialSnapshot(
                     outgoingLevels = emptyMap(),
-                    specialRelations = mapOf(liuBei to SpecialRelationType.SWORN_BOND),
+                    bonds = NativeBondSnapshot(sworn = setOf(liuBei)),
                 ),
             ),
         )
 
         val existing = mapOf(
-            // Legacy v1.2.1 ghost SWORN_BOND + positive score on a Blood Feud pair (2.2B + 2.2C).
+            // Legacy ghost SWORN_BOND + positive score on a Blood Feud pair (2.2B + 2.2C).
             pairBloodFeud to Relationship(
                 pair = pairBloodFeud,
-                specialRole = SpecialRelationType.SWORN_BOND,
+                bond = BondType.SWORN_BOND,
                 aToB = DirectionalStance(RelationMetrics(favor = 240), RelationStage.BROTHER),
                 bToA = DirectionalStance(RelationMetrics(favor = 240), RelationStage.BROTHER),
             ),
-            // Legacy v1.2.1 positive score on blood-relative rivals (2.2E).
+            // Legacy positive score on blood-relative rivals (2.2E).
             pairKinshipFeud to Relationship(
                 pair = pairKinshipFeud,
-                specialRole = SpecialRelationType.BROTHER,
                 aToB = DirectionalStance(RelationMetrics(favor = 120), RelationStage.SAME_BLOOD),
                 bToA = DirectionalStance(RelationMetrics(favor = 120), RelationStage.SAME_BLOOD),
             ),
             // Real native SWORN_BOND (2.2A).
             pairRealNativeSpouse to Relationship(
                 pair = pairRealNativeSpouse,
-                specialRole = SpecialRelationType.SWORN_BOND,
+                bond = BondType.SWORN_BOND,
                 aToB = DirectionalStance(RelationMetrics(favor = 1200), RelationStage.BROTHER),
                 bToA = DirectionalStance(RelationMetrics(favor = 1200), RelationStage.BROTHER),
             ),
@@ -138,14 +141,14 @@ class NativeOutgoingReconcilerTest {
 
         val byPair = diff.updatedRelationships.associateBy { it.pair }
         val fixedBloodFeud = requireNotNull(byPair[pairBloodFeud])
-        assertNull(fixedBloodFeud.specialRole, "2.2B must revoke ghost bond absent from complete native map")
+        assertNull(fixedBloodFeud.bond, "2.2B must revoke ghost bond absent from complete native bonds")
         assertEquals(RelationLevel.BLOOD_FEUD, fixedBloodFeud.stanceOf(sunCe).level)
         assertEquals(240, fixedBloodFeud.stanceOf(huangZu).metrics.favor, "Untouched reverse direction stays independent")
         assertEquals(1, diff.revokedGhostBonds)
 
         val fixedKinship = requireNotNull(byPair[pairKinshipFeud])
-        assertEquals(SpecialRelationType.BROTHER, fixedKinship.specialRole, "2.2E preserves blood role")
-        assertEquals(RelationStage.SAME_BLOOD, fixedKinship.stanceOf(yuanShao).stage)
+        assertNull(fixedKinship.bond)
+        assertEquals(RelationStage.NONE, fixedKinship.stanceOf(yuanShao).stage)
         assertEquals(RelationLevel.ANTAGONISTIC, fixedKinship.stanceOf(yuanShao).level)
         assertEquals(RelationLevel.ANTAGONISTIC, fixedKinship.stanceOf(yuanShu).level)
 
@@ -164,7 +167,7 @@ class NativeOutgoingReconcilerTest {
                 cityId = CityId("C1"),
                 nativeSocial = NativeSocialSnapshot(
                     outgoingLevels = mapOf(huangZu to NativeRelationLevel(RelationLevel.BLOOD_FEUD)),
-                    specialRelations = emptyMap(),
+                    bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()),
                 ),
             ),
             HeroSnapshot(
@@ -173,7 +176,7 @@ class NativeOutgoingReconcilerTest {
                 cityId = CityId("C1"),
                 nativeSocial = NativeSocialSnapshot(
                     outgoingLevels = mapOf(sunCe to NativeRelationLevel(RelationLevel.FRIEND)),
-                    specialRelations = emptyMap(),
+                    bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()),
                 ),
             ),
         )
@@ -232,39 +235,42 @@ class NativeOutgoingReconcilerTest {
                 heroId = spouseId,
                 name = "Lady Wu",
                 nativeSocial = NativeSocialSnapshot(
-                    specialRelations = mapOf(
-                        prisonerId to SpecialRelationType.SPOUSE,
-                        deadId to SpecialRelationType.SPOUSE,
-                    ),
+                    bonds = NativeBondSnapshot(spouse = setOf(prisonerId, deadId)),
                 ),
             ),
         )
         val existingRows = listOf(
-            SpecialRelationEntity(
+            SocialBondEntity(
                 id = 1L,
                 campaignKey = "camp",
-                ownerId = spouseId.value,
-                partnerId = prisonerId.value,
-                role = SpecialRelationType.SPOUSE,
-                status = SpecialRelationStatus.ACTIVE,
-                source = SpecialRelationSource.NATIVE,
+                heroAId = spouseId.value,
+                heroBId = prisonerId.value,
+                bondType = BondType.SPOUSE,
+                status = SocialBondStatus.ACTIVE,
+                source = SocialBondSource.NATIVE,
                 startedDay = 72000,
             ),
         )
+        val activeEdges = listOf(
+            BondEvidenceEdgeEntity(campaignKey = "camp", ownerId = spouseId.value, targetId = prisonerId.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondType.SPOUSE, observedDay = 72700),
+            BondEvidenceEdgeEntity(campaignKey = "camp", ownerId = spouseId.value, targetId = deadId.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondType.SPOUSE, observedDay = 72700),
+        )
 
-        val diff = SpecialRelationReconciler.reconcile(
+        val diff = SocialBondReconciler.reconcile(
             campaignKey = "camp",
             playerHeroId = player,
             gameDay = 72700,
             heroes = heroes,
-            existingRows = existingRows,
+            existingEpisodes = existingRows,
+            activeBondEdges = activeEdges,
+            latestBondCoverage = emptyList(),
             deceasedHeroIds = setOf(deadId),
         )
 
         assertTrue(diff.endings.none { it.id == 1L }, "Living prisoner absent from heroes must NOT be marked PARTNER_DIED")
-        val deadInsert = diff.inserts.single { it.partnerId == deadId.value }
-        assertEquals(SpecialRelationStatus.ENDED, deadInsert.status)
-        assertEquals(SpecialRelationEndReason.PARTNER_DIED, deadInsert.endReason)
+        val deadInsert = diff.inserts.single { it.heroAId == spouseId.value && it.heroBId == deadId.value }
+        assertEquals(SocialBondStatus.ENDED, deadInsert.status)
+        assertEquals(SocialBondEndReason.PARTNER_DIED, deadInsert.endReason)
     }
 
     @Test

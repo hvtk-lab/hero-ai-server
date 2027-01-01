@@ -2,9 +2,9 @@ package io.github.hvtklab.heroai.server.domain.social.feature.interaction
 
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.common.random.RandomSampling
@@ -157,7 +157,7 @@ class DailySocialProcessor(
 
             val pair = HeroPair.of(heroA.heroId, heroB.heroId)
             val relationship = existingRelationships[pair]
-            val specialRole = relationship?.specialRole
+            val bond = relationship?.bond
             val aStance = relationship?.stanceOf(heroA.heroId)
             val bStance = relationship?.stanceOf(heroB.heroId)
             val compatibility = PairCompatibility(
@@ -166,7 +166,7 @@ class DailySocialProcessor(
             )
             val rawPoints = maxOf(aStance?.total ?: 0, 0)
             val effectivePoints = if (
-                (specialRole == SpecialRelationType.SPOUSE || specialRole == SpecialRelationType.SWORN_BOND) &&
+                (bond == BondType.SPOUSE || bond == BondType.SWORN_BOND) &&
                 rawPoints > BOND_SATURATION_POINTS
             ) {
                 BOND_SATURATION_POINTS
@@ -180,7 +180,7 @@ class DailySocialProcessor(
             var weight = computeCandidateWeight(
                 points = effectivePoints,
                 totalCompat = compatibility.total,
-                isCourting = specialRole == SpecialRelationType.BELOVED || specialRole == SpecialRelationType.LOVER,
+                isCourting = bond == BondType.BELOVED || bond == BondType.LOVER,
                 sameCity = sameCity,
                 sameFaction = sameFaction,
             )
@@ -205,13 +205,13 @@ class DailySocialProcessor(
                 weight *= RECENCY_DAMPING_MULTIPLIER
             }
 
-            // Same-city family / sworn / spouse gathering boost.
-            if (sameCity && specialRole != null) {
+            // Same-city sworn / spouse / romantic gathering boost.
+            if (sameCity && bond != null) {
                 weight *= SAME_CITY_BOND_MULTIPLIER
             }
 
-            // Cross-faction penalty unless already close friends or sharing a special bond.
-            if (crossFaction && specialRole == null && aTier < RelationLevel.GOOD_FRIEND.tier) {
+            // Cross-faction penalty unless already close friends or sharing a bond.
+            if (crossFaction && bond == null && aTier < RelationLevel.GOOD_FRIEND.tier) {
                 weight *= CROSS_FACTION_WEIGHT_MULTIPLIER
             }
 

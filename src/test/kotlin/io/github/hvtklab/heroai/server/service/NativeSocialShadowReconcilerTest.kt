@@ -4,11 +4,12 @@ import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerMetrics
 import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelationship
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
@@ -32,16 +33,17 @@ class NativeSocialShadowReconcilerTest {
         val tick = DayTickEvent(
             date = date,
             heroes = listOf(
-                HeroSnapshot(player, "Lu Su", nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap())),
-                HeroSnapshot(wuGuotai, "Wu Guotai", nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap())),
-                HeroSnapshot(wuYi, "Wu Yi", nativeSocial = NativeSocialSnapshot(specialRelations = null)),
-                HeroSnapshot(zhouYu, "Zhou Yu", nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap())),
+                HeroSnapshot(player, "Lu Su", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()))),
+                HeroSnapshot(wuGuotai, "Wu Guotai", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()))),
+                HeroSnapshot(wuYi, "Wu Yi", nativeSocial = NativeSocialSnapshot(bonds = null)),
+                HeroSnapshot(zhouYu, "Zhou Yu", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()))),
             ),
+            deceasedHeroIds = setOf(sunJianDead),
         )
         val existing = mapOf(
-            HeroPair.of(sunJianDead, wuGuotai) to Relationship(HeroPair.of(sunJianDead, wuGuotai), specialRole = SpecialRelationType.SPOUSE),
-            HeroPair.of(sunJianDead, wuYi) to Relationship(HeroPair.of(sunJianDead, wuYi), specialRole = SpecialRelationType.SPOUSE),
-            HeroPair.of(player, zhouYu) to Relationship(HeroPair.of(player, zhouYu), specialRole = SpecialRelationType.SWORN_BOND),
+            HeroPair.of(sunJianDead, wuGuotai) to Relationship(HeroPair.of(sunJianDead, wuGuotai), bond = BondType.SPOUSE),
+            HeroPair.of(sunJianDead, wuYi) to Relationship(HeroPair.of(sunJianDead, wuYi), bond = BondType.SPOUSE),
+            HeroPair.of(player, zhouYu) to Relationship(HeroPair.of(player, zhouYu), bond = BondType.SWORN_BOND),
         )
         val lines = mutableListOf<String>()
         tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = true) { lines.add(it) }
@@ -63,22 +65,27 @@ class NativeSocialShadowReconcilerTest {
         val tick = DayTickEvent(
             date = date,
             heroes = listOf(
-                HeroSnapshot(player, "Lu Su", nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap())),
+                HeroSnapshot(player, "Lu Su", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()))),
                 HeroSnapshot(
                     wuGuotai,
                     "Wu Guotai",
-                    nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(sunJianDead to SpecialRelationType.SPOUSE)),
+                    nativeSocial = NativeSocialSnapshot(
+                        bonds = NativeBondSnapshot(spouse = setOf(sunJianDead)),
+                    ),
                 ),
                 HeroSnapshot(
                     wuYi,
                     "Wu Yi",
-                    nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(sunJianDead to SpecialRelationType.SPOUSE)),
+                    nativeSocial = NativeSocialSnapshot(
+                        bonds = NativeBondSnapshot(spouse = setOf(sunJianDead)),
+                    ),
                 ),
             ),
+            deceasedHeroIds = setOf(sunJianDead),
         )
         val existing = mapOf(
-            HeroPair.of(sunJianDead, wuGuotai) to Relationship(HeroPair.of(sunJianDead, wuGuotai), specialRole = SpecialRelationType.SPOUSE),
-            HeroPair.of(sunJianDead, wuYi) to Relationship(HeroPair.of(sunJianDead, wuYi), specialRole = SpecialRelationType.SPOUSE),
+            HeroPair.of(sunJianDead, wuGuotai) to Relationship(HeroPair.of(sunJianDead, wuGuotai), bond = BondType.SPOUSE),
+            HeroPair.of(sunJianDead, wuYi) to Relationship(HeroPair.of(sunJianDead, wuYi), bond = BondType.SPOUSE),
         )
         val lines = mutableListOf<String>()
         tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = true) { lines.add(it) }
@@ -95,12 +102,12 @@ class NativeSocialShadowReconcilerTest {
         val tick = DayTickEvent(
             date = date,
             heroes = listOf(
-                HeroSnapshot(player, "Lu Su", nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap())),
+                HeroSnapshot(player, "Lu Su", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()))),
                 HeroSnapshot(
                     wuGuotai,
                     "Wu Guotai",
                     nativeSocial = NativeSocialSnapshot(
-                        specialRelations = mapOf(zhouYu to SpecialRelationType.SPOUSE),
+                        bonds = NativeBondSnapshot(spouse = setOf(zhouYu)),
                         playerRelationship = NativePlayerRelationship(
                             stage = NativeRelationStage(RelationStage.BEST_BROTHER),
                             level = NativeRelationLevel(RelationLevel.LIFEBOUND),
@@ -114,7 +121,7 @@ class NativeSocialShadowReconcilerTest {
                     zhouYu,
                     "Zhou Yu",
                     nativeSocial = NativeSocialSnapshot(
-                        specialRelations = mapOf(wuGuotai to SpecialRelationType.SPOUSE),
+                        bonds = NativeBondSnapshot(spouse = setOf(wuGuotai)),
                         playerRelationship = NativePlayerRelationship(
                             stage = NativeRelationStage(RelationStage.FRIEND),
                             level = NativeRelationLevel(RelationLevel.FRIEND),
@@ -128,7 +135,7 @@ class NativeSocialShadowReconcilerTest {
                     wuYi,
                     "Wu Yi",
                     nativeSocial = NativeSocialSnapshot(
-                        specialRelations = mapOf(player to SpecialRelationType.LOVER),
+                        bonds = NativeBondSnapshot(romance = mapOf(player to BondType.LOVER)),
                         outgoingLevels = emptyMap(),
                     ),
                 ),
@@ -145,7 +152,7 @@ class NativeSocialShadowReconcilerTest {
             ),
             HeroPair.of(wuGuotai, wuYi) to Relationship(
                 pair = HeroPair.of(wuGuotai, wuYi),
-                specialRole = SpecialRelationType.SWORN_BOND,
+                bond = BondType.SWORN_BOND,
             ),
         )
         val lines = mutableListOf<String>()
@@ -153,7 +160,7 @@ class NativeSocialShadowReconcilerTest {
 
         val summary = lines.last().split(' ')
         // (wuGuotai, zhouYu) SPOUSE deduplicated once + (player, wuYi) LOVER = 2.
-        assertTrue("missingNativeSpecial=2" in summary, lines.joinToString("\n"))
+        assertTrue("missingNativeBond=2" in summary, lines.joinToString("\n"))
         assertTrue("playerMissingInDb=1" in summary, lines.joinToString("\n"))
         assertTrue("playerTypeDiffs=1" in summary, lines.joinToString("\n"))
         assertTrue("playerLevelDiffs=1" in summary, lines.joinToString("\n"))
@@ -168,13 +175,13 @@ class NativeSocialShadowReconcilerTest {
         val npcIds = (1..25).map { HeroId("npc_$it") }
         val tick = DayTickEvent(
             date = date,
-            heroes = listOf(HeroSnapshot(player, "Player", nativeSocial = NativeSocialSnapshot(specialRelations = emptyMap()))) +
+            heroes = listOf(HeroSnapshot(player, "Player", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet())))) +
                 npcIds.map {
                     HeroSnapshot(
                         it,
                         "Hero",
                         nativeSocial = NativeSocialSnapshot(
-                            specialRelations = emptyMap(),
+                            bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()),
                             playerRelationship = NativePlayerRelationship(
                                 stage = NativeRelationStage(RelationStage.FRIEND),
                                 level = NativeRelationLevel(RelationLevel.FRIEND),
@@ -186,7 +193,7 @@ class NativeSocialShadowReconcilerTest {
                 },
         )
         val existing = mapOf(
-            HeroPair.of(npcIds[0], npcIds[1]) to Relationship(HeroPair.of(npcIds[0], npcIds[1]), specialRole = SpecialRelationType.SPOUSE),
+            HeroPair.of(npcIds[0], npcIds[1]) to Relationship(HeroPair.of(npcIds[0], npcIds[1]), bond = BondType.SPOUSE),
         )
         val lines = mutableListOf<String>()
         tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = false, maxDetails = 5) { lines.add(it) }

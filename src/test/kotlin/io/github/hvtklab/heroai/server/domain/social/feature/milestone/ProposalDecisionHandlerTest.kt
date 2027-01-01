@@ -6,7 +6,6 @@ import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.CommandId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
@@ -49,7 +48,7 @@ class ProposalDecisionHandlerTest {
             gameDay = 1000,
             monthIndex = 2000,
         )
-        assertEquals(SpecialRelationType.SWORN_BOND, accepted.updatedRelationships.single().specialRole)
+        assertEquals(BondType.SWORN_BOND, accepted.updatedRelationships.single().bond)
         assertEquals(1200, accepted.updatedRelationships.single().metrics.total)
         assertTrue(accepted.commands.filterIsInstance<AdjustRelationMetricsCommand>().isEmpty())
         val setCmd = accepted.commands.filterIsInstance<SetRelationCommand>().single()
@@ -78,7 +77,7 @@ class ProposalDecisionHandlerTest {
         val npc = HeroId("hero_diaochan")
         val pair = HeroPair.of(player, npc)
 
-        fun accept(kind: ProposalKind, existingRole: SpecialRelationType) = processor.process(
+        fun accept(kind: ProposalKind, existingBond: BondType) = processor.process(
             context = PendingChoiceContext.Proposal(
                 commandId = CommandId("cmd_prop"),
                 kind = kind,
@@ -90,20 +89,20 @@ class ProposalDecisionHandlerTest {
             choiceIndex = 0,
             playerHeroId = player,
             relationships = mapOf(
-                pair to Relationship(pair = pair, specialRole = existingRole, metrics = RelationMetrics(favor = 1200)),
+                pair to Relationship(pair = pair, bond = existingBond, metrics = RelationMetrics(favor = 1200)),
             ),
             gameDay = 1000,
             monthIndex = 2000,
         )
 
-        for (role in listOf(SpecialRelationType.BELOVED, SpecialRelationType.LOVER, SpecialRelationType.SPOUSE)) {
-            val result = accept(ProposalKind.SWORN, role)
-            assertTrue(result.commands.isEmpty(), "SWORN must not overwrite $role")
-            assertTrue(result.updatedRelationships.isEmpty(), "SWORN must not update $role")
+        for (bond in listOf(BondType.BELOVED, BondType.LOVER, BondType.SPOUSE)) {
+            val result = accept(ProposalKind.SWORN, bond)
+            assertTrue(result.commands.isEmpty(), "SWORN must not overwrite $bond")
+            assertTrue(result.updatedRelationships.isEmpty(), "SWORN must not update $bond")
         }
 
         for (kind in listOf(ProposalKind.CONFESS, ProposalKind.MARRY)) {
-            val result = accept(kind, SpecialRelationType.SWORN_BOND)
+            val result = accept(kind, BondType.SWORN_BOND)
             assertTrue(result.commands.isEmpty(), "$kind must not overwrite SWORN_BOND")
             assertTrue(result.updatedRelationships.isEmpty(), "$kind must not update SWORN_BOND")
         }
@@ -135,14 +134,14 @@ class ProposalDecisionHandlerTest {
             choiceIndex = 0,
             playerHeroId = player,
             relationships = mapOf(
-                deadSpousePair to Relationship(deadSpousePair, specialRole = SpecialRelationType.SPOUSE, metrics = RelationMetrics(favor = 1100)),
+                deadSpousePair to Relationship(deadSpousePair, bond = BondType.SPOUSE, metrics = RelationMetrics(favor = 1100)),
                 playerPair to Relationship(playerPair, metrics = RelationMetrics(favor = 900)),
             ),
             gameDay = 72710,
             monthIndex = 2345,
             liveHeroIds = liveRoster,
         )
-        assertEquals(SpecialRelationType.BELOVED, confessResult.updatedRelationships.single().specialRole)
+        assertEquals(BondType.BELOVED, confessResult.updatedRelationships.single().bond)
         assertEquals(900, confessResult.updatedRelationships.single().metrics.total)
         assertTrue(confessResult.commands.filterIsInstance<AdjustRelationMetricsCommand>().isEmpty())
         assertEquals(BondType.BELOVED, confessResult.commands.filterIsInstance<SetRelationCommand>().single().relation)
@@ -159,14 +158,14 @@ class ProposalDecisionHandlerTest {
             choiceIndex = 0,
             playerHeroId = player,
             relationships = mapOf(
-                deadSpousePair to Relationship(deadSpousePair, specialRole = SpecialRelationType.SPOUSE, metrics = RelationMetrics(favor = 1100)),
-                playerPair to Relationship(playerPair, specialRole = SpecialRelationType.BELOVED, metrics = RelationMetrics(favor = 1200)),
+                deadSpousePair to Relationship(deadSpousePair, bond = BondType.SPOUSE, metrics = RelationMetrics(favor = 1100)),
+                playerPair to Relationship(playerPair, bond = BondType.BELOVED, metrics = RelationMetrics(favor = 1200)),
             ),
             gameDay = 72740,
             monthIndex = 2346,
             liveHeroIds = liveRoster,
         )
-        assertEquals(SpecialRelationType.SPOUSE, marryResult.updatedRelationships.single().specialRole)
+        assertEquals(BondType.SPOUSE, marryResult.updatedRelationships.single().bond)
         assertEquals(1200, marryResult.updatedRelationships.single().metrics.total)
         assertTrue(marryResult.commands.filterIsInstance<AdjustRelationMetricsCommand>().isEmpty())
         assertEquals(BondType.SPOUSE, marryResult.commands.filterIsInstance<SetRelationCommand>().single().relation)

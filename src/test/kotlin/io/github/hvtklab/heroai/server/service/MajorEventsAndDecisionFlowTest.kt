@@ -14,7 +14,7 @@ import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.hero.HeroRef
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -67,6 +67,8 @@ class MajorEventsAndDecisionFlowTest {
                 monthlyMajorEventsProcessor = MonthlyMajorEventsProcessor(random = Random(1), nextCommandId = nextCmd),
                 playerDecisionProcessor = PlayerDecisionProcessor(random = Random(1), nextCommandId = nextCmd),
                 pendingChoiceDao = db.pendingChoiceDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
                 nextCommandId = nextCmd,
             )
             val commandQueueService = CommandQueueService(
@@ -92,7 +94,7 @@ class MajorEventsAndDecisionFlowTest {
                 age = 29,
                 stats = HeroStats(leadership = 85, charm = 95),
                 traits = listOf("LikeWine", "LikeForce"),
-                nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(HeroId("hero_guanyu") to SpecialRelationType.SWORN_BOND)),
+                nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(HeroId("hero_guanyu")))),
             )
             val guanyu = HeroSnapshot(heroId = HeroId("hero_guanyu"), name = "Guan Yu", factionId = shu)
             val zhaoyun = HeroSnapshot(
@@ -114,12 +116,12 @@ class MajorEventsAndDecisionFlowTest {
                 ),
             )
 
-            val swornSeeded = db.relationshipDao().findActivePair(
+            val swornSeeded = db.socialBondDao().findByPair(
                 sync.campaignKey.value,
                 HeroPair.of(playerId, guanyu.heroId).heroA.value,
                 HeroPair.of(playerId, guanyu.heroId).heroB.value,
-            )
-            assertEquals(SpecialRelationType.SWORN_BOND, swornSeeded?.specialRole)
+            ).singleOrNull()
+            assertEquals(BondType.SWORN_BOND, swornSeeded?.bondType)
 
             val polled = commandQueueService.poll(sync.campaignKey)
             val prompt = polled.commands.filterIsInstance<PromptPlayerChoiceCommand>().single()
@@ -144,12 +146,12 @@ class MajorEventsAndDecisionFlowTest {
 
             assertTrue(db.pendingChoiceDao().findActiveUnresolved(sync.campaignKey.value).isEmpty())
             val zhaoPair = HeroPair.of(playerId, zhaoyun.heroId)
-            val zhaoRel = db.relationshipDao().findActivePair(
+            val zhaoRel = db.socialBondDao().findByPair(
                 sync.campaignKey.value,
                 zhaoPair.heroA.value,
                 zhaoPair.heroB.value,
-            )
-            assertEquals(SpecialRelationType.SWORN_BOND, zhaoRel?.specialRole)
+            ).singleOrNull()
+            assertEquals(BondType.SWORN_BOND, zhaoRel?.bondType)
 
             val afterCommands = commandQueueService.poll(sync.campaignKey).commands
             val setRel = afterCommands.filterIsInstance<SetRelationCommand>().single()
@@ -169,12 +171,12 @@ class MajorEventsAndDecisionFlowTest {
                     events = listOf(DayTickEvent(GameDate(190, 1, 11), listOf(liubei, guanyu))),
                 ),
             )
-            val reseeded = db.relationshipDao().findActivePair(
+            val reseeded = db.socialBondDao().findByPair(
                 sync.campaignKey.value,
                 HeroPair.of(playerId, guanyu.heroId).heroA.value,
                 HeroPair.of(playerId, guanyu.heroId).heroB.value,
-            )
-            assertEquals(SpecialRelationType.SWORN_BOND, reseeded?.specialRole)
+            ).singleOrNull()
+            assertEquals(BondType.SWORN_BOND, reseeded?.bondType)
         } finally {
             db.close()
             tempDir.deleteRecursively()

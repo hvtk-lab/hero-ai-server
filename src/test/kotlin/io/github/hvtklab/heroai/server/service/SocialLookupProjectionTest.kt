@@ -20,10 +20,10 @@ import io.github.hvtklab.heroai.contract.social.lookup.LookupFilter
 import io.github.hvtklab.heroai.contract.social.lookup.LookupLineage
 import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
 import io.github.hvtklab.heroai.contract.social.lookup.LookupSiblingCertainty
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.SiblingRole
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeClanSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeHouseholdSnapshot
@@ -35,11 +35,12 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestDa
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.io.File
 import java.nio.file.Files
@@ -69,7 +70,8 @@ class SocialLookupProjectionTest {
             pendingCommandDao = db.pendingCommandDao(),
             transactionRunner = tx,
             bridgeSessionDao = db.bridgeSessionDao(),
-            specialRelationDao = db.specialRelationDao(),
+            bondEvidenceDao = db.bondEvidenceDao(),
+            socialBondDao = db.socialBondDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
             organizationEvidenceDao = db.organizationEvidenceDao(),
             heroDirectoryDao = db.heroDirectoryDao(),
@@ -86,7 +88,8 @@ class SocialLookupProjectionTest {
             transactionRunner = tx,
             bridgeSessionDao = db.bridgeSessionDao(),
             playerCrushDao = db.playerCrushDao(),
-            specialRelationDao = db.specialRelationDao(),
+            bondEvidenceDao = db.bondEvidenceDao(),
+            socialBondDao = db.socialBondDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
             organizationEvidenceDao = db.organizationEvidenceDao(),
             heroDirectoryDao = db.heroDirectoryDao(),
@@ -99,7 +102,7 @@ class SocialLookupProjectionTest {
             memoryDao = db.memoryDao(),
             transactionRunner = tx,
             playerCrushDao = db.playerCrushDao(),
-            specialRelationDao = db.specialRelationDao(),
+            socialBondDao = db.socialBondDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
             scenarioProfileProvider = profileProvider,
             organizationEvidenceDao = db.organizationEvidenceDao(),
@@ -571,7 +574,8 @@ class SocialLookupProjectionTest {
             val session = SessionService(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
-                specialRelationDao = db.specialRelationDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
@@ -580,14 +584,15 @@ class SocialLookupProjectionTest {
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
-                specialRelationDao = db.specialRelationDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
             val overview = SocialOverviewService(
                 session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
-                specialRelationDao = db.specialRelationDao(),
+                socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
@@ -633,25 +638,15 @@ class SocialLookupProjectionTest {
             )
 
             // Sworn bond (not blood) with heroSworn
-            db.specialRelationDao().insertAll(
-                listOf(
-                    SpecialRelationEntity(
-                        campaignKey = key.value,
-                        ownerId = playerId.value,
-                        partnerId = heroSworn.value,
-                        role = SpecialRelationType.SWORN_BOND,
-                        status = SpecialRelationStatus.ACTIVE,
-                        startedDay = 1,
-                    ),
-                    // Conflicting legacy blood role pointing to disputed Father One
-                    SpecialRelationEntity(
-                        campaignKey = key.value,
-                        ownerId = playerId.value,
-                        partnerId = heroDisputedFather1.value,
-                        role = SpecialRelationType.FATHER,
-                        status = SpecialRelationStatus.ACTIVE,
-                        startedDay = 1,
-                    ),
+            db.socialBondDao().insert(
+                SocialBondEntity(
+                    campaignKey = key.value,
+                    heroAId = minOf(playerId.value, heroSworn.value),
+                    heroBId = maxOf(playerId.value, heroSworn.value),
+                    bondType = BondType.SWORN_BOND,
+                    status = SocialBondStatus.ACTIVE,
+                    source = SocialBondSource.NATIVE,
+                    startedDay = 1,
                 ),
             )
             // Quarantine conflict: two competing fathers for playerId
@@ -671,7 +666,7 @@ class SocialLookupProjectionTest {
             assertEquals(LookupFactCode.SWORN_BOND, swornRow.facts[0].code)
             assertEquals(LookupFactCode.CLANMATE, swornRow.facts[1].code)
             assertEquals(LookupFactStatus.AT_SCENARIO_START, swornRow.facts[1].status)
-            // Quarantined competing father is NEVER resurrected by legacy special_relations row!
+            // Quarantined competing father never appears in FAMILY.
             assertFalse(view.rows.any { it.partner.heroId == heroDisputedFather1 && LookupFilter.FAMILY in it.filters })
         } finally {
             db.close()
@@ -1969,7 +1964,8 @@ class SocialLookupProjectionTest {
             val session = SessionService(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
-                specialRelationDao = db.specialRelationDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
@@ -1978,14 +1974,15 @@ class SocialLookupProjectionTest {
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
-                specialRelationDao = db.specialRelationDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
             val overview = SocialOverviewService(
                 session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
-                specialRelationDao = db.specialRelationDao(),
+                socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
@@ -2022,27 +2019,10 @@ class SocialLookupProjectionTest {
                     ),
                 ),
             )
-            // Seed legacy NATIVE BROTHER / SISTER in special_relations AND RelationshipEntity.specialRole.
-            db.specialRelationDao().insertAll(
-                listOf(
-                    io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity(
-                        campaignKey = key.value, ownerId = a.value, partnerId = b.value,
-                        role = SpecialRelationType.BROTHER, status = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus.ACTIVE,
-                        source = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource.NATIVE,
-                        startedDay = 1,
-                    ),
-                    io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity(
-                        campaignKey = key.value, ownerId = a.value, partnerId = c.value,
-                        role = SpecialRelationType.SISTER, status = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus.ACTIVE,
-                        source = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource.NATIVE,
-                        startedDay = 1,
-                    ),
-                ),
-            )
+            // Stale siblings without fresh explicit edge stay neutral (no legacy blood fallback).
             db.relationshipDao().upsert(
                 RelationshipEntity(
-                    campaignKey = key.value, heroAId = a.value, heroBId = b.value,
-                    specialRole = SpecialRelationType.BROTHER, gameDay = 1,
+                    campaignKey = key.value, heroAId = a.value, heroBId = b.value, gameDay = 1,
                 ),
             )
 
@@ -2201,14 +2181,15 @@ class SocialLookupProjectionTest {
             val session = SessionService(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
-                specialRelationDao = db.specialRelationDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
             val overview = SocialOverviewService(
                 session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
-                specialRelationDao = db.specialRelationDao(),
+                socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
@@ -2226,26 +2207,19 @@ class SocialLookupProjectionTest {
             )
             val key = sync.campaignKey
 
-            // No family graph edges at all; only legacy directed special_relation A -> B = BROTHER.
-            db.specialRelationDao().insertAll(
-                listOf(
-                    io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity(
-                        campaignKey = key.value, ownerId = a.value, partnerId = b.value,
-                        role = SpecialRelationType.BROTHER, status = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus.ACTIVE,
-                        source = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource.NATIVE,
-                        startedDay = 1,
-                    ),
+            // No family graph edges at all; UNVERIFIED legacy mutable bond never displays as ACTIVE in Lookup (D16/C06).
+            db.socialBondDao().insert(
+                SocialBondEntity(
+                    campaignKey = key.value, heroAId = a.value, heroBId = b.value,
+                    bondType = BondType.SWORN_BOND, status = SocialBondStatus.UNVERIFIED,
+                    source = SocialBondSource.LEGACY, startedDay = 1,
                 ),
             )
 
             val viewA = overview.journal(key.value, 1L, a).lookup!!
-            val factAB = viewA.rows.single { it.partner.heroId == b }.facts.single()
-            assertEquals(LookupFactCode.BROTHER, factAB.code)
-            assertEquals(LookupFactStatus.ACTIVE, factAB.status)
-
-            // Reverse direction B -> A has no legacy row and does not mirror A's label.
+            assertTrue(viewA.rows.isEmpty())
             val viewB = overview.journal(key.value, 1L, b).lookup!!
-            assertFalse(viewB.rows.any { it.partner.heroId == a })
+            assertTrue(viewB.rows.isEmpty())
         } finally {
             db.close()
             dir.deleteRecursively()

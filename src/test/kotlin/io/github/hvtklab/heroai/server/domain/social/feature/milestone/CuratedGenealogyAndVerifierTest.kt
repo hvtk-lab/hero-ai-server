@@ -26,10 +26,10 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestDa
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.verifiedCaoAndXiahouProfile
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.verifiedCaoProfile
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.xiahouAnchorFamilies
+import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipKind
-import io.github.hvtklab.heroai.server.domain.social.model.OrganizationCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSource
@@ -238,7 +238,7 @@ class CuratedGenealogyAndVerifierTest {
                 organizationId = CAO_GENTRY_ID,
                 source = OrganizationEvidenceSource.SCENARIO,
                 slot = OrganizationEvidenceSlot.CLAN_MEMBERS,
-                status = OrganizationCoverageStatus.PRESENT,
+                status = EvidenceCoverageStatus.PRESENT,
                 observedDay = 1,
             ),
         )
@@ -742,10 +742,10 @@ class CuratedGenealogyAndVerifierTest {
 
         fun hero(id: String, name: String) = HeroSnapshot(heroId = HeroId(id), name = name)
         for (action in ProposalKind.entries) {
-            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10104", "Cao Pi"), hero("WJ10036", "Cao Ren"), action, null, evidence).decision)
-            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10036", "Cao Ren"), hero("WJ10104", "Cao Pi"), action, null, evidence).decision)
-            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10001", "Cao Cao"), hero("WJ10135", "Cao Xiu"), action, null, evidence).decision)
-            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10135", "Cao Xiu"), hero("WJ10001", "Cao Cao"), action, null, evidence).decision)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10104", "Cao Pi"), hero("WJ10036", "Cao Ren"), action, false, evidence).decision)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10036", "Cao Ren"), hero("WJ10104", "Cao Pi"), action, false, evidence).decision)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10001", "Cao Cao"), hero("WJ10135", "Cao Xiu"), action, false, evidence).decision)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10135", "Cao Xiu"), hero("WJ10001", "Cao Cao"), action, false, evidence).decision)
         }
 
         // Cao Gen 3 second cousins (NOT blocked)
@@ -754,7 +754,7 @@ class CuratedGenealogyAndVerifierTest {
         for (action in ProposalKind.entries) {
             assertEquals(
                 ProposalFamilyDecision.ALLOWED,
-                ProposalEligibility.check(hero("WJ10104", "Cao Pi"), hero("WJ1014002", "Cao Shi"), action, null, evidence).decision,
+                ProposalEligibility.check(hero("WJ10104", "Cao Pi"), hero("WJ1014002", "Cao Shi"), action, false, evidence).decision,
             )
         }
 
@@ -770,12 +770,12 @@ class CuratedGenealogyAndVerifierTest {
         assertTrue(evidence.explain("WJ10427", "WJ10215").supportedPaths.isEmpty(), "Second cousins Xiahou Mao <-> Xiahou Ba stay allowed")
 
         for (action in ProposalKind.entries) {
-            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10035", "Xiahou Yuan"), hero("WJ10398", "Xiahou Shang"), action, null, evidence).decision)
-            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10398", "Xiahou Shang"), hero("WJ10035", "Xiahou Yuan"), action, null, evidence).decision)
-            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10427", "Xiahou Mao"), hero("WJ10035", "Xiahou Yuan"), action, null, evidence).decision)
-            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10035", "Xiahou Yuan"), hero("WJ10427", "Xiahou Mao"), action, null, evidence).decision)
-            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("WJ10427", "Xiahou Mao"), hero("WJ10215", "Xiahou Ba"), action, null, evidence).decision)
-            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("WJ10215", "Xiahou Ba"), hero("WJ10427", "Xiahou Mao"), action, null, evidence).decision)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10035", "Xiahou Yuan"), hero("WJ10398", "Xiahou Shang"), action, false, evidence).decision)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10398", "Xiahou Shang"), hero("WJ10035", "Xiahou Yuan"), action, false, evidence).decision)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10427", "Xiahou Mao"), hero("WJ10035", "Xiahou Yuan"), action, false, evidence).decision)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, ProposalEligibility.check(hero("WJ10035", "Xiahou Yuan"), hero("WJ10427", "Xiahou Mao"), action, false, evidence).decision)
+            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("WJ10427", "Xiahou Mao"), hero("WJ10215", "Xiahou Ba"), action, false, evidence).decision)
+            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("WJ10215", "Xiahou Ba"), hero("WJ10427", "Xiahou Mao"), action, false, evidence).decision)
         }
 
         // Separate Cao and Xiahou trees: zero links between Cao and Xiahou
@@ -816,8 +816,8 @@ class CuratedGenealogyAndVerifierTest {
         assertEquals(setOf(FamilyKinshipKind.PARENT_FIRST_COUSIN), maternalEvidence.explain("A", "B").supportedPaths.map { it.kind }.toSet())
         assertFalse(maternalEvidence.hasConfirmedKinship("A", "B"))
         for (action in ProposalKind.entries) {
-            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("A", "A"), hero("B", "B"), action, null, maternalEvidence).decision)
-            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("B", "B"), hero("A", "A"), action, null, maternalEvidence).decision)
+            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("A", "A"), hero("B", "B"), action, false, maternalEvidence).decision)
+            assertEquals(ProposalFamilyDecision.ALLOWED, ProposalEligibility.check(hero("B", "B"), hero("A", "A"), action, false, maternalEvidence).decision)
         }
 
         // Disputed agnatic first cousin once removed: A -> FA -> GPA -> (disputed GGP vs OTHER) <- FB <- B
@@ -831,8 +831,8 @@ class CuratedGenealogyAndVerifierTest {
         )
         val disputedEvidence = PreparedFamilyEvidence.prepare(campaign, 1, disputedAgnaticEdges)
         for (action in ProposalKind.entries) {
-            assertEquals(ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE, ProposalEligibility.check(hero("A", "A"), hero("B", "B"), action, null, disputedEvidence).decision)
-            assertEquals(ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE, ProposalEligibility.check(hero("B", "B"), hero("A", "A"), action, null, disputedEvidence).decision)
+            assertEquals(ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE, ProposalEligibility.check(hero("A", "A"), hero("B", "B"), action, false, disputedEvidence).decision)
+            assertEquals(ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE, ProposalEligibility.check(hero("B", "B"), hero("A", "A"), action, false, disputedEvidence).decision)
         }
     }
 }

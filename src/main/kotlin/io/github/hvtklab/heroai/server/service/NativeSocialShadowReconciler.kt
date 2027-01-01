@@ -2,24 +2,19 @@ package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
+import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
-import io.github.hvtklab.heroai.server.domain.social.seeding.deriveSpecialRole
+import io.github.hvtklab.heroai.server.domain.social.seeding.claimsToward
+import io.github.hvtklab.heroai.server.domain.social.seeding.deriveBond
 import io.github.hvtklab.heroai.server.logging.DiagLog
 
 /**
- * Read-only shadow reconciliation comparing [DayTickEvent] native observations
- * against persisted simulation rows without mutating DB state or gameplay.
- *
- * TODO(post-#27): Remove this DEBUG-only shadow reconciler once v1.3 native reconciliation stabilizes in production.
- *
- * Follows TD-0002 completeness rules:
- * - Null/unavailable maps are never treated as empty or absent.
- * - Absent outgoing levels on `SWORN_BOND` pairs are counted as valid native exceptions.
- * - NPC-NPC diffs are evaluated per exact direction (`owner -> partner`) when [includesNpcPairs] is true.
+ * Read-only DEBUG shadow diagnostics comparing [DayTickEvent] native observations
+ * against persisted simulation rows without mutating DB state or gameplay (`#81`).
  */
 internal fun DayTickEvent.reconcileNativeSocialShadow(
     playerId: HeroId,
@@ -33,13 +28,8 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     val byId = heroes.associateBy { it.heroId }
     val deceased = deceasedHeroIds
     fun isDeceased(heroId: HeroId): Boolean =
-        if (deceased != null) heroId in deceased else heroId !in byId
-    val trackedSpecialRoles = setOf(
-        SpecialRelationType.SPOUSE,
-        SpecialRelationType.BELOVED,
-        SpecialRelationType.LOVER,
-        SpecialRelationType.SWORN_BOND,
-    )
+        deceased != null && heroId in deceased
+
     var staleSpouseDead = 0
     var staleSpouseAbsent = 0
     var staleLoverDead = 0
@@ -47,7 +37,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     var staleSwornDead = 0
     var staleSwornAbsent = 0
     var nativeDeadSpouse = 0
-    var missingNativeSpecial = 0
+    var missingNativeBond = 0
     var playerTypeDiffs = 0
     var playerLevelDiffs = 0
     var playerMetricsDiffs = 0
@@ -65,124 +55,121 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
         report(DiagLog.line("native_social_shadow_diff", "gameDay" to date.gameDay, *fields))
     }
 
-    // 1. Check persisted special bonds (SPOUSE/BELOVED/LOVER/SWORN_BOND) against live roster & complete specialRelations.
     for ((pair, rel) in existing) {
-        val expectedRole = rel.specialRole ?: continue
-        if (expectedRole !in trackedSpecialRoles) continue
+        val expectedBond = rel.bond ?: continue
         val involvesPlayer = pair.heroA == playerId || pair.heroB == playerId
         if (!includesNpcPairs && !involvesPlayer) continue
 
         val aDead = isDeceased(pair.heroA)
         val bDead = isDeceased(pair.heroB)
-        val aSpecial = byId[pair.heroA]?.nativeSocial?.specialRelations
-        val bSpecial = byId[pair.heroB]?.nativeSocial?.specialRelations
-
         if (aDead && bDead) continue
 
+        val aBonds = byId[pair.heroA]?.nativeSocial?.bonds
+        val bBonds = byId[pair.heroB]?.nativeSocial?.bonds
+        val aClaims = aBonds?.claimsToward(pair.heroB)
+        val bClaims = bBonds?.claimsToward(pair.heroA)
+
         val isDeadPartner = aDead || bDead
-        val (ownerId, partnerId, ownerSpecial) = when {
-            aDead -> Triple(pair.heroB, pair.heroA, bSpecial)
-            bDead -> Triple(pair.heroA, pair.heroB, aSpecial)
-            else -> Triple(pair.heroA, pair.heroB, aSpecial)
+        val (ownerId, partnerId, ownerClaims) = when {
+            aDead -> Triple(pair.heroB, pair.heroA, bClaims)
+            bDead -> Triple(pair.heroA, pair.heroB, aClaims)
+            else -> Triple(pair.heroA, pair.heroB, aClaims)
         }
 
         val confirmedAbsentOrDifferent = if (isDeadPartner) {
-            ownerSpecial != null && ownerSpecial[partnerId] != expectedRole
+            ownerClaims != null && expectedBond !in ownerClaims
         } else {
-            val available = listOfNotNull(
-                aSpecial?.let { it[pair.heroB] != expectedRole },
-                bSpecial?.let { it[pair.heroA] != expectedRole },
-            )
-            available.isNotEmpty() && available.all { it }
+            val aComplete = aBonds != null && aBonds.sworn != null && aBonds.romance != null && aBonds.spouse != null
+            val bComplete = bBonds != null && bBonds.sworn != null && bBonds.romance != null && bBonds.spouse != null
+            aComplete && bComplete && expectedBond !in aClaims.orEmpty() && expectedBond !in bClaims.orEmpty()
         }
 
         if (!confirmedAbsentOrDifferent) continue
 
-        val nativeRoleLabel = when {
-            isDeadPartner -> ownerSpecial?.get(partnerId)?.name ?: "absent"
-            else -> (aSpecial?.get(pair.heroB) ?: bSpecial?.get(pair.heroA))?.name ?: "absent"
+        val nativeBondLabel = RomanticBondPolicy.selectWinningBond(
+            if (isDeadPartner) ownerClaims.orEmpty() else aClaims.orEmpty() + bClaims.orEmpty(),
+        )?.name ?: "absent"
+        when (expectedBond) {
+            BondType.SPOUSE -> if (isDeadPartner) staleSpouseDead++ else staleSpouseAbsent++
+            BondType.BELOVED, BondType.LOVER -> if (isDeadPartner) staleLoverDead++ else staleLoverAbsent++
+            BondType.SWORN_BOND -> if (isDeadPartner) staleSwornDead++ else staleSwornAbsent++
         }
-        when (expectedRole) {
-            SpecialRelationType.SPOUSE -> if (isDeadPartner) staleSpouseDead++ else staleSpouseAbsent++
-            SpecialRelationType.BELOVED, SpecialRelationType.LOVER -> if (isDeadPartner) staleLoverDead++ else staleLoverAbsent++
-            SpecialRelationType.SWORN_BOND -> if (isDeadPartner) staleSwornDead++ else staleSwornAbsent++
-            else -> Unit
-        }
-        val kind = "stale_${expectedRole.name.lowercase()}_${if (isDeadPartner) "dead" else "absent"}"
         detail(
-            "kind" to kind,
+            "kind" to "stale_${expectedBond.name.lowercase()}_${if (isDeadPartner) "dead" else "absent"}",
             "owner" to ownerId.value,
             "partner" to partnerId.value,
-            "dbRole" to expectedRole.name,
-            "nativeRole" to nativeRoleLabel,
+            "dbBond" to expectedBond.name,
+            "nativeBond" to nativeBondLabel,
         )
     }
 
-    // 2. Check live native special roles missing or mismatched in working DB (deduplicated per unordered pair),
-    // and track native SPOUSE entries whose partner is absent from the live roster (deceased historical spouse).
-    val checkedSpecialPairs = hashSetOf<HeroPair>()
+    val checkedPairs = hashSetOf<HeroPair>()
     val checkedDeadSpousePairs = hashSetOf<HeroPair>()
     for (hero in heroes) {
-        val special = hero.nativeSocial?.specialRelations ?: continue
-        for ((partnerId, role) in special) {
-            if (role !in trackedSpecialRoles) continue
-            if (partnerId == hero.heroId) continue
+        val bonds = hero.nativeSocial?.bonds ?: continue
+        val partnerClaims = linkedMapOf<HeroId, MutableSet<BondType>>()
+        bonds.sworn?.forEach { if (it != hero.heroId) partnerClaims.getOrPut(it) { linkedSetOf() }.add(BondType.SWORN_BOND) }
+        bonds.romance?.forEach { (id, b) -> if (id != hero.heroId) partnerClaims.getOrPut(id) { linkedSetOf() }.add(b) }
+        bonds.spouse?.forEach { if (it != hero.heroId) partnerClaims.getOrPut(it) { linkedSetOf() }.add(BondType.SPOUSE) }
+
+        for ((partnerId, claims) in partnerClaims) {
+            val winning = RomanticBondPolicy.selectWinningBond(claims) ?: continue
             val pair = HeroPair.of(hero.heroId, partnerId)
             val involvesPlayer = pair.heroA == playerId || pair.heroB == playerId
             if (!includesNpcPairs && !involvesPlayer) continue
-            if (role == SpecialRelationType.SPOUSE && isDeceased(partnerId) && checkedDeadSpousePairs.add(pair)) {
+            if (winning == BondType.SPOUSE && isDeceased(partnerId) && checkedDeadSpousePairs.add(pair)) {
                 nativeDeadSpouse++
                 detail(
                     "kind" to "native_dead_spouse",
                     "owner" to hero.heroId.value,
                     "partner" to partnerId.value,
-                    "nativeRole" to role.name,
-                    "dbRole" to (existing[pair]?.specialRole?.name ?: "absent"),
+                    "nativeBond" to winning.name,
+                    "dbBond" to (existing[pair]?.bond?.name ?: "absent"),
                 )
             }
-            if (!checkedSpecialPairs.add(pair)) continue
-            if (role == SpecialRelationType.SPOUSE && isDeceased(partnerId)) continue
+            if (!checkedPairs.add(pair)) continue
+            if (winning == BondType.SPOUSE && isDeceased(partnerId)) continue
             val current = existing[pair]
-            if (current?.specialRole == role) continue
-            missingNativeSpecial++
+            if (current?.bond == winning) continue
+            missingNativeBond++
             detail(
-                "kind" to "missing_native_special",
+                "kind" to "missing_native_bond",
                 "owner" to hero.heroId.value,
                 "partner" to partnerId.value,
-                "nativeRole" to role.name,
-                "dbRole" to (current?.specialRole?.name ?: "absent"),
+                "nativeBond" to winning.name,
+                "dbBond" to (current?.bond?.name ?: "absent"),
             )
         }
     }
 
-    // 3. Check player-pair native observation vs working DB.
     for (hero in heroes) {
         if (hero.heroId == playerId) continue
         val nativePlayer = hero.nativeSocial?.playerRelationship ?: continue
-        val nativeRole = nativePlayer.deriveSpecialRole(hero.nativeSocial?.specialRelations?.get(playerId))
+        val winningBond = RomanticBondPolicy.selectWinningBond(hero.nativeSocial?.bonds?.claimsToward(playerId).orEmpty())
+        val nativeBond = nativePlayer.deriveBond(winningBond)
         val nativeStage = nativePlayer.stage.stage
         val pair = HeroPair.of(playerId, hero.heroId)
         val current = existing[pair]
         if (current == null) {
-            if (nativeRole != null || (nativeStage != null && nativeStage != RelationStage.NONE) || nativePlayer.total != 0) {
+            if (nativeBond != null || (nativeStage != null && nativeStage != RelationStage.NONE) || nativePlayer.total != 0) {
                 playerMissingInDb++
                 detail(
                     "kind" to "player_missing_in_db",
                     "owner" to hero.heroId.value,
-                    "nativeRole" to (nativeRole?.name ?: "NONE"),
+                    "nativeBond" to (nativeBond?.name ?: "NONE"),
                     "nativeStage" to (nativeStage?.name ?: "UNKNOWN"),
                     "nativeLevel" to (nativePlayer.level.level?.tier ?: nativePlayer.level.unknownCode),
                 )
             }
             continue
         }
-        if (current.specialRole != nativeRole || (nativeStage != null && current.aToB.stage != nativeStage)) {
+        if (current.bond != nativeBond || (nativeStage != null && current.aToB.stage != nativeStage)) {
             playerTypeDiffs++
             detail(
-                "kind" to "player_role_or_stage_diff",
+                "kind" to "player_bond_or_stage_diff",
                 "owner" to hero.heroId.value,
-                "nativeRole" to (nativeRole?.name ?: "NONE"),
-                "dbRole" to (current.specialRole?.name ?: "NONE"),
+                "nativeBond" to (nativeBond?.name ?: "NONE"),
+                "dbBond" to (current.bond?.name ?: "NONE"),
                 "nativeStage" to (nativeStage?.name ?: "UNKNOWN"),
                 "dbStage" to current.aToB.stage.name,
             )
@@ -205,12 +192,9 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             gratitude = nativePlayer.metrics.gratitude,
             approval = nativePlayer.metrics.approval,
         )
-        if (current.metrics != nativeMetrics) {
-            playerMetricsDiffs++
-        }
+        if (current.metrics != nativeMetrics) playerMetricsDiffs++
     }
 
-    // 4. Check NPC-NPC directed outgoing levels vs working DB when full bond set is loaded.
     if (includesNpcPairs) {
         for (hero in heroes) {
             if (hero.heroId == playerId) continue
@@ -218,7 +202,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             for ((partnerId, nativeLevel) in outgoing) {
                 if (partnerId == playerId || partnerId == hero.heroId || isDeceased(partnerId)) continue
                 val known = nativeLevel.level ?: continue
-                if (known == io.github.hvtklab.heroai.contract.social.model.RelationLevel.UNACQUAINTED) continue
+                if (known == RelationLevel.UNACQUAINTED) continue
                 val current = existing[HeroPair.of(hero.heroId, partnerId)]
                 if (current == null) {
                     if (known.tier < 0) {
@@ -234,7 +218,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
                     }
                     continue
                 }
-                if (current.specialRole == SpecialRelationType.SWORN_BOND) continue
+                if (current.bond == BondType.SWORN_BOND) continue
                 val directedLevel = current.stanceOf(hero.heroId).level.tier
                 if (directedLevel != known.tier) {
                     npcLevelDiffs++
@@ -265,7 +249,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             }
         }
         for ((pair, rel) in existing) {
-            if (rel.specialRole != SpecialRelationType.SWORN_BOND) continue
+            if (rel.bond != BondType.SWORN_BOND) continue
             if (pair.heroA == playerId || pair.heroB == playerId) continue
             val aOutgoing = byId[pair.heroA]?.nativeSocial?.outgoingLevels
             val bOutgoing = byId[pair.heroB]?.nativeSocial?.outgoingLevels
@@ -286,7 +270,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
             "staleSwornDead" to staleSwornDead,
             "staleSwornAbsent" to staleSwornAbsent,
             "nativeDeadSpouse" to nativeDeadSpouse,
-            "missingNativeSpecial" to missingNativeSpecial,
+            "missingNativeBond" to missingNativeBond,
             "playerMissingInDb" to playerMissingInDb,
             "playerTypeDiffs" to playerTypeDiffs,
             "playerLevelDiffs" to playerLevelDiffs,

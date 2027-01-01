@@ -27,7 +27,7 @@ import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SiblingRole
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
+import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
@@ -92,7 +92,7 @@ class BridgeTimelineTest {
                     HeroSnapshot(hero, "Player"),
                     HeroSnapshot(
                         partner, "Partner",
-                        nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(hero to SpecialRelationType.SPOUSE)),
+                        nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(spouse = setOf(hero))),
                     ),
                 )
                 val batch = BridgeSendEventsRequest(
@@ -102,7 +102,7 @@ class BridgeTimelineTest {
                 repeat(2) {
                     assertEquals(EventIngestionResult.Accepted(1, 0), services.ingestion.ingest(batch))
                 }
-                assertEquals(SpecialRelationType.SPOUSE, db.relationshipDao().findActiveByCampaign(key.value).single().specialRole)
+                assertEquals(BondType.SPOUSE, db.socialBondDao().findActiveByCampaign(key.value).single().bondType)
             }
         } finally {
             directory.deleteRecursively()
@@ -118,10 +118,10 @@ class BridgeTimelineTest {
                 withDatabase(path) { db ->
                     val services = Services(db)
                     val key = services.session.syncSession(sync(epoch, date)).campaignKey
-                    val sworn = SpecialRelationType.SWORN_BOND
+                    val sworn = BondType.SWORN_BOND
                     val roster = listOf(
-                        HeroSnapshot(hero, "Player", nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(partner to sworn))),
-                        HeroSnapshot(partner, "Partner", nativePlayerMetrics = metrics, nativeSocial = NativeSocialSnapshot(specialRelations = mapOf(hero to sworn))),
+                        HeroSnapshot(hero, "Player", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(partner)))),
+                        HeroSnapshot(partner, "Partner", nativePlayerMetrics = metrics, nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(hero)))),
                     )
                     services.ingestion.ingest(
                         BridgeSendEventsRequest(
@@ -132,7 +132,7 @@ class BridgeTimelineTest {
                         ),
                     )
                     val row = db.relationshipDao().findActiveByCampaign(key.value).single()
-                    assertEquals(SpecialRelationType.SWORN_BOND, row.specialRole)
+                    assertEquals(BondType.SWORN_BOND, db.socialBondDao().findActiveByCampaign(key.value).single().bondType)
                     assertEquals(expected, RelationMetrics(row.favor, row.respect, row.gratitude, row.approval))
                 }
             }
@@ -211,7 +211,7 @@ class BridgeTimelineTest {
                 assertEquals("journal.battle_won", localizedBattle.templateKey)
                 assertEquals(battle.description, localizedBattle.fallbackText)
                 val journal = services.overview.journal(key.value, 100, partner)
-                assertEquals(null, overview.relationships.single().specialRole)
+                assertEquals(null, overview.relationships.single().bond)
                 assertTrue(journal.lookup!!.rows.isEmpty())
                 assertEquals(overview.recentEvents, journal.recentEvents)
                 val unrelated = services.overview.journal(key.value, 100, HeroId("unrelated"))
@@ -335,6 +335,7 @@ class BridgeTimelineTest {
                 connection.execSQL("ALTER TABLE memories DROP COLUMN primary_reason_code")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN reason_details_json")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN recorded_game_day")
+                io.github.hvtklab.heroai.server.infra.database.downgradeV13TablesToVersion(connection, targetVersion = 3)
                 connection.execSQL("PRAGMA user_version = 3")
             }
             withDatabase(path) { db ->
@@ -362,6 +363,7 @@ class BridgeTimelineTest {
                 connection.execSQL("ALTER TABLE memories DROP COLUMN reason_details_json")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN recorded_game_day")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN localized_description_json")
+                io.github.hvtklab.heroai.server.infra.database.downgradeV13TablesToVersion(connection, targetVersion = 1)
                 connection.execSQL("PRAGMA user_version = 1")
             }
             withDatabase(path) { db ->
@@ -392,6 +394,7 @@ class BridgeTimelineTest {
                 connection.execSQL("DROP TABLE player_crushes")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN primary_reason_code")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN reason_details_json")
+                io.github.hvtklab.heroai.server.infra.database.downgradeV13TablesToVersion(connection, targetVersion = 4)
                 connection.execSQL("PRAGMA user_version = 4")
             }
             withDatabase(path) { db ->
@@ -416,6 +419,7 @@ class BridgeTimelineTest {
                 connection.execSQL("DROP TABLE player_crushes")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN primary_reason_code")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN reason_details_json")
+                io.github.hvtklab.heroai.server.infra.database.downgradeV13TablesToVersion(connection, targetVersion = 4)
                 connection.execSQL("PRAGMA user_version = 4")
             }
             withDatabase(path) { db ->
@@ -477,7 +481,7 @@ class BridgeTimelineTest {
                 )
 
                 val pairAfter = assertNotNull(db.relationshipDao().findActivePair(key.value, pair.heroA.value, pair.heroB.value))
-                assertNull(pairAfter.specialRole)
+                assertTrue(db.socialBondDao().findByPair(key.value, pair.heroA.value, pair.heroB.value).isEmpty())
                 assertEquals(RelationStage.GOOD_FRIEND, pairAfter.stageAToB)
                 assertTrue(services.overview.journal(key.value, 1L, crush).recentEvents.any {
                     it.localizedDescription?.templateKey == "journal.rival_rejected" &&
@@ -513,6 +517,7 @@ class BridgeTimelineTest {
             BundledSQLiteDriver().open(path).use { connection ->
                 connection.execSQL("ALTER TABLE memories DROP COLUMN primary_reason_code")
                 connection.execSQL("ALTER TABLE memories DROP COLUMN reason_details_json")
+                io.github.hvtklab.heroai.server.infra.database.downgradeV13TablesToVersion(connection, targetVersion = 5)
                 connection.execSQL("PRAGMA user_version = 5")
             }
 
@@ -700,7 +705,7 @@ class BridgeTimelineTest {
                     ),
                 )
                 assertTrue(db.pendingChoiceDao().findActiveUnresolved(key.value).isEmpty())
-                assertNull(db.relationshipDao().findActivePair(key.value, "WJ10001", "WJ10036")?.specialRole)
+                assertNull(db.socialBondDao().findByPair(key.value, "WJ10001", "WJ10036").firstOrNull())
 
                 // Rewind clears retained proof -> standalone accept on fresh offer stays pending (no bond granted).
                 val freshCmd = CommandId("cmd-r6-fresh")
@@ -726,7 +731,7 @@ class BridgeTimelineTest {
                     ),
                 )
                 assertEquals(listOf(freshCmd.value), db.pendingChoiceDao().findActiveUnresolved(key.value).map { it.commandId })
-                assertNull(db.relationshipDao().findActivePair(key.value, "WJ10001", "WJ10036")?.specialRole)
+                assertNull(db.socialBondDao().findByPair(key.value, "WJ10001", "WJ10036").firstOrNull())
                 val modified = profile.copy(heroCatalogueSha256 = "modified")
                 val next = GameDate(200, 3, 2)
                 ingestion.ingest(BridgeSendEventsRequest(
@@ -996,16 +1001,19 @@ class BridgeTimelineTest {
         val session = SessionService(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
             pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
+            bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
         )
         val ingestion = EventIngestionService(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
             BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
             pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
+            bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
             playerCrushDao = db.playerCrushDao(),
         )
         val queue = CommandQueueService(db.pendingCommandDao(), tx, db.bridgeSessionDao(), db.campaignDao())
         val overview = SocialOverviewService(
             session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx, db.playerCrushDao(),
+            socialBondDao = db.socialBondDao(),
         )
     }
 }

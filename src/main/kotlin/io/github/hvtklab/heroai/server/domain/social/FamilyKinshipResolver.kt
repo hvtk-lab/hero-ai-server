@@ -1,7 +1,6 @@
 package io.github.hvtklab.heroai.server.domain.social
 
 import io.github.hvtklab.heroai.contract.hero.HeroGender
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceDirection
@@ -358,44 +357,6 @@ object FamilyKinshipResolver {
             } else {
                 SharedChildResult.UNKNOWN
             }
-        }
-
-        /**
-         * Derives a direct blood [SpecialRelationType] for `(ownerId -> partnerId)` strictly from
-         * confirmed graph paths, using explicit parental/sibling role or explicit partner gender only.
-         * Never guesses an ambiguous role.
-         */
-        fun directBloodRole(
-            ownerId: String,
-            partnerId: String,
-            partnerGender: HeroGender = HeroGender.UNKNOWN,
-        ): SpecialRelationType? {
-            val paths = resolve(ownerId, partnerId).supportedPaths
-            for (path in paths) {
-                when (path.kind) {
-                    FamilyKinshipKind.PARENT -> return when (path.parentalRole) {
-                        ParentalRole.FATHER -> SpecialRelationType.FATHER
-                        ParentalRole.MOTHER -> SpecialRelationType.MOTHER
-                        ParentalRole.UNSPECIFIED, null -> when (partnerGender) {
-                            HeroGender.MALE -> SpecialRelationType.FATHER
-                            HeroGender.FEMALE -> SpecialRelationType.MOTHER
-                            HeroGender.UNKNOWN -> null
-                        }
-                    }
-                    FamilyKinshipKind.CHILD -> return SpecialRelationType.CHILD
-                    FamilyKinshipKind.SIBLING -> return when (path.explicitSiblingRole) {
-                        FamilyEdgeRole.BROTHER -> SpecialRelationType.BROTHER
-                        FamilyEdgeRole.SISTER -> SpecialRelationType.SISTER
-                        else -> when (partnerGender) {
-                            HeroGender.MALE -> SpecialRelationType.BROTHER
-                            HeroGender.FEMALE -> SpecialRelationType.SISTER
-                            HeroGender.UNKNOWN -> null
-                        }
-                    }
-                    else -> Unit
-                }
-            }
-            return null
         }
 
         enum class SharedChildResult { PRESENT, ABSENT, UNKNOWN }

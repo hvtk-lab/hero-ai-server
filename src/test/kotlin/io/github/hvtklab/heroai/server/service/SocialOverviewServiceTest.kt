@@ -6,16 +6,19 @@ import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.social.lookup.LookupFactCode
+import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
+import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
-import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemorySource
 import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationEndReason
-import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
+import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
@@ -29,13 +32,13 @@ import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.HeroDirectoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
-import io.github.hvtklab.heroai.server.domain.social.model.OrganizationCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSource
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
@@ -74,6 +77,9 @@ class SocialOverviewServiceTest {
                 memoryDao = db.memoryDao(),
                 transactionRunner = tx,
                 playerCrushDao = db.playerCrushDao(),
+                socialBondDao = db.socialBondDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
             )
 
             val sync = sessionService.syncSession(
@@ -119,7 +125,6 @@ class SocialOverviewServiceTest {
                         respect = 200,
                         favorBToA = 400,
                         respectBToA = 200,
-                        specialRole = SpecialRelationType.LOVER,
                         stageAToB = RelationStage.LOVER,
                         stageBToA = RelationStage.LOVER,
                     ),
@@ -132,9 +137,32 @@ class SocialOverviewServiceTest {
                         respect = 250,
                         favorBToA = 250,
                         respectBToA = 250,
-                        specialRole = SpecialRelationType.FATHER,
                         stageAToB = RelationStage.SAME_BLOOD,
                         stageBToA = RelationStage.SAME_BLOOD,
+                    ),
+                ),
+            )
+            db.socialBondDao().insert(
+                SocialBondEntity(
+                    campaignKey = key,
+                    heroAId = minOf(targetId.value, "hero_lubu"),
+                    heroBId = maxOf(targetId.value, "hero_lubu"),
+                    bondType = BondType.LOVER,
+                    status = SocialBondStatus.ACTIVE,
+                    source = SocialBondSource.NATIVE,
+                    startedDay = 10,
+                ),
+            )
+            db.familyEvidenceDao().insertEdges(
+                listOf(
+                    FamilyEvidenceEdgeEntity(
+                        campaignKey = key,
+                        ownerId = targetId.value,
+                        targetId = "hero_wangyun",
+                        source = FamilyEvidenceSource.LIVE,
+                        slot = FamilyEvidenceSlot.FATHERS,
+                        role = FamilyEdgeRole.FATHER,
+                        observedDay = 10,
                     ),
                 ),
             )
@@ -156,7 +184,6 @@ class SocialOverviewServiceTest {
                         gameDay = 10,
                         favor = 0,
                         favorBToA = 0,
-                        specialRole = SpecialRelationType.BROTHER,
                         stageAToB = RelationStage.SAME_BLOOD,
                         stageBToA = RelationStage.SAME_BLOOD,
                     ),
@@ -167,6 +194,19 @@ class SocialOverviewServiceTest {
                         gameDay = 10,
                         favor = -950,
                         favorBToA = 0,
+                    ),
+                ),
+            )
+            db.familyEvidenceDao().insertEdges(
+                listOf(
+                    FamilyEvidenceEdgeEntity(
+                        campaignKey = key,
+                        ownerId = targetId.value,
+                        targetId = "hero_sibling_zero",
+                        source = FamilyEvidenceSource.LIVE,
+                        slot = FamilyEvidenceSlot.SIBLINGS,
+                        role = FamilyEdgeRole.BROTHER,
+                        observedDay = 10,
                     ),
                 ),
             )
@@ -204,6 +244,9 @@ class SocialOverviewServiceTest {
                 memoryDao = db.memoryDao(),
                 transactionRunner = tx,
                 playerCrushDao = db.playerCrushDao(),
+                socialBondDao = db.socialBondDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
             )
 
             val sync = sessionService.syncSession(
@@ -235,7 +278,6 @@ class SocialOverviewServiceTest {
                         gameDay = 10,
                         favor = 900,
                         favorBToA = 900,
-                        specialRole = SpecialRelationType.SPOUSE,
                         stageAToB = RelationStage.COUPLE,
                         stageBToA = RelationStage.COUPLE,
                     ),
@@ -271,7 +313,6 @@ class SocialOverviewServiceTest {
                         gameDay = 10,
                         favor = 300,
                         favorBToA = 300,
-                        specialRole = SpecialRelationType.BROTHER,
                         stageAToB = RelationStage.SAME_BLOOD,
                         stageBToA = RelationStage.SAME_BLOOD,
                     ),
@@ -307,6 +348,30 @@ class SocialOverviewServiceTest {
                     ),
                 ),
             )
+            db.socialBondDao().insert(
+                SocialBondEntity(
+                    campaignKey = key,
+                    heroAId = minOf(targetId.value, "npc_spouse"),
+                    heroBId = maxOf(targetId.value, "npc_spouse"),
+                    bondType = BondType.SPOUSE,
+                    status = SocialBondStatus.ACTIVE,
+                    source = SocialBondSource.NATIVE,
+                    startedDay = 10,
+                ),
+            )
+            db.familyEvidenceDao().insertEdges(
+                listOf(
+                    FamilyEvidenceEdgeEntity(
+                        campaignKey = key,
+                        ownerId = targetId.value,
+                        targetId = "npc_sibling",
+                        source = FamilyEvidenceSource.LIVE,
+                        slot = FamilyEvidenceSlot.SIBLINGS,
+                        role = FamilyEdgeRole.BROTHER,
+                        observedDay = 10,
+                    ),
+                ),
+            )
 
             val journal = overviewService.journal(key, 1L, targetId)
             val partners = journal.lookup!!.rows.map { it.partner.heroId.value }
@@ -337,9 +402,19 @@ class SocialOverviewServiceTest {
                     gameDay = 11,
                     favor = 1100,
                     favorBToA = 1100,
-                    specialRole = SpecialRelationType.SWORN_BOND,
                     stageAToB = RelationStage.BROTHER,
                     stageBToA = RelationStage.BROTHER,
+                ),
+            )
+            db.socialBondDao().insert(
+                SocialBondEntity(
+                    campaignKey = key,
+                    heroAId = minOf(targetId.value, playerId.value),
+                    heroBId = maxOf(targetId.value, playerId.value),
+                    bondType = BondType.SWORN_BOND,
+                    status = SocialBondStatus.ACTIVE,
+                    source = SocialBondSource.NATIVE,
+                    startedDay = 11,
                 ),
             )
             val promotedPartners = overviewService.journal(key, 1L, targetId).lookup!!.rows.map { it.partner.heroId.value }
@@ -377,10 +452,20 @@ class SocialOverviewServiceTest {
                         gameDay = 10,
                         favor = 600,
                         favorBToA = 600,
-                        specialRole = SpecialRelationType.SPOUSE,
                         stageAToB = RelationStage.COUPLE,
                         stageBToA = RelationStage.COUPLE,
                     ),
+                ),
+            )
+            db.socialBondDao().insert(
+                SocialBondEntity(
+                    campaignKey = key,
+                    heroAId = minOf(playerId.value, "npc_spouse"),
+                    heroBId = maxOf(playerId.value, "npc_spouse"),
+                    bondType = BondType.SPOUSE,
+                    status = SocialBondStatus.ACTIVE,
+                    source = SocialBondSource.NATIVE,
+                    startedDay = 10,
                 ),
             )
             val selfJournal = overviewService.journal(key, 1L, playerId)
@@ -416,6 +501,9 @@ class SocialOverviewServiceTest {
                 memoryDao = db.memoryDao(),
                 transactionRunner = tx,
                 playerCrushDao = db.playerCrushDao(),
+                socialBondDao = db.socialBondDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
             )
             val sync = sessionService.syncSession(
                 BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
@@ -488,7 +576,9 @@ class SocialOverviewServiceTest {
                 memoryDao = db.memoryDao(),
                 transactionRunner = tx,
                 playerCrushDao = db.playerCrushDao(),
-                specialRelationDao = db.specialRelationDao(),
+                socialBondDao = db.socialBondDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
             )
             val sync = sessionService.syncSession(
                 BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
@@ -504,51 +594,28 @@ class SocialOverviewServiceTest {
             val wuYi = HeroId("hero_wuyi")
             val sunShi = HeroId("hero_sunshi")
 
-            // Undirected RelationshipEntity only stores one generic specialRole per pair.
             db.relationshipDao().upsertAll(
                 listOf(
-                    RelationshipEntity(campaignKey = key, heroAId = sunCe.value, heroBId = sunJian.value, gameDay = 10, specialRole = SpecialRelationType.FATHER),
-                    RelationshipEntity(campaignKey = key, heroAId = sunCe.value, heroBId = wuYi.value, gameDay = 10, specialRole = SpecialRelationType.FATHER),
-                    RelationshipEntity(campaignKey = key, heroAId = sunCe.value, heroBId = sunShi.value, gameDay = 10, specialRole = SpecialRelationType.FATHER),
+                    RelationshipEntity(campaignKey = key, heroAId = sunCe.value, heroBId = sunJian.value, gameDay = 10),
+                    RelationshipEntity(campaignKey = key, heroAId = sunCe.value, heroBId = wuYi.value, gameDay = 10),
+                    RelationshipEntity(campaignKey = key, heroAId = sunCe.value, heroBId = sunShi.value, gameDay = 10),
                 ),
             )
-            // Directed special_relations distinguish Father (even if deceased/ENDED), Mother, and Child.
-            db.specialRelationDao().insertAll(
+            db.heroDirectoryDao().insertAll(
                 listOf(
-                    SpecialRelationEntity(
-                        campaignKey = key,
-                        ownerId = sunCe.value,
-                        partnerId = sunJian.value,
-                        role = SpecialRelationType.FATHER,
-                        status = SpecialRelationStatus.ENDED,
-                        startedDay = 1,
-                        endedDay = 5,
-                        endReason = SpecialRelationEndReason.PARTNER_DIED,
-                    ),
-                    SpecialRelationEntity(
-                        campaignKey = key,
-                        ownerId = sunCe.value,
-                        partnerId = wuYi.value,
-                        role = SpecialRelationType.MOTHER,
-                        status = SpecialRelationStatus.ACTIVE,
-                        startedDay = 1,
-                    ),
-                    SpecialRelationEntity(
-                        campaignKey = key,
-                        ownerId = sunCe.value,
-                        partnerId = sunShi.value,
-                        role = SpecialRelationType.CHILD,
-                        status = SpecialRelationStatus.ACTIVE,
-                        startedDay = 1,
-                    ),
-                    SpecialRelationEntity(
-                        campaignKey = key,
-                        ownerId = wuYi.value,
-                        partnerId = sunCe.value,
-                        role = SpecialRelationType.CHILD,
-                        status = SpecialRelationStatus.ACTIVE,
-                        startedDay = 1,
-                    ),
+                    HeroDirectoryEntity(campaignKey = key, heroId = sunCe.value, name = "Sun Ce", status = LookupPartnerStatus.ACTIVE, observedDay = 1),
+                    HeroDirectoryEntity(campaignKey = key, heroId = sunJian.value, name = "Sun Jian", status = LookupPartnerStatus.DECEASED, observedDay = 1),
+                    HeroDirectoryEntity(campaignKey = key, heroId = wuYi.value, name = "Wu Yi", status = LookupPartnerStatus.ACTIVE, observedDay = 1),
+                    HeroDirectoryEntity(campaignKey = key, heroId = sunShi.value, name = "Sun Shi", status = LookupPartnerStatus.ACTIVE, observedDay = 1),
+                ),
+            )
+            // Directed family_evidence_edges distinguish Father, Mother, and Child per viewer perspective.
+            db.familyEvidenceDao().insertEdges(
+                listOf(
+                    FamilyEvidenceEdgeEntity(campaignKey = key, ownerId = sunCe.value, targetId = sunJian.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+                    FamilyEvidenceEdgeEntity(campaignKey = key, ownerId = sunCe.value, targetId = wuYi.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.MOTHERS, role = FamilyEdgeRole.MOTHER, observedDay = 1),
+                    FamilyEvidenceEdgeEntity(campaignKey = key, ownerId = sunCe.value, targetId = sunShi.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN, role = FamilyEdgeRole.CHILD, observedDay = 1),
+                    FamilyEvidenceEdgeEntity(campaignKey = key, ownerId = wuYi.value, targetId = sunCe.value, source = FamilyEvidenceSource.LIVE, slot = FamilyEvidenceSlot.CHILDREN, role = FamilyEdgeRole.CHILD, observedDay = 1),
                 ),
             )
 
@@ -591,7 +658,9 @@ class SocialOverviewServiceTest {
                 memoryDao = db.memoryDao(),
                 transactionRunner = tx,
                 playerCrushDao = db.playerCrushDao(),
-                specialRelationDao = db.specialRelationDao(),
+                socialBondDao = db.socialBondDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
             )
             val ingestionService = EventIngestionService(
                 campaignDao = db.campaignDao(),
@@ -604,7 +673,9 @@ class SocialOverviewServiceTest {
                 transactionRunner = tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
                 playerCrushDao = db.playerCrushDao(),
-                specialRelationDao = db.specialRelationDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
             )
 
             val sync = sessionService.syncSession(
@@ -631,7 +702,6 @@ class SocialOverviewServiceTest {
                         gameDay = 10,
                         favor = 1100,
                         favorBToA = 1100,
-                        specialRole = SpecialRelationType.SWORN_BOND,
                         stageAToB = RelationStage.BROTHER,
                         stageBToA = RelationStage.BROTHER,
                     ),
@@ -647,17 +717,27 @@ class SocialOverviewServiceTest {
                     ),
                 ),
             )
-            db.specialRelationDao().insertAll(
+            db.socialBondDao().insert(
+                SocialBondEntity(
+                    campaignKey = key,
+                    heroAId = swornPair.heroA.value,
+                    heroBId = swornPair.heroB.value,
+                    bondType = BondType.SWORN_BOND,
+                    status = SocialBondStatus.ACTIVE,
+                    source = SocialBondSource.NATIVE,
+                    startedDay = 10,
+                ),
+            )
+            db.familyEvidenceDao().insertEdges(
                 listOf(
-                    SpecialRelationEntity(
+                    FamilyEvidenceEdgeEntity(
                         campaignKey = key,
                         ownerId = playerId.value,
-                        partnerId = motherId.value,
-                        role = SpecialRelationType.MOTHER,
-                        status = SpecialRelationStatus.ENDED,
-                        startedDay = 1,
-                        endedDay = 5,
-                        endReason = SpecialRelationEndReason.PARTNER_DIED,
+                        targetId = motherId.value,
+                        source = FamilyEvidenceSource.LIVE,
+                        slot = FamilyEvidenceSlot.MOTHERS,
+                        role = FamilyEdgeRole.MOTHER,
+                        observedDay = 1,
                     ),
                 ),
             )
@@ -721,7 +801,7 @@ class SocialOverviewServiceTest {
                 relationshipDao = db.relationshipDao(),
                 memoryDao = db.memoryDao(),
                 transactionRunner = tx,
-                specialRelationDao = db.specialRelationDao(),
+                socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
             )
             val sync = sessionService.syncSession(
@@ -783,7 +863,7 @@ class SocialOverviewServiceTest {
                 relationshipDao = db.relationshipDao(),
                 memoryDao = db.memoryDao(),
                 transactionRunner = tx,
-                specialRelationDao = db.specialRelationDao(),
+                socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 scenarioProfileProvider = { CaoTestData.verifiedCaoProfile() },
@@ -816,14 +896,14 @@ class SocialOverviewServiceTest {
                 campaignKey = key, organizationScope = OrganizationScope.CLAN,
                 organizationId = CaoTestData.CAO_GENTRY_ID,
                 source = OrganizationEvidenceSource.SCENARIO, slot = OrganizationEvidenceSlot.CLAN_MEMBERS,
-                status = OrganizationCoverageStatus.EMPTY, observedDay = 1,
+                status = EvidenceCoverageStatus.EMPTY, observedDay = 1,
             )
             dao.insertCoverage(listOf(coverage))
             assertEquals(RelationLevel.BONDED, level())
 
             val (missing, others) = CaoTestData.vanillaCaoClanEdges(key).partition { it.heroId == ren.value }
             dao.insertEdges(others)
-            dao.insertCoverage(listOf(coverage.copy(status = OrganizationCoverageStatus.PRESENT, observedDay = 2)))
+            dao.insertCoverage(listOf(coverage.copy(status = EvidenceCoverageStatus.PRESENT, observedDay = 2)))
             assertEquals(RelationLevel.BONDED, level())
             dao.insertEdges(missing)
             assertEquals(RelationLevel.BEST_FRIEND, level())
