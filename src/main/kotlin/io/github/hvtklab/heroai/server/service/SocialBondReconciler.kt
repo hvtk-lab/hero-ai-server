@@ -595,6 +595,33 @@ internal object SocialBondReconciler {
         return result
     }
 
+    /**
+     * Unified R1b helper returning every partner hero blocked from being marked as a player Crush
+     * because of an `ACTIVE` episode, an `UNVERIFIED` episode, or an active `ROMANCE_UNCLASSIFIED`
+     * directed evidence edge involving [playerHeroId] in either direction.
+     * Third-party romance (e.g. `Q <-> W`) never blocks `playerHeroId <-> Q`.
+     */
+    fun blockingPlayerCrushPartners(
+        playerHeroId: HeroId,
+        episodes: List<SocialBondEntity>,
+        bondEdges: List<BondEvidenceEdgeEntity>,
+    ): Set<HeroId> = buildSet {
+        for (ep in episodes) {
+            if (ep.isReverted) continue
+            if (ep.status != SocialBondStatus.ACTIVE && ep.status != SocialBondStatus.UNVERIFIED) continue
+            val pair = HeroPair.of(HeroId(ep.heroAId), HeroId(ep.heroBId))
+            if (pair.heroA == playerHeroId) add(pair.heroB)
+            else if (pair.heroB == playerHeroId) add(pair.heroA)
+        }
+        for (edge in bondEdges) {
+            if (edge.isReverted || edge.bondType != BondEvidenceType.ROMANCE_UNCLASSIFIED) continue
+            if (edge.ownerId == edge.targetId) continue
+            val pair = HeroPair.of(HeroId(edge.ownerId), HeroId(edge.targetId))
+            if (pair.heroA == playerHeroId) add(pair.heroB)
+            else if (pair.heroB == playerHeroId) add(pair.heroA)
+        }
+    }
+
     internal fun RelationStage.toBondOrNull(): BondType? = when {
         this == RelationStage.GIRLFRIEND -> BondType.BELOVED
         this == RelationStage.LOVER -> BondType.LOVER

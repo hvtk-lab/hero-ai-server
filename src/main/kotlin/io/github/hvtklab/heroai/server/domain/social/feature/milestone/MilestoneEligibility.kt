@@ -54,12 +54,37 @@ internal object MilestoneEligibility {
         return stage == RelationStage.GIRLFRIEND || stage == RelationStage.LOVER
     }
 
+    /**
+     * Builds a bidirectional index of living native romantic partners (`spouse`, classified `romance`,
+     * and `unclassifiedRomance`) per hero once per monthly round (`#81`, R1a/D22).
+     */
+    fun indexNativeRomancePartners(
+        heroes: List<HeroSnapshot>,
+        liveHeroIds: Set<HeroId>? = null,
+    ): Map<HeroId, Set<HeroId>> {
+        val index = linkedMapOf<HeroId, MutableSet<HeroId>>()
+        fun link(a: HeroId, b: HeroId) {
+            if (a == b) return
+            if (liveHeroIds != null && (a !in liveHeroIds || b !in liveHeroIds)) return
+            index.getOrPut(a) { linkedSetOf() }.add(b)
+            index.getOrPut(b) { linkedSetOf() }.add(a)
+        }
+        for (hero in heroes) {
+            val bonds = hero.nativeSocial?.bonds ?: continue
+            bonds.spouse?.forEach { link(hero.heroId, it) }
+            bonds.romance?.keys?.forEach { link(hero.heroId, it) }
+            bonds.unclassifiedRomance?.forEach { link(hero.heroId, it) }
+        }
+        return index
+    }
+
     fun partnersAvailable(
         heroA: HeroSnapshot,
         heroB: HeroSnapshot,
         playerHeroId: HeroId?,
         working: Map<HeroPair, Relationship>,
         liveHeroIds: Set<HeroId>? = null,
+        nativeRomancePartnersByHero: Map<HeroId, Set<HeroId>> = emptyMap(),
     ): Boolean {
         val pairBond = working[HeroPair.of(heroA.heroId, heroB.heroId)]?.bond
         val nativeLoverUnsynced = pairBond != BondType.LOVER &&
@@ -70,14 +95,14 @@ internal object MilestoneEligibility {
             return !nativeLoverUnsynced &&
                 !isMarriedNativelyOrLocally(npc, working, liveHeroIds) &&
                 !isPlayerSpouse(npc, playerHeroId) &&
-                !hasOtherRomancePartner(npc.heroId, playerHeroId, working, liveHeroIds)
+                !hasOtherRomancePartner(npc.heroId, playerHeroId, working, liveHeroIds, nativeRomancePartnersByHero, npc)
         }
         return !nativeLoverUnsynced &&
             !isMarriedNativelyOrLocally(heroA, working, liveHeroIds) &&
             !isMarriedNativelyOrLocally(heroB, working, liveHeroIds) &&
             !isPlayerRomancePartner(heroA, playerHeroId) && !isPlayerRomancePartner(heroB, playerHeroId) &&
-            !hasOtherRomancePartner(heroA.heroId, heroB.heroId, working, liveHeroIds) &&
-            !hasOtherRomancePartner(heroB.heroId, heroA.heroId, working, liveHeroIds)
+            !hasOtherRomancePartner(heroA.heroId, heroB.heroId, working, liveHeroIds, nativeRomancePartnersByHero, heroA) &&
+            !hasOtherRomancePartner(heroB.heroId, heroA.heroId, working, liveHeroIds, nativeRomancePartnersByHero, heroB)
     }
 
     private fun isMarriedNativelyOrLocally(
@@ -123,19 +148,43 @@ internal object MilestoneEligibility {
         excludePartnerId: HeroId,
         working: Map<HeroPair, Relationship>,
         liveHeroIds: Set<HeroId>?,
-    ): Boolean = working.values.any { rel ->
-        if (rel.bond != BondType.BELOVED &&
-            rel.bond != BondType.LOVER &&
-            rel.bond != BondType.SPOUSE
+        nativeRomancePartnersByHero: Map<HeroId, Set<HeroId>> = emptyMap(),
+        heroSnapshot: HeroSnapshot? = null,
+    ): Boolean {
+        if (nativeRomancePartnersByHero[heroId]?.any { otherId ->
+                otherId != excludePartnerId && (liveHeroIds == null || otherId in liveHeroIds)
+            } == true
         ) {
-            return@any false
+            return true
         }
-        val otherId = when {
-            rel.pair.heroA == heroId && rel.pair.heroB != excludePartnerId -> rel.pair.heroB
-            rel.pair.heroB == heroId && rel.pair.heroA != excludePartnerId -> rel.pair.heroA
-            else -> return@any false
+        val directBonds = heroSnapshot?.nativeSocial?.bonds
+        if (directBonds != null) {
+            val directOthers = sequence {
+                directBonds.spouse?.let { yieldAll(it) }
+                directBonds.romance?.keys?.let { yieldAll(it) }
+                directBonds.unclassifiedRomance?.let { yieldAll(it) }
+            }
+            if (directOthers.any { otherId ->
+                    otherId != heroId && otherId != excludePartnerId && (liveHeroIds == null || otherId in liveHeroIds)
+                }
+            ) {
+                return true
+            }
         }
-        liveHeroIds == null || otherId in liveHeroIds
+        return working.values.any { rel ->
+            if (rel.bond != BondType.BELOVED &&
+                rel.bond != BondType.LOVER &&
+                rel.bond != BondType.SPOUSE
+            ) {
+                return@any false
+            }
+            val otherId = when {
+                rel.pair.heroA == heroId && rel.pair.heroB != excludePartnerId -> rel.pair.heroB
+                rel.pair.heroB == heroId && rel.pair.heroA != excludePartnerId -> rel.pair.heroA
+                else -> return@any false
+            }
+            liveHeroIds == null || otherId in liveHeroIds
+        }
     }
 
     fun hasSwornSlot(

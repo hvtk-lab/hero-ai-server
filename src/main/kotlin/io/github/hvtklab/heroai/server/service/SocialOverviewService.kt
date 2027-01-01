@@ -23,8 +23,10 @@ import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.social.OrganizationAffiliationResolver
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
+import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
@@ -53,6 +55,7 @@ class SocialOverviewService(
     private val log: Logger = DiagLog.session,
     private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
     private val heroDirectoryDao: HeroDirectoryDao? = null,
+    private val bondEvidenceDao: BondEvidenceDao? = null,
 ) {
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
         val status = sessionService.getServerStatus()
@@ -202,7 +205,7 @@ class SocialOverviewService(
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             val isCrush = heroId != null && heroId.value in crushHeroIds
             val canMarkCrush = if (heroId != null && playerId != null && playerId != heroId) {
-                val hasBlockingBond = hasBlockingBondEpisode(campaignKey, playerId, heroId)
+                val hasBlockingBond = hasBlockingBondEpisode(campaignKey, playerId, heroId, cutoffDay)
                 PlayerCrushPolicy.evaluate(
                     playerHeroId = playerId,
                     targetHeroId = heroId,
@@ -236,7 +239,7 @@ class SocialOverviewService(
             if (isCrush) {
                 val playerId = status.activeCampaign?.playerId ?: return@inTransaction null
                 val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
-                val hasBlockingBond = hasBlockingBondEpisode(campaignKey, playerId, heroId)
+                val hasBlockingBond = hasBlockingBondEpisode(campaignKey, playerId, heroId, cutoffDay)
                 var familyAvailable = true
                 val familySnap = runCatching { familyEvidenceDao?.snapshotAt(campaignKey, cutoffDay) }
                     .onFailure { familyAvailable = false }
@@ -274,12 +277,30 @@ class SocialOverviewService(
             )
         }
 
-    private suspend fun hasBlockingBondEpisode(campaignKey: String, playerId: HeroId, targetId: HeroId): Boolean {
-        val dao = socialBondDao ?: return false
+    private suspend fun hasBlockingBondEpisode(
+        campaignKey: String,
+        playerId: HeroId,
+        targetId: HeroId,
+        cutoffDay: Int,
+    ): Boolean {
         val pair = HeroPair.of(playerId, targetId)
-        return dao.findByPair(campaignKey, pair.heroA.value, pair.heroB.value).any { ep ->
+        val hasLifecycleBond = socialBondDao?.findByPair(campaignKey, pair.heroA.value, pair.heroB.value)?.any { ep ->
             !ep.isReverted && (ep.status == SocialBondStatus.ACTIVE || ep.status == SocialBondStatus.UNVERIFIED)
+        } == true
+        if (hasLifecycleBond) return true
+        val evidenceDao = bondEvidenceDao ?: return false
+        val edges = runCatching { evidenceDao.findEdgesAt(campaignKey, cutoffDay) }.getOrElse {
+            log.warn(
+                DiagLog.line(
+                    "crush_bond_evidence_read_failed",
+                    "campaignKey" to campaignKey,
+                    "cutoffDay" to cutoffDay,
+                    "error" to (it.message ?: it::class.simpleName),
+                ),
+            )
+            return true
         }
+        return targetId in SocialBondReconciler.blockingPlayerCrushPartners(playerId, emptyList(), edges)
     }
 
     private suspend fun requireActiveSession(campaignKey: String, epoch: Long): Pair<BridgeSessionEntity, ServerStatusDto> {

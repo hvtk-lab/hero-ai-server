@@ -78,6 +78,7 @@ fun main(args: Array<String>) {
         scenarioProfileProvider = eventIngestionService::retainedProfileFor,
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
+        bondEvidenceDao = database.bondEvidenceDao(),
     )
     val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
         heroAiModule(

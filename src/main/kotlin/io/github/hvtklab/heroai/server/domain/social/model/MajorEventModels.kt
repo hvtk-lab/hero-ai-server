@@ -154,6 +154,9 @@ internal class MonthlyRound(
 ) {
     val heroes = event.heroes
     val heroById = heroes.associateBy { it.heroId }
+    val nativeRomancePartnersByHero: Map<HeroId, Set<HeroId>> =
+        io.github.hvtklab.heroai.server.domain.social.feature.milestone.MilestoneEligibility
+            .indexNativeRomancePartners(heroes, heroById.keys)
     val working = existingRelationships.toMutableMap()
     val modifiedPairs = linkedSetOf<HeroPair>()
     val commands = mutableListOf<ServerCommand>()

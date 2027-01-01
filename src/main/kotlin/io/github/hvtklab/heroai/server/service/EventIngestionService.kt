@@ -607,18 +607,14 @@ class EventIngestionService(
             existingHydrated
         }
 
-        // Reconcile player crush marks using active, unverified, and unclassified-romance evidence + ProposalEligibility kinship.
+        // Reconcile player crush marks using unified ACTIVE/UNVERIFIED/ROMANCE_UNCLASSIFIED helper (R1b) + ProposalEligibility kinship.
         val effectiveCrushes = if (tick.hasRoster && playerCrushDao != null && markedCrushes.isNotEmpty()) {
-            val activeUnclassifiedRomancePairs = bondEvidenceDao?.findActiveEdgesByCampaign(key)
-                .orEmpty()
-                .filter { !it.isReverted && it.endedDay == null && it.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED }
-                .mapTo(hashSetOf()) { HeroPair.of(HeroId(it.ownerId), HeroId(it.targetId)) }
-            val playerBondPartners = buildSet {
-                for (pair in activeBondsNow.keys + unverifiedBondsNow.keys + activeUnclassifiedRomancePairs) {
-                    if (pair.heroA == playerHeroId) add(pair.heroB)
-                    else if (pair.heroB == playerHeroId) add(pair.heroA)
-                }
-            }
+            val activeBondEdgesNow = bondEvidenceDao?.findEdgesAt(key, gameDay).orEmpty()
+            val playerBondPartners = SocialBondReconciler.blockingPlayerCrushPartners(
+                playerHeroId = playerHeroId,
+                episodes = persistedBondRows,
+                bondEdges = activeBondEdgesNow,
+            )
             val blocked = mutableListOf<HeroId>()
             val allowed = linkedSetOf<HeroId>()
             for (crushId in markedCrushes) {
@@ -906,10 +902,32 @@ class EventIngestionService(
         val allBondRows = socialBondDao?.findAllByCampaign(campaign.campaignKey).orEmpty()
         val activeBonds = if (allBondRows.isEmpty()) emptyMap() else SocialBondReconciler.effectiveActiveBonds(allBondRows)
         val unverifiedBonds = if (allBondRows.isEmpty()) emptyMap() else SocialBondReconciler.unverifiedBonds(allBondRows)
-        val activeUnclassifiedRomancePairs = bondEvidenceDao?.findActiveEdgesByCampaign(campaign.campaignKey)
-            .orEmpty()
-            .filter { !it.isReverted && it.endedDay == null && it.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED }
+        val activeBondEdgesAtCutoff = bondEvidenceDao?.findEdgesAt(campaign.campaignKey, gameDay).orEmpty()
+        val activeUnclassifiedRomancePairs = activeBondEdgesAtCutoff
+            .filter { !it.isReverted && it.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED }
             .mapTo(hashSetOf()) { HeroPair.of(HeroId(it.ownerId), HeroId(it.targetId)) }
+        val activeRomancePartnersByHero = linkedMapOf<HeroId, MutableSet<HeroId>>().apply {
+            fun link(a: HeroId, b: HeroId) {
+                if (a == b) return
+                getOrPut(a) { linkedSetOf() }.add(b)
+                getOrPut(b) { linkedSetOf() }.add(a)
+            }
+            for ((pair, bond) in activeBonds) {
+                if (bond == BondType.BELOVED || bond == BondType.LOVER || bond == BondType.SPOUSE) {
+                    link(pair.heroA, pair.heroB)
+                }
+            }
+            for (edge in activeBondEdgesAtCutoff) {
+                if (edge.isReverted) continue
+                if (edge.bondType == BondEvidenceType.BELOVED ||
+                    edge.bondType == BondEvidenceType.LOVER ||
+                    edge.bondType == BondEvidenceType.SPOUSE ||
+                    edge.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED
+                ) {
+                    link(HeroId(edge.ownerId), HeroId(edge.targetId))
+                }
+            }
+        }
         val pendingRepairs = pendingCommandDao.findUnacked(campaign.campaignKey)
             .mapNotNull { decodeStoredCommand(it.payloadJson) as? RevokeRelationCommand }
             .mapTo(hashSetOf()) { it.pair }
@@ -969,6 +987,33 @@ class EventIngestionService(
                 DiagLog.line(
                     "player_decision_deferred",
                     "reason" to "unclassified_romance_evidence",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "gameDay" to gameDay,
+                ),
+            )
+            return 0
+        }
+        // R1a: Defer romance-establishing replies when a participant has a living third-party romance (including U).
+        fun hasThirdPartyRomance(heroId: HeroId, excludePartnerId: HeroId): Boolean =
+            activeRomancePartnersByHero[heroId]?.any { otherId ->
+                otherId != excludePartnerId && (liveHeroIds == null || otherId in liveHeroIds)
+            } == true
+        val blockedByThirdPartyRomance = when {
+            !wouldMutateBond -> false
+            context is PendingChoiceContext.Proposal &&
+                (context.kind == ProposalKind.CONFESS || context.kind == ProposalKind.MARRY) ->
+                hasThirdPartyRomance(context.npcId, playerHeroId)
+            context is PendingChoiceContext.LoveRival ->
+                hasThirdPartyRomance(context.suitorId, context.crushId) ||
+                    hasThirdPartyRomance(context.crushId, context.suitorId)
+            else -> false
+        }
+        if (blockedByThirdPartyRomance) {
+            log.info(
+                DiagLog.line(
+                    "player_decision_deferred",
+                    "reason" to "third_party_romance_evidence",
                     "campaignKey" to campaign.campaignKey,
                     "commandId" to event.commandId.value,
                     "gameDay" to gameDay,
