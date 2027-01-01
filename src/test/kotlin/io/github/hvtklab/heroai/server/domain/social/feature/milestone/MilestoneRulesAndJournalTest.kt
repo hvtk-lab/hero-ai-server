@@ -23,19 +23,13 @@ import io.github.hvtklab.heroai.server.domain.social.compatibility.Compatibility
 import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompatibility
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.BondRules
-import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.domain.social.settings.ConflictLevel
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettings
-import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceCoverageEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import io.github.hvtklab.heroai.server.service.NativeOutgoingReconciler
 import io.github.hvtklab.heroai.server.service.SocialBondReconciler
@@ -186,28 +180,12 @@ class MilestoneRulesAndJournalTest {
                 source = SocialBondSource.NATIVE, startedDay = 100,
             ),
         )
-        val edges = listOf(
-            BondEvidenceEdgeEntity(campaignKey = "k", ownerId = "b", targetId = "c", source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 200),
-            BondEvidenceEdgeEntity(campaignKey = "k", ownerId = "c", targetId = "b", source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 200),
-        )
-        val coverage = listOf("a", "b", "c").flatMap { owner ->
-            listOf(
-                BondEvidenceCoverageEntity(campaignKey = "k", ownerId = owner, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SWORN, status = EvidenceCoverageStatus.EMPTY, observedDay = 200),
-                BondEvidenceCoverageEntity(campaignKey = "k", ownerId = owner, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, status = EvidenceCoverageStatus.EMPTY, observedDay = 200),
-                BondEvidenceCoverageEntity(
-                    campaignKey = "k", ownerId = owner, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE,
-                    status = if (owner == "a") EvidenceCoverageStatus.EMPTY else EvidenceCoverageStatus.PRESENT, observedDay = 200,
-                ),
-            )
-        }
         val diff = SocialBondReconciler.reconcile(
             campaignKey = "k",
             playerHeroId = player,
             gameDay = 200,
             heroes = listOf(a, b, c),
             existingEpisodes = existing,
-            activeBondEdges = edges,
-            latestBondCoverage = coverage,
             deceasedHeroIds = emptySet(),
         )
 
@@ -424,19 +402,6 @@ class MilestoneRulesAndJournalTest {
                 source = SocialBondSource.NATIVE, startedDay = 100,
             ),
         )
-        val edges = listOf(
-            BondEvidenceEdgeEntity(campaignKey = "k", ownerId = widow.heroId.value, targetId = deadSpouse.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 200),
-        )
-        val coverage = listOf(divorcedA.heroId.value, divorcedB.heroId.value, widow.heroId.value, newSuitor.heroId.value).flatMap { owner ->
-            listOf(
-                BondEvidenceCoverageEntity(campaignKey = "k", ownerId = owner, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SWORN, status = EvidenceCoverageStatus.EMPTY, observedDay = 200),
-                BondEvidenceCoverageEntity(campaignKey = "k", ownerId = owner, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, status = EvidenceCoverageStatus.EMPTY, observedDay = 200),
-                BondEvidenceCoverageEntity(
-                    campaignKey = "k", ownerId = owner, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE,
-                    status = if (owner == widow.heroId.value) EvidenceCoverageStatus.PRESENT else EvidenceCoverageStatus.EMPTY, observedDay = 200,
-                ),
-            )
-        }
         val diff = SocialBondReconciler.reconcile(
             campaignKey = "k",
             playerHeroId = player,
@@ -448,8 +413,6 @@ class MilestoneRulesAndJournalTest {
                 newSuitor.copy(nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet()))),
             ),
             existingEpisodes = existingRows,
-            activeBondEdges = edges,
-            latestBondCoverage = coverage,
             deceasedHeroIds = setOf(deadSpouse),
         )
         assertTrue(diff.memories.any { it.content.templateKey == "journal.bond_ended.divorce" })
@@ -544,11 +507,9 @@ class MilestoneRulesAndJournalTest {
         )
         val simA = HeroSnapshot(
             HeroId("sim_a"), "Sim A", gender = HeroGender.MALE,
-            nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet())),
         )
         val simB = HeroSnapshot(
             HeroId("sim_b"), "Sim B", gender = HeroGender.FEMALE,
-            nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet())),
         )
         val marriedM = HeroSnapshot(
             HeroId("m_m"), "Married M", gender = HeroGender.MALE,
@@ -577,22 +538,12 @@ class MilestoneRulesAndJournalTest {
                 source = SocialBondSource.SIMULATION, startedDay = 120,
             ),
         )
-        val edges = listOf(
-            BondEvidenceEdgeEntity(campaignKey = "k", ownerId = "s_a", targetId = "s_b", source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondEvidenceType.LOVER, observedDay = 200),
-            BondEvidenceEdgeEntity(campaignKey = "k", ownerId = "s_b", targetId = "s_a", source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondEvidenceType.LOVER, observedDay = 200),
-            BondEvidenceEdgeEntity(campaignKey = "k", ownerId = "m_m", targetId = "m_wife", source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 200),
-            BondEvidenceEdgeEntity(campaignKey = "k", ownerId = "m_wife", targetId = "m_m", source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 200),
-            BondEvidenceEdgeEntity(campaignKey = "k", ownerId = "m_m", targetId = "affair_f", source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondEvidenceType.LOVER, observedDay = 200),
-            BondEvidenceEdgeEntity(campaignKey = "k", ownerId = "affair_f", targetId = "m_m", source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondEvidenceType.LOVER, observedDay = 200),
-        )
         val bondDiff = SocialBondReconciler.reconcile(
             campaignKey = "k",
             playerHeroId = player,
             gameDay = 200,
             heroes = heroes,
             existingEpisodes = existingBonds,
-            activeBondEdges = edges,
-            latestBondCoverage = emptyList(),
             deceasedHeroIds = emptySet(),
         )
         // Native unmarried LOVER preserved without overwriting (D12); simulation LOVER untouched without absent coverage.

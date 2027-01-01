@@ -143,7 +143,6 @@ class Review81R1ToR4RegressionTest {
                     HeroSnapshot(npcB, "B", nativeSocial = NativeSocialSnapshot(bonds = uSnapshot(npcA))),
                 ),
                 db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertTrue(diffU.isEmpty)
             assertNull(db.socialBondDao().findAllByCampaign("c1").single { it.id == simId }.nativeConfirmedGameDay)
@@ -355,7 +354,6 @@ class Review81R1ToR4RegressionTest {
                     HeroSnapshot(npcB, "B", nativeSocial = NativeSocialSnapshot(bonds = loverSnapshot(npcA))),
                 ),
                 db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertTrue(disagreeDiff.isEmpty)
             assertTrue(disagreeDiff.conflictLogs.isNotEmpty())
@@ -368,7 +366,6 @@ class Review81R1ToR4RegressionTest {
                     HeroSnapshot(npcB, "B", nativeSocial = NativeSocialSnapshot(bonds = loverSnapshot(npcA))),
                 ),
                 db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(epNpc), swapDiff.endings.map { it.id })
             assertEquals(SocialBondEndReason.SUPERSEDED, swapDiff.endings.single().endReason)
@@ -410,7 +407,6 @@ class Review81R1ToR4RegressionTest {
                     ),
                 ),
                 db.socialBondDao().findAllByCampaign("c2"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(epPlayer), playerSwapDiff.endings.map { it.id })
             assertEquals(SocialBondEndReason.SUPERSEDED, playerSwapDiff.endings.single().endReason)
@@ -447,14 +443,12 @@ class Review81R1ToR4RegressionTest {
             assertTrue(
                 SocialBondReconciler.reconcile(
                     "c1", player, 15, partialSworn, db.socialBondDao().findAllByCampaign("c1"),
-                    emptyList(), emptyList(), useCurrentTickObservations = true,
                 ).isEmpty,
             )
 
             // R4.1: Bilateral empty sworn + U two-way closes SWORN_BOND with SUPERSEDED (no DIVORCED, no fake LOVER).
             val endSworn = SocialBondReconciler.reconcile(
                 "c1", player, 20, heroesU, db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(swornId), endSworn.endings.map { it.id })
             assertEquals(SocialBondEndReason.SUPERSEDED, endSworn.endings.single().endReason)
@@ -477,7 +471,6 @@ class Review81R1ToR4RegressionTest {
             )
             val endSpouse = SocialBondReconciler.reconcile(
                 "c2", player, 25, heroesU, db.socialBondDao().findAllByCampaign("c2"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(spouseId), endSpouse.endings.map { it.id })
             assertEquals(SocialBondEndReason.DIVORCED, endSpouse.endings.single().endReason)

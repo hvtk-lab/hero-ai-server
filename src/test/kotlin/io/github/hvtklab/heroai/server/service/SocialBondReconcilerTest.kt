@@ -23,16 +23,10 @@ import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
-import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
-import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceCoverageEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.nio.file.Files
@@ -191,28 +185,23 @@ class SocialBondReconcilerTest {
     @Test
     fun c01_c05_competingClaimsResolveByPriorityDeterministicallyWithoutDivorce() {
         val pair = HeroPair.of(player, wuGuotai)
-        val heroes = listOf(HeroSnapshot(player, "A"), HeroSnapshot(wuGuotai, "B"))
-        val allFour = listOf(
-            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = player.value, targetId = wuGuotai.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SWORN, bondType = BondEvidenceType.SWORN_BOND, observedDay = 100),
-            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = wuGuotai.value, targetId = player.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondEvidenceType.LOVER, observedDay = 100),
-            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = player.value, targetId = wuGuotai.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondEvidenceType.BELOVED, observedDay = 100),
-            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = wuGuotai.value, targetId = player.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 100),
-        )
+        val a = HeroSnapshot(player, "A", nativeSocial = NativeSocialSnapshot(
+            bonds = NativeBondSnapshot(sworn = setOf(wuGuotai), romance = mapOf(wuGuotai to BondType.BELOVED)),
+        ))
+        val b = HeroSnapshot(wuGuotai, "B", nativeSocial = NativeSocialSnapshot(
+            bonds = NativeBondSnapshot(romance = mapOf(player to BondType.LOVER), spouse = setOf(player)),
+        ))
         val permutations = listOf(
-            allFour,
-            allFour.reversed(),
-            listOf(allFour[2], allFour[0], allFour[3], allFour[1]),
-            listOf(allFour[1], allFour[3], allFour[0], allFour[2]),
+            listOf(a, b),
+            listOf(b, a),
         )
         for (perm in permutations) {
             val diff = SocialBondReconciler.reconcile(
                 campaignKey = "c1",
                 playerHeroId = player,
                 gameDay = 100,
-                heroes = heroes,
+                heroes = perm,
                 existingEpisodes = emptyList(),
-                activeBondEdges = perm,
-                latestBondCoverage = emptyList(),
             )
             val created = diff.inserts.single()
             assertEquals(pair.heroA.value, created.heroAId)
@@ -224,15 +213,12 @@ class SocialBondReconcilerTest {
         }
 
         // B05: BELOVED beats SWORN_BOND deterministically.
-        val belovedVsSworn = allFour.filter { it.bondType == BondEvidenceType.SWORN_BOND || it.bondType == BondEvidenceType.BELOVED }
         val diffBeloved = SocialBondReconciler.reconcile(
             campaignKey = "c1",
             playerHeroId = player,
             gameDay = 100,
-            heroes = heroes,
+            heroes = listOf(a, b.copy(nativeSocial = null)),
             existingEpisodes = emptyList(),
-            activeBondEdges = belovedVsSworn,
-            latestBondCoverage = emptyList(),
         )
         assertEquals(BondType.BELOVED, diffBeloved.inserts.single().bondType)
         assertTrue(diffBeloved.conflictLogs.isNotEmpty())
@@ -249,45 +235,34 @@ class SocialBondReconcilerTest {
                 source = SocialBondSource.NATIVE, startedDay = 50,
             ),
         )
-        val heroes = listOf(HeroSnapshot(wuGuotai, "Wu"), HeroSnapshot(other, "Other"))
-
-        // B06: Only one side reports EMPTY -> must NOT end.
-        val oneSidedCov = listOf(
-            BondEvidenceCoverageEntity(campaignKey = "c1", ownerId = wuGuotai.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SWORN, status = EvidenceCoverageStatus.EMPTY, observedDay = 100),
-            BondEvidenceCoverageEntity(campaignKey = "c1", ownerId = other.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SWORN, status = EvidenceCoverageStatus.UNAVAILABLE, observedDay = 100),
-        )
+        val emptySworn = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = emptySet()))
+        val wu = HeroSnapshot(wuGuotai, "Wu", nativeSocial = emptySworn)
+        val otherHero = HeroSnapshot(other, "Other")
         val oneSidedDiff = SocialBondReconciler.reconcile(
             campaignKey = "c1", playerHeroId = player, gameDay = 100,
-            heroes = heroes, existingEpisodes = existing, activeBondEdges = emptyList(), latestBondCoverage = oneSidedCov,
+            heroes = listOf(wu, otherHero), existingEpisodes = existing,
         )
         assertTrue(oneSidedDiff.isEmpty)
 
         // C03: Missing from roster with deceasedHeroIds = null/empty must NOT mark PARTNER_DIED.
         val missingPartnerDiff = SocialBondReconciler.reconcile(
             campaignKey = "c1", playerHeroId = player, gameDay = 100,
-            heroes = listOf(HeroSnapshot(wuGuotai, "Wu")), existingEpisodes = existing, activeBondEdges = emptyList(),
-            latestBondCoverage = oneSidedCov, deceasedHeroIds = emptySet(),
+            heroes = listOf(wu), existingEpisodes = existing, deceasedHeroIds = emptySet(),
         )
         assertTrue(missingPartnerDiff.isEmpty)
 
         // Pending bond command protects against ending even on bilateral EMPTY.
-        val bilateralEmpty = listOf(wuGuotai.value, other.value).flatMap { owner ->
-            BondEvidenceSlot.entries.map { slot ->
-                BondEvidenceCoverageEntity(campaignKey = "c1", ownerId = owner, source = BondEvidenceSource.LIVE, slot = slot, status = EvidenceCoverageStatus.EMPTY, observedDay = 105)
-            }
-        }
+        val bilateralEmpty = listOf(wu, otherHero.copy(nativeSocial = emptySworn))
         val guarded = SocialBondReconciler.reconcile(
             campaignKey = "c1", playerHeroId = player, gameDay = 105,
-            heroes = heroes, existingEpisodes = existing, activeBondEdges = emptyList(),
-            latestBondCoverage = bilateralEmpty, pendingBondPairs = setOf(pair),
+            heroes = bilateralEmpty, existingEpisodes = existing, pendingBondPairs = setOf(pair),
         )
         assertTrue(guarded.isEmpty)
 
         // B07: Bilateral confirmed EMPTY without pending command ends episode once.
         val endedDiff = SocialBondReconciler.reconcile(
             campaignKey = "c1", playerHeroId = player, gameDay = 106,
-            heroes = heroes, existingEpisodes = existing, activeBondEdges = emptyList(),
-            latestBondCoverage = bilateralEmpty,
+            heroes = bilateralEmpty, existingEpisodes = existing,
         )
         val ending = endedDiff.endings.single()
         assertEquals(10L, ending.id)
@@ -309,15 +284,13 @@ class SocialBondReconcilerTest {
                 ),
             )
             // Confirming BELOVED on day 120 ends UNVERIFIED episode and inserts new ACTIVE NATIVE episode.
-            val confirmEdge = listOf(
-                BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = wuGuotai.value, targetId = player.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondEvidenceType.BELOVED, observedDay = 120),
+            val confirmed = NativeSocialSnapshot(
+                bonds = NativeBondSnapshot(romance = mapOf(player to BondType.BELOVED)),
             )
             val diff = SocialBondReconciler.reconcile(
                 campaignKey = "c1", playerHeroId = player, gameDay = 120,
-                heroes = listOf(HeroSnapshot(player, "P"), HeroSnapshot(wuGuotai, "W")),
+                heroes = listOf(HeroSnapshot(player, "P"), HeroSnapshot(wuGuotai, "W", nativeSocial = confirmed)),
                 existingEpisodes = db.socialBondDao().findAllByCampaign("c1"),
-                activeBondEdges = confirmEdge,
-                latestBondCoverage = emptyList(),
             )
             assertEquals(listOf(legacyId), diff.endings.map { it.id })
             assertEquals(SocialBondEndReason.SUPERSEDED, diff.endings.single().endReason)

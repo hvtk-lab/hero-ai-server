@@ -11,9 +11,7 @@ import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
-import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.RomanceObservation
@@ -23,8 +21,6 @@ import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.domain.social.model.isRomantic
 import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 import io.github.hvtklab.heroai.server.domain.social.model.priorityRank
-import io.github.hvtklab.heroai.server.domain.social.model.toBondTypeOrNull
-import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import io.github.hvtklab.heroai.server.logging.DiagLog
@@ -77,23 +73,15 @@ internal object RomanticBondPolicy {
  * - At most one non-reverted `ACTIVE` episode exists per canonical pair (C01).
  */
 internal object SocialBondReconciler {
-    private data class OwnerSlot(
-        val ownerId: String,
-        val slot: BondEvidenceSlot,
-    )
-
     fun reconcile(
         campaignKey: String,
         playerHeroId: HeroId,
         gameDay: Int,
         heroes: List<HeroSnapshot>,
         existingEpisodes: List<SocialBondEntity>,
-        activeBondEdges: List<BondEvidenceEdgeEntity>,
-        latestBondCoverage: List<BondEvidenceCoverageEntity>,
         pendingBondPairs: Set<HeroPair> = emptySet(),
         deceasedHeroIds: Set<HeroId>? = null,
         protectedKinshipPairs: Set<HeroPair> = emptySet(),
-        useCurrentTickObservations: Boolean = false,
     ): SocialBondSyncDiff {
         if (heroes.isEmpty() && existingEpisodes.isEmpty()) return SocialBondSyncDiff()
 
@@ -115,127 +103,41 @@ internal object SocialBondReconciler {
             }
         }
 
-        val coverageBySlot = hashMapOf<OwnerSlot, EvidenceCoverageStatus>()
-        for (cov in latestBondCoverage) {
-            if (!cov.isReverted && cov.source == BondEvidenceSource.LIVE) {
-                coverageBySlot[OwnerSlot(cov.ownerId, cov.slot)] = cov.status
-            }
-        }
-
-        // Index directed LIVE claims and unclassified romance partners.
-        // When useCurrentTickObservations is true (production DayTick), claims and readability come
-        // strictly from the current tick's HeroSnapshot.nativeSocial.bonds so retained historical edges
-        // never resurrect revoked bonds (F2) and stale EMPTY coverage never causes false DIVORCED (F3).
+        // Only current native observations can confirm presence or absence.
         val claimsByPair = linkedMapOf<HeroPair, MutableSet<BondType>>()
         val unclassifiedRomancePairs = hashSetOf<HeroPair>()
-        val edgePairsByOwnerTarget = hashSetOf<Triple<String, String, BondEvidenceSlot>>()
-
-        val currentSworn = hashMapOf<String, Set<String>?>()
-        val currentRomance = hashMapOf<String, Map<String, BondType>?>()
-        val currentUnclassified = hashMapOf<String, Set<String>>()
-        val currentSpouse = hashMapOf<String, Set<String>?>()
-
-        for (hero in heroes) {
-            val ownerId = hero.heroId.value
-            val bonds = hero.nativeSocial?.bonds ?: continue
-            bonds.sworn?.asSequence()
-                ?.filter { it.value != ownerId }
-                ?.mapTo(hashSetOf()) { it.value }
-                ?.let { set ->
-                    currentSworn[ownerId] = set
-                    if (useCurrentTickObservations) {
-                        for (targetId in set) {
-                            val pair = HeroPair.of(hero.heroId, HeroId(targetId))
-                            claimsByPair.getOrPut(pair) { linkedSetOf() }.add(BondType.SWORN_BOND)
-                            edgePairsByOwnerTarget += Triple(ownerId, targetId, BondEvidenceSlot.SWORN)
-                        }
-                    }
-                }
-            bonds.romance?.entries?.asSequence()
-                ?.filter { (id, _) -> id.value != ownerId }
-                ?.associateTo(hashMapOf()) { (id, type) -> id.value to type }
-                ?.let { map ->
-                    currentRomance[ownerId] = map
-                    if (useCurrentTickObservations) {
-                        for ((targetId, type) in map) {
-                            val pair = HeroPair.of(hero.heroId, HeroId(targetId))
-                            claimsByPair.getOrPut(pair) { linkedSetOf() }.add(type)
-                            edgePairsByOwnerTarget += Triple(ownerId, targetId, BondEvidenceSlot.ROMANCE)
-                        }
-                    }
-                }
-            bonds.unclassifiedRomance?.asSequence()
-                ?.filter { it.value != ownerId }
-                ?.mapTo(hashSetOf()) { it.value }
-                ?.let { set ->
-                    currentUnclassified[ownerId] = set
-                    for (targetId in set) {
-                        unclassifiedRomancePairs += HeroPair.of(hero.heroId, HeroId(targetId))
-                    }
-                }
-            bonds.spouse?.asSequence()
-                ?.filter { it.value != ownerId }
-                ?.mapTo(hashSetOf()) { it.value }
-                ?.let { set ->
-                    currentSpouse[ownerId] = set
-                    if (useCurrentTickObservations) {
-                        for (targetId in set) {
-                            val pair = HeroPair.of(hero.heroId, HeroId(targetId))
-                            claimsByPair.getOrPut(pair) { linkedSetOf() }.add(BondType.SPOUSE)
-                            edgePairsByOwnerTarget += Triple(ownerId, targetId, BondEvidenceSlot.SPOUSE)
-                        }
-                    }
-                }
+        fun claim(owner: HeroId, target: HeroId, bond: BondType) {
+            if (owner == target) return
+            val pair = HeroPair.of(owner, target)
+            claimsByPair.getOrPut(pair) { linkedSetOf() }.add(bond)
         }
-
-        if (!useCurrentTickObservations) {
-            for (edge in activeBondEdges) {
-                if (edge.isReverted || edge.endedDay != null || edge.source != BondEvidenceSource.LIVE) continue
-                if (edge.ownerId == edge.targetId) continue
-                val pair = HeroPair.of(HeroId(edge.ownerId), HeroId(edge.targetId))
-                if (edge.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED) {
-                    unclassifiedRomancePairs += pair
-                } else {
-                    edge.bondType.toBondTypeOrNull()?.let { bond ->
-                        claimsByPair.getOrPut(pair) { linkedSetOf() }.add(bond)
-                    }
-                }
-                edgePairsByOwnerTarget += Triple(edge.ownerId, edge.targetId, edge.slot)
+        for (hero in heroes) {
+            val owner = hero.heroId
+            val bonds = hero.nativeSocial?.bonds ?: continue
+            for (target in bonds.sworn.orEmpty()) claim(owner, target, BondType.SWORN_BOND)
+            for ((target, type) in bonds.romance.orEmpty()) claim(owner, target, type)
+            for (target in bonds.unclassifiedRomance.orEmpty()) {
+                if (target != owner) unclassifiedRomancePairs += HeroPair.of(owner, target)
             }
+            for (target in bonds.spouse.orEmpty()) claim(owner, target, BondType.SPOUSE)
         }
 
         // Observe player stage bonds when explicit (never ends rows on its own).
         for (hero in heroes) {
             if (hero.heroId == playerHeroId) continue
             val stageBond = hero.nativeSocial?.playerRelationship?.stage?.stage?.toBondOrNull() ?: continue
-            val pair = HeroPair.of(hero.heroId, playerHeroId)
-            claimsByPair.getOrPut(pair) { linkedSetOf() }.add(stageBond)
+            claim(hero.heroId, playerHeroId, stageBond)
         }
 
-        fun isSlotReadable(ownerId: String, slot: BondEvidenceSlot): Boolean {
-            if (HeroId(ownerId) !in heroById) return false
-            if (useCurrentTickObservations) {
-                return when (slot) {
-                    BondEvidenceSlot.SWORN -> ownerId in currentSworn
-                    BondEvidenceSlot.ROMANCE -> ownerId in currentRomance
-                    BondEvidenceSlot.SPOUSE -> ownerId in currentSpouse
-                }
+        fun confirmsAbsence(owner: HeroId, target: HeroId, slot: BondEvidenceSlot): Boolean {
+            val observed = heroById[owner]?.nativeSocial?.bonds ?: return false
+            return when (slot) {
+                BondEvidenceSlot.SWORN -> observed.sworn?.let { target !in it } == true
+                BondEvidenceSlot.ROMANCE -> observed.romance?.let {
+                    target !in it && target !in observed.unclassifiedRomance.orEmpty()
+                } == true
+                BondEvidenceSlot.SPOUSE -> observed.spouse?.let { target !in it } == true
             }
-            val status = coverageBySlot[OwnerSlot(ownerId, slot)] ?: return false
-            return status == EvidenceCoverageStatus.PRESENT || status == EvidenceCoverageStatus.EMPTY
-        }
-
-        fun hasEdge(ownerId: String, targetId: String, slot: BondEvidenceSlot): Boolean {
-            if (useCurrentTickObservations) {
-                return when (slot) {
-                    BondEvidenceSlot.SWORN -> targetId in currentSworn[ownerId].orEmpty()
-                    BondEvidenceSlot.ROMANCE ->
-                        targetId in currentRomance[ownerId].orEmpty() ||
-                            targetId in currentUnclassified[ownerId].orEmpty()
-                    BondEvidenceSlot.SPOUSE -> targetId in currentSpouse[ownerId].orEmpty()
-                }
-            }
-            return Triple(ownerId, targetId, slot) in edgePairsByOwnerTarget
         }
 
         fun slotFor(bond: BondType): BondEvidenceSlot = when (bond) {
@@ -245,18 +147,18 @@ internal object SocialBondReconciler {
         }
 
         fun confirmsAbsenceForPair(pair: HeroPair, bond: BondType): Boolean {
-            val a = pair.heroA.value
-            val b = pair.heroB.value
+            val a = pair.heroA
+            val b = pair.heroB
             val slot = slotFor(bond)
             if ((bond == BondType.BELOVED || bond == BondType.LOVER) && pair in unclassifiedRomancePairs) {
                 return false
             }
-            val aClear = isSlotReadable(a, slot) && !hasEdge(a, b, slot)
-            val bClear = isSlotReadable(b, slot) && !hasEdge(b, a, slot)
+            val aClear = confirmsAbsence(a, b, slot)
+            val bClear = confirmsAbsence(b, a, slot)
             if (bond == BondType.BELOVED || bond == BondType.LOVER) {
                 // Confirming absence of an unmarried romance also requires confirming no promotion to spouse.
-                val aNoSpouse = isSlotReadable(a, BondEvidenceSlot.SPOUSE) && !hasEdge(a, b, BondEvidenceSlot.SPOUSE)
-                val bNoSpouse = isSlotReadable(b, BondEvidenceSlot.SPOUSE) && !hasEdge(b, a, BondEvidenceSlot.SPOUSE)
+                val aNoSpouse = confirmsAbsence(a, b, BondEvidenceSlot.SPOUSE)
+                val bNoSpouse = confirmsAbsence(b, a, BondEvidenceSlot.SPOUSE)
                 return aClear && bClear && aNoSpouse && bNoSpouse
             }
             return aClear && bClear
@@ -267,12 +169,12 @@ internal object SocialBondReconciler {
                 (oldBond == BondType.LOVER && newBond == BondType.BELOVED)
             if (!isUnmarriedSwap) return false
             if (oldBond in rawClaims || BondType.SPOUSE in rawClaims || pair in unclassifiedRomancePairs) return false
-            val a = pair.heroA.value
-            val b = pair.heroB.value
+            val a = pair.heroA
+            val b = pair.heroB
             val heroA = heroById[pair.heroA] ?: return false
             val heroB = heroById[pair.heroB] ?: return false
-            val aNoSpouse = isSlotReadable(a, BondEvidenceSlot.SPOUSE) && !hasEdge(a, b, BondEvidenceSlot.SPOUSE)
-            val bNoSpouse = isSlotReadable(b, BondEvidenceSlot.SPOUSE) && !hasEdge(b, a, BondEvidenceSlot.SPOUSE)
+            val aNoSpouse = confirmsAbsence(a, b, BondEvidenceSlot.SPOUSE)
+            val bNoSpouse = confirmsAbsence(b, a, BondEvidenceSlot.SPOUSE)
             if (!aNoSpouse || !bNoSpouse) return false
             val romA = heroA.nativeSocial?.bonds.observeRomanceToward(pair.heroB)
             val romB = heroB.nativeSocial?.bonds.observeRomanceToward(pair.heroA)

@@ -20,16 +20,12 @@ import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompat
 import io.github.hvtklab.heroai.server.domain.social.compatibility.PairCompatibility
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.SocialInteractionResolver
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.domain.social.settings.ConflictLevel
-import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.NativeOutgoingBaselineEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import kotlin.random.Random
@@ -252,19 +248,12 @@ class NativeOutgoingReconcilerTest {
                 startedDay = 72000,
             ),
         )
-        val activeEdges = listOf(
-            BondEvidenceEdgeEntity(campaignKey = "camp", ownerId = spouseId.value, targetId = prisonerId.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 72700),
-            BondEvidenceEdgeEntity(campaignKey = "camp", ownerId = spouseId.value, targetId = deadId.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 72700),
-        )
-
         val diff = SocialBondReconciler.reconcile(
             campaignKey = "camp",
             playerHeroId = player,
             gameDay = 72700,
             heroes = heroes,
             existingEpisodes = existingRows,
-            activeBondEdges = activeEdges,
-            latestBondCoverage = emptyList(),
             deceasedHeroIds = setOf(deadId),
         )
 

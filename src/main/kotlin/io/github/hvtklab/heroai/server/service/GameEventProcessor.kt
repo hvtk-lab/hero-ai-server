@@ -485,19 +485,15 @@ class GameEventProcessor(
             .toSet()
 
         val bondDiff = if (tick.hasRoster && socialBondDao != null) {
-            val bondSnap = bondEvidenceDao?.snapshotAt(key, gameDay)
             SocialBondReconciler.reconcile(
                 campaignKey = key,
                 playerHeroId = playerHeroId,
                 gameDay = gameDay,
                 heroes = rawEvent.heroes,
                 existingEpisodes = existingBondRows,
-                activeBondEdges = bondSnap?.edges.orEmpty(),
-                latestBondCoverage = bondSnap?.coverage.orEmpty(),
                 pendingBondPairs = pendingBondPairs,
                 deceasedHeroIds = rawEvent.deceasedHeroIds,
                 protectedKinshipPairs = protectedKinshipPairs,
-                useCurrentTickObservations = true,
             ).also { diff ->
                 applySocialBondDiff(diff)
                 audits.addAll(diff.conflictLogs)

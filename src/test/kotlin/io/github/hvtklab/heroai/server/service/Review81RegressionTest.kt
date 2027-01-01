@@ -423,7 +423,7 @@ class Review81RegressionTest {
             ),
         )
         assertTrue(
-            SocialBondReconciler.reconcile("c1", player, 20, heroes, beloved, emptyList(), emptyList(), useCurrentTickObservations = true).isEmpty,
+            SocialBondReconciler.reconcile("c1", player, 20, heroes, beloved).isEmpty,
         )
         // UNVERIFIED SPOUSE must survive when only SWORN is readable.
         val unverifiedSpouse = listOf(
@@ -433,14 +433,14 @@ class Review81RegressionTest {
             ),
         )
         assertTrue(
-            SocialBondReconciler.reconcile("c1", player, 20, heroes, unverifiedSpouse, emptyList(), emptyList(), useCurrentTickObservations = true).isEmpty,
+            SocialBondReconciler.reconcile("c1", player, 20, heroes, unverifiedSpouse).isEmpty,
         )
         // F4.2: When both sides confirm BELOVED & SPOUSE empty while SWORN is present, downgrade succeeds once.
         val confirmedHeroes = listOf(
             HeroSnapshot(npcA, "A", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(npcB), romance = emptyMap(), spouse = emptySet()))),
             HeroSnapshot(npcB, "B", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(npcA), romance = emptyMap(), spouse = emptySet()))),
         )
-        val downgraded = SocialBondReconciler.reconcile("c1", player, 21, confirmedHeroes, beloved, emptyList(), emptyList(), useCurrentTickObservations = true)
+        val downgraded = SocialBondReconciler.reconcile("c1", player, 21, confirmedHeroes, beloved)
         assertEquals(listOf(1L), downgraded.endings.map { it.id })
         assertEquals(BondType.SWORN_BOND, downgraded.inserts.single().bondType)
     }
@@ -598,11 +598,11 @@ class Review81RegressionTest {
                 source = SocialBondSource.SIMULATION, startedDay = 10,
             ),
         )
-        val diffExisting = SocialBondReconciler.reconcile("c1", player, 12, heroes, beloved, emptyList(), emptyList(), useCurrentTickObservations = true)
+        val diffExisting = SocialBondReconciler.reconcile("c1", player, 12, heroes, beloved)
         assertTrue(diffExisting.isEmpty)
 
         // F7.3: No prior history -> never fabricates LOVER.
-        val diffNone = SocialBondReconciler.reconcile("c1", player, 12, heroes, emptyList(), emptyList(), emptyList(), useCurrentTickObservations = true)
+        val diffNone = SocialBondReconciler.reconcile("c1", player, 12, heroes, emptyList())
         assertTrue(diffNone.isEmpty)
     }
 
@@ -626,7 +626,6 @@ class Review81RegressionTest {
             // F8.2: Before native confirmation, bilateral EMPTY keeps SIMULATION bond ACTIVE.
             val beforeConfirm = SocialBondReconciler.reconcile(
                 "c1", player, 11, emptyBoth, db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertTrue(beforeConfirm.isEmpty)
 
@@ -637,7 +636,6 @@ class Review81RegressionTest {
             )
             val confirmDiff = SocialBondReconciler.reconcile(
                 "c1", player, 12, presentBoth, db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(SocialBondConfirmation(id, 12)), confirmDiff.confirmations)
             db.socialBondDao().markNativeConfirmed(id, 12)
@@ -647,7 +645,6 @@ class Review81RegressionTest {
             // F8.1: Day 13 bilateral EMPTY now closes episode once with DIVORCED.
             val endDiff = SocialBondReconciler.reconcile(
                 "c1", player, 13, emptyBoth, db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(id), endDiff.endings.map { it.id })
             assertEquals(SocialBondEndReason.DIVORCED, endDiff.endings.single().endReason)
@@ -658,7 +655,6 @@ class Review81RegressionTest {
             assertTrue(
                 SocialBondReconciler.reconcile(
                     "c1", player, 12, emptyBoth, db.socialBondDao().findAllByCampaign("c1"),
-                    emptyList(), emptyList(), useCurrentTickObservations = true,
                 ).isEmpty,
             )
         } finally {
