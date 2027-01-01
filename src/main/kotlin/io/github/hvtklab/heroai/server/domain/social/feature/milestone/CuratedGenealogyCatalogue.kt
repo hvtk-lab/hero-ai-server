@@ -79,7 +79,7 @@ data class CuratedGenealogyCatalogue(
             "Curated genealogy $label must declare a valid non-placeholder clanId"
         }
         require(anchorHeroIds.isNotEmpty()) {
-            "Curated genealogy $label must declare at least one anchorHeroId"
+            "Curated genealogy $label must declare at least one hero in anchors"
         }
         for (anchorId in anchorHeroIds) {
             require(anchorId.isNotBlank() && !isPlaceholderId(anchorId)) {
@@ -271,7 +271,7 @@ private data class CuratedGenealogyPackDto(
     val version: String,
     val familyName: String,
     val clanId: String,
-    val anchorHeroIds: List<String>,
+    val anchors: Map<String, String>,
     val requiredFatherLinks: List<CuratedFatherRequirementDto> = emptyList(),
     val requiredSiblingPairs: List<List<String>> = emptyList(),
     val noFatherAnchors: List<String> = emptyList(),
@@ -285,12 +285,16 @@ private data class CuratedGenealogyPackDto(
             else GenealogyNode.NativeHero(id)
 
         require(id.isNotBlank()) { "Curated genealogy pack $sourceFile has blank id" }
+        // English names document the pack. Only native IDs participate in verification.
+        for ((heroId, name) in anchors) {
+            require(name.isNotBlank()) { "Blank English name for anchor $heroId in $sourceFile" }
+        }
         val catalogue = CuratedGenealogyCatalogue(
             id = id,
             version = version,
             familyName = familyName,
             clanId = clanId,
-            anchorHeroIds = anchorHeroIds.toCollection(linkedSetOf()),
+            anchorHeroIds = anchors.keys,
             requiredFatherLinks = requiredFatherLinks.map { it.child to it.father },
             requiredSiblingPairs = requiredSiblingPairs.map { pair ->
                 require(pair.size == 2) { "Sibling pair must have 2 hero IDs in $sourceFile ($version): $pair" }

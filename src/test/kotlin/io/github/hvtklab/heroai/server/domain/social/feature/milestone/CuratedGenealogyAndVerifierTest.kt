@@ -16,8 +16,8 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestDa
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.CAO_HONG_ID
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.CAO_REN_ID
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.CAO_SONG_ID
-import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.CAO_V2_FIXTURE
-import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.CAO_V2_VERSION
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.CAO_PEI_FIXTURE
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.CAO_PEI_VERSION
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.CAO_XIU_ID
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.campaign
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData.edge
@@ -50,7 +50,7 @@ import kotlin.test.assertTrue
 
 internal object CaoTestData {
     const val campaign = "camp-cao"
-    const val CAO_V2_VERSION = "cao-v2"
+    const val CAO_PEI_VERSION = "cao-pei-v1"
     const val CAO_GENTRY_ID = "GI100715"
     const val CAO_SONG_ID = "WJ10819"
     const val CAO_CAO_ID = "WJ10001"
@@ -62,11 +62,11 @@ internal object CaoTestData {
     const val CAO_SHI_ID = "WJ1014002"
     const val CAO_PI_ID = "WJ10104"
 
-    const val CAO_GRANDPARENT_ID = "placeholder:cao-gp-1"
-    const val CAO_BRANCH_PARENT_ID = "placeholder:cao-p-2"
-    const val CAO_HONG_PARENT_ID = "placeholder:cao-p-hong"
-    const val CAO_XIU_GP_ID = "placeholder:cao-p-xiu-gp"
-    const val CAO_XIU_PARENT_ID = "placeholder:cao-p-xiu"
+    const val CAO_GRANDPARENT_ID = "placeholder:cao-pei-common-ancestor"
+    const val CAO_BRANCH_PARENT_ID = "placeholder:cao-pei-ren-chun-father"
+    const val CAO_HONG_PARENT_ID = "placeholder:cao-pei-hong-father"
+    const val CAO_XIU_GP_ID = "placeholder:cao-pei-xiu-grandfather"
+    const val CAO_XIU_PARENT_ID = "placeholder:cao-pei-xiu-father"
 
     val CAO_ANCHOR_HERO_IDS: Set<String> = linkedSetOf(
         CAO_SONG_ID,
@@ -78,9 +78,9 @@ internal object CaoTestData {
         CAO_XIU_ID,
     )
 
-    val CAO_V2_FIXTURE = CuratedGenealogyCatalogue(
-        id = "cao",
-        version = CAO_V2_VERSION,
+    val CAO_PEI_FIXTURE = CuratedGenealogyCatalogue(
+        id = "cao-pei",
+        version = CAO_PEI_VERSION,
         familyName = "Cao of Pei",
         clanId = CAO_GENTRY_ID,
         anchorHeroIds = CAO_ANCHOR_HERO_IDS,
@@ -105,7 +105,7 @@ internal object CaoTestData {
             CuratedParentLink(GenealogyNode.NativeHero(CAO_XIU_ID), GenealogyNode.Anonymous(CAO_XIU_PARENT_ID), ParentalRole.FATHER),
         ),
         sourceCitations = listOf("Records of the Three Kingdoms, vols. 1 and 9"),
-        reviewNotes = "Test fixture mirroring current cao-v2 schema.",
+        reviewNotes = "Test fixture mirroring current cao-pei-v1 schema.",
     )
 
     val emptySnap = NativeFamilySnapshot(
@@ -246,24 +246,24 @@ class CuratedGenealogyAndVerifierTest {
         for (scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS) {
             val result = VanillaCampaignVerifier.verify(
                 campaign, scenarioId, 1, anchors, clanEdges, clanCov,
-                catalogue = CAO_V2_FIXTURE,
+                catalogue = CAO_PEI_FIXTURE,
                 scenarioProfile = profile,
             )
             assertTrue(result.verified, "Expected $scenarioId to verify, got ${result.reason}")
-            assertEquals(CAO_V2_VERSION, result.catalogueVersion)
+            assertEquals(CAO_PEI_VERSION, result.catalogueVersion)
         }
         // Deceased Cao De and Cao Song absent from DB edges still verify via runtime scenarioProfile.
         val showOnly = anchors.filter { it.ownerId != CAO_DE_ID && it.ownerId != CAO_SONG_ID }
         assertTrue(
             VanillaCampaignVerifier.verify(
                 campaign, "S10102", 1, showOnly,
-                catalogue = CAO_V2_FIXTURE,
+                catalogue = CAO_PEI_FIXTURE,
                 scenarioProfile = profile,
             ).verified,
         )
 
-        val curatedEdges = anchors + CAO_V2_FIXTURE.toReadOnlyEdges(campaign)
-        assertTrue(CAO_V2_FIXTURE.toReadOnlyEdges(campaign).all {
+        val curatedEdges = anchors + CAO_PEI_FIXTURE.toReadOnlyEdges(campaign)
+        assertTrue(CAO_PEI_FIXTURE.toReadOnlyEdges(campaign).all {
             it.source == FamilyEvidenceSource.CURATED_HISTORICAL
         })
 
@@ -309,19 +309,19 @@ class CuratedGenealogyAndVerifierTest {
     fun rejectsUnknownScenariosAndModifiedCopiesReusingVanillaIds() {
         val anchors = vanillaCaoAnchorEdges()
         val profile = verifiedCaoProfile()
-        val unknown = VanillaCampaignVerifier.verify(campaign, "S99999", 1, anchors, catalogue = CAO_V2_FIXTURE, scenarioProfile = profile)
+        val unknown = VanillaCampaignVerifier.verify(campaign, "S99999", 1, anchors, catalogue = CAO_PEI_FIXTURE, scenarioProfile = profile)
         assertFalse(unknown.verified)
         assertEquals(VanillaVerificationFailure.UNSUPPORTED_SCENARIO, unknown.failure)
 
-        val missingProfile = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, catalogue = CAO_V2_FIXTURE, scenarioProfile = null)
+        val missingProfile = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, catalogue = CAO_PEI_FIXTURE, scenarioProfile = null)
         assertFalse(missingProfile.verified)
         assertEquals(VanillaVerificationFailure.MISSING_SCENARIO_PROFILE, missingProfile.failure)
 
-        val badProfile = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, catalogue = CAO_V2_FIXTURE, scenarioProfile = verifiedCaoProfile(profileId = "mod-1"))
+        val badProfile = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, catalogue = CAO_PEI_FIXTURE, scenarioProfile = verifiedCaoProfile(profileId = "mod-1"))
         assertFalse(badProfile.verified)
         assertEquals(VanillaVerificationFailure.UNVERIFIED_PROFILE, badProfile.failure)
 
-        val badHash = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, catalogue = CAO_V2_FIXTURE, scenarioProfile = verifiedCaoProfile(heroSha = "bad"))
+        val badHash = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, catalogue = CAO_PEI_FIXTURE, scenarioProfile = verifiedCaoProfile(heroSha = "bad"))
         assertFalse(badHash.verified)
         assertEquals(VanillaVerificationFailure.CATALOGUE_HASH_MISMATCH, badHash.failure)
 
@@ -337,7 +337,7 @@ class CuratedGenealogyAndVerifierTest {
                 ),
             )
         }
-        val overrideRes = VanillaCampaignVerifier.verify(campaign, "S10102", 1, emptyList(), catalogue = CAO_V2_FIXTURE, scenarioProfile = verifiedCaoProfile(overrideAnchors = runtimeOverride))
+        val overrideRes = VanillaCampaignVerifier.verify(campaign, "S10102", 1, emptyList(), catalogue = CAO_PEI_FIXTURE, scenarioProfile = verifiedCaoProfile(overrideAnchors = runtimeOverride))
         assertFalse(overrideRes.verified)
         assertEquals(VanillaVerificationFailure.MISSING_RUNTIME_ANCHOR_LINK, overrideRes.failure)
 
@@ -345,7 +345,7 @@ class CuratedGenealogyAndVerifierTest {
         val emptyAnchors = CaoTestData.CAO_ANCHOR_HERO_IDS.associate { HeroId(it) to CaoTestData.emptySnap }
         val emptyRuntimeResult = VanillaCampaignVerifier.verify(
             campaign, "S10102", 1, anchors,
-            catalogue = CAO_V2_FIXTURE,
+            catalogue = CAO_PEI_FIXTURE,
             scenarioProfile = verifiedCaoProfile(overrideAnchors = emptyAnchors),
         )
         assertFalse(emptyRuntimeResult.verified, "Stored SCENARIO links must never mask empty runtime anchors")
@@ -375,7 +375,7 @@ class CuratedGenealogyAndVerifierTest {
         assertFalse(
             VanillaCampaignVerifier.verify(
                 campaign, "S10102", 1, anchors,
-                catalogue = CAO_V2_FIXTURE,
+                catalogue = CAO_PEI_FIXTURE,
                 scenarioProfile = verifiedCaoProfile(overrideAnchors = missingOneLink),
             ).verified,
         )
@@ -389,7 +389,7 @@ class CuratedGenealogyAndVerifierTest {
                 assertFalse(
                     VanillaCampaignVerifier.verify(
                         campaign, "S10102", 1, stored,
-                        catalogue = CAO_V2_FIXTURE,
+                        catalogue = CAO_PEI_FIXTURE,
                         scenarioProfile = verifiedCaoProfile(overrideAnchors = loaded),
                     ).verified,
                     "A reverse child entry cannot prove a directed father slot",
@@ -399,21 +399,21 @@ class CuratedGenealogyAndVerifierTest {
 
         // Mod reusing S10102 and hero IDs but giving Cao Ren an alternate scenario father.
         val modified = anchors + edge(CAO_REN_ID, "WJ99999", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS)
-        val modResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, modified, catalogue = CAO_V2_FIXTURE, scenarioProfile = profile)
+        val modResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, modified, catalogue = CAO_PEI_FIXTURE, scenarioProfile = profile)
         assertFalse(modResult.verified)
         assertEquals(VanillaVerificationFailure.CONTRADICTING_ANCHOR_FATHER, modResult.failure)
         assertNull(modResult.catalogue)
 
         // Mod removing Cao Ren from GI100715 clan membership.
         val alteredClan = vanillaCaoClanEdges().filterNot { it.heroId == CAO_REN_ID }
-        val clanResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, alteredClan, catalogue = CAO_V2_FIXTURE, scenarioProfile = profile)
+        val clanResult = VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, alteredClan, catalogue = CAO_PEI_FIXTURE, scenarioProfile = profile)
         assertFalse(clanResult.verified)
         assertEquals(VanillaVerificationFailure.CLAN_ANCHOR_MISMATCH, clanResult.failure)
 
         // A verified session never enables a second campaign with missing/unverified proof.
         val otherCampaign = "camp-mod"
-        assertTrue(VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, catalogue = CAO_V2_FIXTURE, scenarioProfile = profile).verified)
-        assertFalse(VanillaCampaignVerifier.verify(otherCampaign, "S10102", 1, vanillaCaoAnchorEdges(otherCampaign), catalogue = CAO_V2_FIXTURE, scenarioProfile = null).verified)
+        assertTrue(VanillaCampaignVerifier.verify(campaign, "S10102", 1, anchors, catalogue = CAO_PEI_FIXTURE, scenarioProfile = profile).verified)
+        assertFalse(VanillaCampaignVerifier.verify(otherCampaign, "S10102", 1, vanillaCaoAnchorEdges(otherCampaign), catalogue = CAO_PEI_FIXTURE, scenarioProfile = null).verified)
     }
 
     @Test
@@ -429,7 +429,7 @@ class CuratedGenealogyAndVerifierTest {
         val fiveOnly = verifiedCaoProfile(overrideAnchors = CaoTestData.fiveOriginalCaoAnchorFamilies() + xiahouAnchorFamilies())
         val fiveOnlyResult = VanillaCampaignVerifier.verifyAll(campaign, "S10102", 1, nativeEdges, scenarioProfile = fiveOnly)
         assertTrue(fiveOnlyResult.verified)
-        assertEquals(listOf("xiahou-v1"), fiveOnlyResult.catalogues.map { it.version })
+        assertEquals(listOf("xiahou-qiao-v1"), fiveOnlyResult.catalogues.map { it.version })
 
         // Original 5 valid Cao anchors, omit Cao Xiu, give Cao Hong an unexpected father, keep Xiahou valid.
         val hongContradiction = CaoTestData.fiveOriginalCaoAnchorFamilies().toMutableMap().apply {
@@ -440,10 +440,10 @@ class CuratedGenealogyAndVerifierTest {
             scenarioProfile = verifiedCaoProfile(overrideAnchors = hongContradiction),
         )
         assertTrue(res1.verified)
-        assertEquals(listOf("xiahou-v1"), res1.catalogues.map { it.version })
+        assertEquals(listOf("xiahou-qiao-v1"), res1.catalogues.map { it.version })
         val caoCheck1 = VanillaCampaignVerifier.verify(
             campaign, "S10102", 1, nativeEdges,
-            catalogue = CAO_V2_FIXTURE,
+            catalogue = CAO_PEI_FIXTURE,
             scenarioProfile = verifiedCaoProfile(overrideAnchors = hongContradiction),
         )
         assertFalse(caoCheck1.verified)
@@ -458,7 +458,7 @@ class CuratedGenealogyAndVerifierTest {
             scenarioProfile = verifiedCaoProfile(overrideAnchors = xiuContradiction),
         )
         assertTrue(res2.verified)
-        assertEquals(listOf("xiahou-v1"), res2.catalogues.map { it.version })
+        assertEquals(listOf("xiahou-qiao-v1"), res2.catalogues.map { it.version })
 
         // Both families failing leaves native-only evidence working cleanly.
         val bothInvalid = VanillaCampaignVerifier.verifyAll(
@@ -470,15 +470,50 @@ class CuratedGenealogyAndVerifierTest {
     }
 
     @Test
+    fun anchorNamesDocumentNativeIdsAndOldArraysAreRejected() {
+        val pack = """
+            {
+              "id": "sun-wu",
+              "version": "sun-wu-v1",
+              "familyName": "Sun of Wu",
+              "clanId": "GI999999",
+              "anchors": {"WJ20001": "Sun Jian", "WJ20002": "Sun Ce"},
+              "curatedLinks": [
+                { "child": "WJ20001", "parent": "placeholder:sun-wu-common-ancestor" },
+                { "child": "WJ20002", "parent": "placeholder:sun-wu-common-ancestor" }
+              ],
+              "sourceCitations": ["Synthetic test data"],
+              "reviewNotes": "Names are documentation only."
+            }
+        """.trimIndent()
+        fun decode(text: String) = CuratedGenealogyRegistry.decodePack("sun-wu.json", text)
+
+        val decoded = decode(pack)
+        assertEquals(setOf("WJ20001", "WJ20002"), decoded.anchorHeroIds)
+        assertEquals(decoded, decode(pack.replace("Sun Jian", "Another name")))
+
+        val blank = assertFailsWith<IllegalArgumentException> { decode(pack.replace("Sun Jian", "  ")) }
+        assertTrue(blank.message.orEmpty().contains("WJ20001"))
+        assertTrue(blank.message.orEmpty().contains("sun-wu.json"))
+
+        val oldFormat = pack.replace(
+            """"anchors": {"WJ20001": "Sun Jian", "WJ20002": "Sun Ce"}""",
+            """"anchorHeroIds": ["WJ20001", "WJ20002"]""",
+        )
+        val obsolete = assertFailsWith<IllegalArgumentException> { decode(oldFormat) }
+        assertTrue(obsolete.message.orEmpty().contains("anchorHeroIds"))
+    }
+
+    @Test
     fun r3AndStrictPackValidationRejectIncompleteMalformedLegacyAndCollidingPacks() {
         // R3: Two synthetic native heroes with shared placeholder father, no anchors or required links.
         val r3Json = """
             {
-              "id": "sun",
-              "version": "sun-v1",
+              "id": "sun-wu",
+              "version": "sun-wu-v1",
               "familyName": "Sun of Wu",
               "clanId": "GI999999",
-              "anchorHeroIds": [],
+              "anchors": {},
               "curatedLinks": [
                 { "child": "WJ20001", "parent": "placeholder:sun-p-1", "role": "FATHER" },
                 { "child": "WJ20002", "parent": "placeholder:sun-p-1", "role": "FATHER" }
@@ -488,19 +523,19 @@ class CuratedGenealogyAndVerifierTest {
             }
         """.trimIndent()
         val r3Err = assertFailsWith<IllegalArgumentException> {
-            CuratedGenealogyRegistry.decodePack("sun.json", r3Json)
+            CuratedGenealogyRegistry.decodePack("sun-wu.json", r3Json)
         }
-        assertTrue(r3Err.message.orEmpty().contains("sun.json"), "Expected filename in error: ${r3Err.message}")
-        assertTrue(r3Err.message.orEmpty().contains("anchorHeroId"), "Expected missing declaration in error: ${r3Err.message}")
+        assertTrue(r3Err.message.orEmpty().contains("sun-wu.json"), "Expected filename in error: ${r3Err.message}")
+        assertTrue(r3Err.message.orEmpty().contains("anchors"), "Expected missing declaration in error: ${r3Err.message}")
 
         // Partial declaration omitting one native endpoint must fail with filename and undeclared ID.
         val partialJson = """
             {
-              "id": "sun",
-              "version": "sun-v1",
+              "id": "sun-wu",
+              "version": "sun-wu-v1",
               "familyName": "Sun of Wu",
               "clanId": "GI999999",
-              "anchorHeroIds": ["WJ20001"],
+              "anchors": {"WJ20001": "Sun Jian"},
               "curatedLinks": [
                 { "child": "WJ20001", "parent": "placeholder:sun-p-1", "role": "FATHER" },
                 { "child": "WJ20002", "parent": "placeholder:sun-p-1", "role": "FATHER" }
@@ -510,19 +545,19 @@ class CuratedGenealogyAndVerifierTest {
             }
         """.trimIndent()
         val partialErr = assertFailsWith<IllegalArgumentException> {
-            CuratedGenealogyRegistry.decodePack("sun.json", partialJson)
+            CuratedGenealogyRegistry.decodePack("sun-wu.json", partialJson)
         }
-        assertTrue(partialErr.message.orEmpty().contains("sun.json"))
+        assertTrue(partialErr.message.orEmpty().contains("sun-wu.json"))
         assertTrue(partialErr.message.orEmpty().contains("WJ20002"))
 
         // Obsolete legacyVariants field fails strictly even though shared wire ContractJson ignores unknown keys.
         val legacyFieldJson = """
             {
-              "id": "sun",
-              "version": "sun-v1",
+              "id": "sun-wu",
+              "version": "sun-wu-v1",
               "familyName": "Sun of Wu",
               "clanId": "GI999999",
-              "anchorHeroIds": ["WJ20001", "WJ20002"],
+              "anchors": {"WJ20001": "Sun Jian", "WJ20002": "Sun Ce"},
               "curatedLinks": [
                 { "child": "WJ20001", "parent": "placeholder:sun-p-1", "role": "FATHER" },
                 { "child": "WJ20002", "parent": "placeholder:sun-p-1", "role": "FATHER" }
@@ -540,10 +575,10 @@ class CuratedGenealogyAndVerifierTest {
 
         // Unsorted or duplicate index entries fail fast.
         assertFailsWith<IllegalArgumentException> {
-            CuratedGenealogyRegistry.decodePackFileNames("""["xiahou.json", "cao.json"]""")
+            CuratedGenealogyRegistry.decodePackFileNames("""["xiahou-qiao.json", "cao-pei.json"]""")
         }
         assertFailsWith<IllegalArgumentException> {
-            CuratedGenealogyRegistry.decodePackFileNames("""["cao.json", "cao.json"]""")
+            CuratedGenealogyRegistry.decodePackFileNames("""["cao-pei.json", "cao-pei.json"]""")
         }
 
         // Cross-pack placeholder collision between two current packs fails fast.
@@ -572,7 +607,7 @@ class CuratedGenealogyAndVerifierTest {
 
         // Required father / sibling / noFather consistency and self-loop checks.
         assertFailsWith<IllegalArgumentException> {
-            CAO_V2_FIXTURE.validate(knownRealHeroIds = setOf(CAO_GRANDPARENT_ID))
+            CAO_PEI_FIXTURE.validate(knownRealHeroIds = setOf(CAO_GRANDPARENT_ID))
         }
         assertFailsWith<IllegalArgumentException> {
             CuratedGenealogyCatalogue(
@@ -647,7 +682,7 @@ class CuratedGenealogyAndVerifierTest {
                 sourceCitations = emptyList(), reviewNotes = "test",
             )
         }
-        assertNotNull(CAO_V2_FIXTURE.reviewNotes)
+        assertNotNull(CAO_PEI_FIXTURE.reviewNotes)
         assertTrue(CuratedGenealogyCatalogue.isPlaceholderId(CAO_GRANDPARENT_ID))
         assertFalse(CuratedGenealogyCatalogue.isPlaceholderId(CAO_CAO_ID))
     }
@@ -656,12 +691,12 @@ class CuratedGenealogyAndVerifierTest {
     fun registryDiscoversPacksInSortedOrderAndValidatesEveryRegisteredPack() {
         val packFiles = CuratedGenealogyRegistry.loadPackFileNames()
         assertEquals(packFiles.sorted(), packFiles)
-        assertTrue(packFiles.containsAll(listOf("cao.json", "xiahou.json")))
+        assertTrue(packFiles.containsAll(listOf("cao-pei.json", "xiahou-qiao.json")))
 
         val packs = CuratedGenealogyRegistry.ALL_PACKS
-        assertEquals(packFiles.size, packs.size)
+        assertEquals(packFiles, packs.map { "${it.id}.json" })
         val versions = packs.map { it.version }.toSet()
-        assertTrue(versions.containsAll(listOf("cao-v2", "xiahou-v1")))
+        assertTrue(versions.containsAll(listOf("cao-pei-v1", "xiahou-qiao-v1")))
 
         // Every discovered pack must independently validate and emit only CURATED_HISTORICAL edges.
         for (pack in packs) {
@@ -693,7 +728,7 @@ class CuratedGenealogyAndVerifierTest {
         )
         assertEquals(true, evidence.verification?.verified)
         val activeVersions = evidence.verification?.catalogues?.map { it.version }.orEmpty()
-        assertTrue(activeVersions.containsAll(listOf("cao-v2", "xiahou-v1")))
+        assertTrue(activeVersions.containsAll(listOf("cao-pei-v1", "xiahou-qiao-v1")))
 
         // Cao Gen 2 cousins
         assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN), evidence.explain("WJ10001", "WJ10031").supportedPaths.map { it.kind }.toSet())
@@ -753,16 +788,16 @@ class CuratedGenealogyAndVerifierTest {
         }
         val onlyCao = VanillaCampaignVerifier.verifyAll(campaign, "S10102", 1, nativeEdges, scenarioProfile = verifiedCaoProfile(overrideAnchors = badXiahou))
         assertTrue(onlyCao.verified)
-        assertTrue("cao-v2" in onlyCao.catalogues.map { it.version })
-        assertFalse("xiahou-v1" in onlyCao.catalogues.map { it.version })
+        assertTrue("cao-pei-v1" in onlyCao.catalogues.map { it.version })
+        assertFalse("xiahou-qiao-v1" in onlyCao.catalogues.map { it.version })
 
         val badCao = (CaoTestData.caoAnchorFamilies() + xiahouAnchorFamilies()).toMutableMap().apply {
             put(HeroId("WJ10001"), CaoTestData.emptySnap)
         }
         val onlyXiahou = VanillaCampaignVerifier.verifyAll(campaign, "S10102", 1, nativeEdges, scenarioProfile = verifiedCaoProfile(overrideAnchors = badCao))
         assertTrue(onlyXiahou.verified)
-        assertTrue("xiahou-v1" in onlyXiahou.catalogues.map { it.version })
-        assertFalse("cao-v2" in onlyXiahou.catalogues.map { it.version })
+        assertTrue("xiahou-qiao-v1" in onlyXiahou.catalogues.map { it.version })
+        assertFalse("cao-pei-v1" in onlyXiahou.catalogues.map { it.version })
     }
 
     @Test

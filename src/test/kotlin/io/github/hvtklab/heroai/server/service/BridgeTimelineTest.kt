@@ -659,7 +659,7 @@ class BridgeTimelineTest {
                 assertTrue(snap.edges.any { it.ownerId == "WJ10816" && it.source == FamilyEvidenceSource.LIVE })
                 assertTrue(snap.edges.any { it.ownerId == "WJ10819" && it.source == FamilyEvidenceSource.LIVE })
                 assertTrue(snap.edges.none { it.ownerId == "WJ10816" && it.source == FamilyEvidenceSource.SCENARIO })
-                assertTrue(snap.edges.none { it.ownerId == "placeholder:cao-gp-1" || it.targetId == "placeholder:cao-gp-1" })
+                assertTrue(snap.edges.none { it.ownerId == "placeholder:cao-pei-common-ancestor" || it.targetId == "placeholder:cao-pei-common-ancestor" })
                 val prepared = PreparedFamilyEvidence.prepare(
                     key.value, date.gameDay, snap.edges, snap.coverage,
                     scenarioId = "S10102", scenarioProfile = profile,
@@ -750,8 +750,8 @@ class BridgeTimelineTest {
     @Test
     fun replyGuardChecksSamePackMembershipAcrossCaoXiahouSyntheticThirdCrossFamilyAndDecline() = runTest {
         val syntheticSun = CuratedGenealogyCatalogue(
-            id = "sun",
-            version = "sun-v1",
+            id = "sun-wu",
+            version = "sun-wu-v1",
             familyName = "Sun of Wu",
             clanId = "GI999999",
             anchorHeroIds = setOf("WJ20001", "WJ20002"),
@@ -762,9 +762,9 @@ class BridgeTimelineTest {
             sourceCitations = listOf("synthetic"),
             reviewNotes = "Synthetic third family for reply guard test.",
         )
-        val packs = listOf(CaoTestData.CAO_V2_FIXTURE, syntheticSun) +
+        val packs = listOf(CaoTestData.CAO_PEI_FIXTURE, syntheticSun) +
             io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyRegistry.ALL_PACKS
-                .filter { it.id == "xiahou" }
+                .filter { it.id == "xiahou-qiao" }
 
         suspend fun runReplyCase(
             playerId: String,
@@ -917,7 +917,7 @@ class BridgeTimelineTest {
                     scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
                 )
                 assertTrue(prepared1.verification?.verified == true)
-                assertTrue(prepared1.verification.catalogues.map { it.version }.containsAll(listOf("cao-v2", "xiahou-v1")))
+                assertTrue(prepared1.verification.catalogues.map { it.version }.containsAll(listOf("cao-pei-v1", "xiahou-qiao-v1")))
 
                 // Conflicting duplicate for Cao Xiu rejects ONLY Cao while Xiahou stays verified.
                 val date2 = GameDate(200, 3, 2)
@@ -942,8 +942,8 @@ class BridgeTimelineTest {
                 )
                 assertTrue(prepared2.verification?.verified == true)
                 val versions2 = prepared2.verification.catalogues.map { it.version }
-                assertTrue("xiahou-v1" in versions2)
-                assertFalse("cao-v2" in versions2, "Conflicting duplicate on Cao Xiu must reject only Cao")
+                assertTrue("xiahou-qiao-v1" in versions2)
+                assertFalse("cao-pei-v1" in versions2, "Conflicting duplicate on Cao Xiu must reject only Cao")
 
                 // Incomplete liveFamily (missing from off-roster too) disables only Cao.
                 val date3 = GameDate(200, 3, 3)
@@ -967,8 +967,8 @@ class BridgeTimelineTest {
                     scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
                 )
                 val versions3 = prepared3.verification?.catalogues?.map { it.version }.orEmpty()
-                assertTrue("xiahou-v1" in versions3)
-                assertFalse("cao-v2" in versions3)
+                assertTrue("xiahou-qiao-v1" in versions3)
+                assertFalse("cao-pei-v1" in versions3)
             }
         } finally {
             dir.deleteRecursively()
