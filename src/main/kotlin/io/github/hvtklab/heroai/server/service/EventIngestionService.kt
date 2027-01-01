@@ -38,6 +38,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedF
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
 import java.util.concurrent.ConcurrentHashMap
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
@@ -606,10 +607,14 @@ class EventIngestionService(
             existingHydrated
         }
 
-        // Reconcile player crush marks using active AND unverified bond episodes + ProposalEligibility kinship.
+        // Reconcile player crush marks using active, unverified, and unclassified-romance evidence + ProposalEligibility kinship.
         val effectiveCrushes = if (tick.hasRoster && playerCrushDao != null && markedCrushes.isNotEmpty()) {
+            val activeUnclassifiedRomancePairs = bondEvidenceDao?.findActiveEdgesByCampaign(key)
+                .orEmpty()
+                .filter { !it.isReverted && it.endedDay == null && it.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED }
+                .mapTo(hashSetOf()) { HeroPair.of(HeroId(it.ownerId), HeroId(it.targetId)) }
             val playerBondPartners = buildSet {
-                for (pair in activeBondsNow.keys + unverifiedBondsNow.keys) {
+                for (pair in activeBondsNow.keys + unverifiedBondsNow.keys + activeUnclassifiedRomancePairs) {
                     if (pair.heroA == playerHeroId) add(pair.heroB)
                     else if (pair.heroB == playerHeroId) add(pair.heroA)
                 }
@@ -901,6 +906,10 @@ class EventIngestionService(
         val allBondRows = socialBondDao?.findAllByCampaign(campaign.campaignKey).orEmpty()
         val activeBonds = if (allBondRows.isEmpty()) emptyMap() else SocialBondReconciler.effectiveActiveBonds(allBondRows)
         val unverifiedBonds = if (allBondRows.isEmpty()) emptyMap() else SocialBondReconciler.unverifiedBonds(allBondRows)
+        val activeUnclassifiedRomancePairs = bondEvidenceDao?.findActiveEdgesByCampaign(campaign.campaignKey)
+            .orEmpty()
+            .filter { !it.isReverted && it.endedDay == null && it.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED }
+            .mapTo(hashSetOf()) { HeroPair.of(HeroId(it.ownerId), HeroId(it.targetId)) }
         val pendingRepairs = pendingCommandDao.findUnacked(campaign.campaignKey)
             .mapNotNull { decodeStoredCommand(it.payloadJson) as? RevokeRelationCommand }
             .mapTo(hashSetOf()) { it.pair }
@@ -939,13 +948,27 @@ class EventIngestionService(
             is PendingChoiceContext.Proposal -> event.choiceIndex == 0
             is PendingChoiceContext.LoveRival -> event.choiceIndex != 3
         }
-        // F5: Defer conflicting replies against UNVERIFIED or pending-repair episodes (and higher-priority active bonds)
-        // without changing bonds, cooldowns, memories, or queueing commands.
+        // F5 & R1: Defer conflicting replies against UNVERIFIED, unclassified-romance, or pending-repair episodes
+        // (and higher-priority active bonds) without changing bonds, cooldowns, memories, or queueing commands.
         if (wouldMutateBond && targetPair != null && targetPair in (unverifiedBonds.keys + pendingRepairs)) {
             log.info(
                 DiagLog.line(
                     "player_decision_deferred",
                     "reason" to if (targetPair in unverifiedBonds) "unverified_bond_episode" else "pending_repair",
+                    "campaignKey" to campaign.campaignKey,
+                    "commandId" to event.commandId.value,
+                    "gameDay" to gameDay,
+                ),
+            )
+            return 0
+        }
+        if (wouldMutateBond && targetPair != null && targetPair in activeUnclassifiedRomancePairs &&
+            (context is PendingChoiceContext.Proposal || context is PendingChoiceContext.LoveRival)
+        ) {
+            log.info(
+                DiagLog.line(
+                    "player_decision_deferred",
+                    "reason" to "unclassified_romance_evidence",
                     "campaignKey" to campaign.campaignKey,
                     "commandId" to event.commandId.value,
                     "gameDay" to gameDay,

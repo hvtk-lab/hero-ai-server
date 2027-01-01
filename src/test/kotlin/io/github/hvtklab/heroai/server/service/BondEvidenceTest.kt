@@ -10,6 +10,7 @@ import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
@@ -137,7 +138,7 @@ class BondEvidenceTest {
                 tick(4, bonds = null, family = NativeFamilySnapshot(fathers = setOf(spouse))),
             )
             assertEquals(1, familyDao.findActiveEdgesByOwner(camp, owner.value).size)
-            assertTrue(bondDao.findActiveEdgesByCampaign(camp).none { it.bondType == BondType.BELOVED })
+            assertTrue(bondDao.findActiveEdgesByCampaign(camp).none { it.bondType == BondEvidenceType.BELOVED })
         } finally {
             db.close()
             dir.deleteRecursively()

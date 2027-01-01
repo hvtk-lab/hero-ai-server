@@ -4,9 +4,9 @@ import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.Index
 import androidx.room3.PrimaryKey
-import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 
 /**
  * Strictly directional mutable-bond evidence (`owner_id -> target_id`) from a live native slot (`#81`).
@@ -37,7 +37,7 @@ data class BondEvidenceEdgeEntity(
     @ColumnInfo(name = "slot")
     val slot: BondEvidenceSlot,
     @ColumnInfo(name = "bond_type")
-    val bondType: BondType,
+    val bondType: BondEvidenceType,
     @ColumnInfo(name = "observed_day")
     val observedDay: Int,
     @ColumnInfo(name = "ended_day")

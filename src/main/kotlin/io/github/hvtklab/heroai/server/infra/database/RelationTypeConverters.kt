@@ -6,6 +6,7 @@ import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
@@ -30,6 +31,12 @@ internal class RelationTypeConverters {
 
     @ColumnTypeConverter
     fun toBondType(raw: String): BondType = BondType.valueOf(raw)
+
+    @ColumnTypeConverter
+    fun fromBondEvidenceType(value: BondEvidenceType): String = value.name
+
+    @ColumnTypeConverter
+    fun toBondEvidenceType(raw: String): BondEvidenceType = BondEvidenceType.valueOf(raw)
 
     @ColumnTypeConverter
     fun fromBondEvidenceSource(value: BondEvidenceSource): String = value.name

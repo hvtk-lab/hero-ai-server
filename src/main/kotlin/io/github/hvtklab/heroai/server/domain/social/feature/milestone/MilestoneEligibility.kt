@@ -8,6 +8,8 @@ import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.isPresent
+import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 
 /** Reads current native (`nativeSocial.bonds` + player stage) and simulated bond ties (`#81`, B02/B05). */
 internal object MilestoneEligibility {
@@ -43,10 +45,8 @@ internal object MilestoneEligibility {
         heroB: HeroSnapshot,
         playerHeroId: HeroId?,
     ): Boolean {
-        val aRom = heroA.nativeSocial?.bonds?.romance?.get(heroB.heroId)
-        val bRom = heroB.nativeSocial?.bonds?.romance?.get(heroA.heroId)
-        if (aRom == BondType.BELOVED || aRom == BondType.LOVER ||
-            bRom == BondType.BELOVED || bRom == BondType.LOVER
+        if (heroA.nativeSocial?.bonds.observeRomanceToward(heroB.heroId).isPresent ||
+            heroB.nativeSocial?.bonds.observeRomanceToward(heroA.heroId).isPresent
         ) {
             return true
         }
@@ -111,7 +111,7 @@ internal object MilestoneEligibility {
     private fun isPlayerRomancePartner(hero: HeroSnapshot, playerHeroId: HeroId?): Boolean {
         if (playerHeroId != null) {
             val bonds = hero.nativeSocial?.bonds
-            if (bonds?.spouse?.contains(playerHeroId) == true || bonds?.romance?.containsKey(playerHeroId) == true) {
+            if (bonds?.spouse?.contains(playerHeroId) == true || bonds.observeRomanceToward(playerHeroId).isPresent) {
                 return true
             }
         }

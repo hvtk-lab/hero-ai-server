@@ -53,6 +53,7 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
             bondSnapshots++
             val allEmpty = bonds.sworn?.isEmpty() == true &&
                 bonds.romance?.isEmpty() == true &&
+                bonds.unclassifiedRomance.isNullOrEmpty() &&
                 bonds.spouse?.isEmpty() == true
             if (allEmpty) emptyBondSnapshots++
         }

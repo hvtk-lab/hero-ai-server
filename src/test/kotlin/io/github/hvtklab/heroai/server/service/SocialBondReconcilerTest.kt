@@ -25,6 +25,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayP
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
@@ -192,10 +193,10 @@ class SocialBondReconcilerTest {
         val pair = HeroPair.of(player, wuGuotai)
         val heroes = listOf(HeroSnapshot(player, "A"), HeroSnapshot(wuGuotai, "B"))
         val allFour = listOf(
-            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = player.value, targetId = wuGuotai.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SWORN, bondType = BondType.SWORN_BOND, observedDay = 100),
-            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = wuGuotai.value, targetId = player.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondType.LOVER, observedDay = 100),
-            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = player.value, targetId = wuGuotai.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondType.BELOVED, observedDay = 100),
-            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = wuGuotai.value, targetId = player.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondType.SPOUSE, observedDay = 100),
+            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = player.value, targetId = wuGuotai.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SWORN, bondType = BondEvidenceType.SWORN_BOND, observedDay = 100),
+            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = wuGuotai.value, targetId = player.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondEvidenceType.LOVER, observedDay = 100),
+            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = player.value, targetId = wuGuotai.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondEvidenceType.BELOVED, observedDay = 100),
+            BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = wuGuotai.value, targetId = player.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 100),
         )
         val permutations = listOf(
             allFour,
@@ -223,7 +224,7 @@ class SocialBondReconcilerTest {
         }
 
         // B05: BELOVED beats SWORN_BOND deterministically.
-        val belovedVsSworn = allFour.filter { it.bondType == BondType.SWORN_BOND || it.bondType == BondType.BELOVED }
+        val belovedVsSworn = allFour.filter { it.bondType == BondEvidenceType.SWORN_BOND || it.bondType == BondEvidenceType.BELOVED }
         val diffBeloved = SocialBondReconciler.reconcile(
             campaignKey = "c1",
             playerHeroId = player,
@@ -309,7 +310,7 @@ class SocialBondReconcilerTest {
             )
             // Confirming BELOVED on day 120 ends UNVERIFIED episode and inserts new ACTIVE NATIVE episode.
             val confirmEdge = listOf(
-                BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = wuGuotai.value, targetId = player.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondType.BELOVED, observedDay = 120),
+                BondEvidenceEdgeEntity(campaignKey = "c1", ownerId = wuGuotai.value, targetId = player.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.ROMANCE, bondType = BondEvidenceType.BELOVED, observedDay = 120),
             )
             val diff = SocialBondReconciler.reconcile(
                 campaignKey = "c1", playerHeroId = player, gameDay = 120,

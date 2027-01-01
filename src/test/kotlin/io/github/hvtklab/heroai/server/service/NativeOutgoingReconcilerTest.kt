@@ -22,6 +22,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySo
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.SocialInteractionResolver
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
@@ -252,8 +253,8 @@ class NativeOutgoingReconcilerTest {
             ),
         )
         val activeEdges = listOf(
-            BondEvidenceEdgeEntity(campaignKey = "camp", ownerId = spouseId.value, targetId = prisonerId.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondType.SPOUSE, observedDay = 72700),
-            BondEvidenceEdgeEntity(campaignKey = "camp", ownerId = spouseId.value, targetId = deadId.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondType.SPOUSE, observedDay = 72700),
+            BondEvidenceEdgeEntity(campaignKey = "camp", ownerId = spouseId.value, targetId = prisonerId.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 72700),
+            BondEvidenceEdgeEntity(campaignKey = "camp", ownerId = spouseId.value, targetId = deadId.value, source = BondEvidenceSource.LIVE, slot = BondEvidenceSlot.SPOUSE, bondType = BondEvidenceType.SPOUSE, observedDay = 72700),
         )
 
         val diff = SocialBondReconciler.reconcile(

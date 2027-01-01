@@ -13,10 +13,13 @@ import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipKind
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.NativeSocialRules
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.RomanceObservation
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
+import io.github.hvtklab.heroai.server.domain.social.model.isPresent
 import io.github.hvtklab.heroai.server.domain.social.model.isRomantic
+import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import io.github.hvtklab.heroai.server.logging.DiagLog
 
@@ -102,12 +105,15 @@ internal object KinshipBondReconciler {
 
             val bondsA = heroA.nativeSocial?.bonds
             val bondsB = heroB.nativeSocial?.bonds
+            val romA = bondsA.observeRomanceToward(pair.heroB)
+            val romB = bondsB.observeRomanceToward(pair.heroA)
+            val hasUnclassifiedRomance = romA is RomanceObservation.Unclassified || romB is RomanceObservation.Unclassified
             val nativeRevocable = buildSet {
                 if (bondsA?.sworn?.contains(pair.heroB) == true || bondsB?.sworn?.contains(pair.heroA) == true) {
                     add(BondType.SWORN_BOND)
                 }
-                bondsA?.romance?.get(pair.heroB)?.takeIf { it in revocableBonds }?.let(::add)
-                bondsB?.romance?.get(pair.heroA)?.takeIf { it in revocableBonds }?.let(::add)
+                (romA as? RomanceObservation.Classified)?.bondType?.takeIf { it in revocableBonds }?.let(::add)
+                (romB as? RomanceObservation.Classified)?.bondType?.takeIf { it in revocableBonds }?.let(::add)
             }
             val targetBond = when {
                 BondType.SWORN_BOND in bonds -> BondType.SWORN_BOND
@@ -115,15 +121,17 @@ internal object KinshipBondReconciler {
             }
             val present = targetBond in nativeRevocable
             if (!present) {
-                val aSlotReadable = when (targetBond) {
-                    BondType.SWORN_BOND -> bondsA?.sworn != null
-                    else -> bondsA?.romance != null
+                if (targetBond.isRomantic) {
+                    // R2: Unclassified romance means romance IS still present without subtype proof -> defer!
+                    // Local closure requires both directions to explicitly confirm romance Absent.
+                    if (hasUnclassifiedRomance || romA != RomanceObservation.Absent || romB != RomanceObservation.Absent) {
+                        continue
+                    }
+                } else {
+                    val aSlotReadable = bondsA?.sworn != null
+                    val bSlotReadable = bondsB?.sworn != null
+                    if (!aSlotReadable || !bSlotReadable) continue
                 }
-                val bSlotReadable = when (targetBond) {
-                    BondType.SWORN_BOND -> bondsB?.sworn != null
-                    else -> bondsB?.romance != null
-                }
-                if (!aSlotReadable || !bSlotReadable) continue
             }
 
             if (targetBond.isRomantic) {
@@ -137,12 +145,13 @@ internal object KinshipBondReconciler {
             val retainedRomance = (bonds - targetBond).firstOrNull { it.isRomantic }
             val matching = episodes.filter { it.bondType == targetBond }
             val otherBond = existing?.bond?.takeIf { it != targetBond && it.isRomantic } ?: retainedRomance
+            val hasAnyRetainedRomance = otherBond != null || (!targetBond.isRomantic && (romA.isPresent || romB.isPresent))
             val direct = paths.any {
                 it.kind == FamilyKinshipKind.PARENT ||
                     it.kind == FamilyKinshipKind.CHILD ||
                     it.kind == FamilyKinshipKind.SIBLING
             }
-            val cap = !direct && otherBond == null
+            val cap = !direct && !hasAnyRetainedRomance
             val opposite = NativeSocialRules.isOppositeSex(heroA, heroB)
             fun stage(points: Int) = otherBond?.defaultStage()
                 ?: if (direct) RelationStage.SAME_BLOOD else FriendshipStages.stageForPoints(points, opposite)

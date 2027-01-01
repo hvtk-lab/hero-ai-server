@@ -11,8 +11,10 @@ import io.github.hvtklab.heroai.contract.social.observation.NativePlayerRelation
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
+import io.github.hvtklab.heroai.server.domain.social.model.RomanceObservation
 import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
 import io.github.hvtklab.heroai.server.domain.social.model.isRomantic
+import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 import io.github.hvtklab.heroai.server.service.RomanticBondPolicy
 
 /**
@@ -37,6 +39,8 @@ internal fun nativePlayerBonds(
         val observedBonds = npc.nativeSocial?.bonds
         val bondClaimsWithPlayer = observedBonds?.claimsToward(playerHeroId).orEmpty()
         val bondWithPlayer = RomanticBondPolicy.selectWinningBond(bondClaimsWithPlayer)
+        val romanceWithPlayer = observedBonds.observeRomanceToward(playerHeroId)
+        val hasUnclassifiedRomanceWithPlayer = romanceWithPlayer is RomanceObservation.Unclassified
         val observedBondsComplete = observedBonds != null &&
             observedBonds.sworn != null &&
             observedBonds.romance != null &&
@@ -67,6 +71,7 @@ internal fun nativePlayerBonds(
                         nativeBond = nativeBond,
                         observedBondsComplete = observedBondsComplete,
                         bondWithPlayer = bondWithPlayer,
+                        hasUnclassifiedRomanceWithPlayer = hasUnclassifiedRomanceWithPlayer,
                     )
                 }
                 val bondPreservedOverNative = nextBond != nativeBond
@@ -89,7 +94,7 @@ internal fun nativePlayerBonds(
                             bToA = withMetrics.bToA.copy(stage = BondType.SPOUSE.defaultStage()),
                         )
 
-                    bondWithPlayer == BondType.SWORN_BOND && withMetrics.bond?.isRomantic != true ->
+                    bondWithPlayer == BondType.SWORN_BOND && withMetrics.bond?.isRomantic != true && !hasUnclassifiedRomanceWithPlayer ->
                         withMetrics.copy(
                             bond = BondType.SWORN_BOND,
                             aToB = withMetrics.aToB.copy(stage = BondType.SWORN_BOND.defaultStage()),
@@ -162,10 +167,17 @@ private fun reconcilePlayerBond(
     nativeBond: BondType?,
     observedBondsComplete: Boolean,
     bondWithPlayer: BondType?,
+    hasUnclassifiedRomanceWithPlayer: Boolean = false,
 ): BondType? {
+    // D22 / R1: Unclassified romance preserves an existing romantic bond against SWORN or empty stage.
+    if (hasUnclassifiedRomanceWithPlayer && existingBond?.isRomantic == true &&
+        (nativeBond == null || nativeBond == BondType.SWORN_BOND)
+    ) {
+        return existingBond
+    }
     // Romance takes priority over stale SWORN unless complete bond slots confirm only SWORN remains.
     if (nativeBond == BondType.SWORN_BOND && existingBond?.isRomantic == true) {
-        return if (observedBondsComplete && bondWithPlayer == BondType.SWORN_BOND) {
+        return if (observedBondsComplete && bondWithPlayer == BondType.SWORN_BOND && !hasUnclassifiedRomanceWithPlayer) {
             BondType.SWORN_BOND
         } else {
             existingBond
@@ -173,7 +185,7 @@ private fun reconcilePlayerBond(
     }
     // Reconciling a persisted bond downward requires both playerRelationship and complete bond slots.
     if (existingBond != null && nativeBond == null) {
-        return if (observedBondsComplete && bondWithPlayer == null) null else existingBond
+        return if (observedBondsComplete && bondWithPlayer == null && !hasUnclassifiedRomanceWithPlayer) null else existingBond
     }
     return nativeBond
 }

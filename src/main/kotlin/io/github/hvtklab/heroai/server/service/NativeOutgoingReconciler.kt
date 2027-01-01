@@ -15,6 +15,8 @@ import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.NativeSocialRules
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.model.defaultStage
+import io.github.hvtklab.heroai.server.domain.social.model.isPresent
+import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
 import io.github.hvtklab.heroai.server.infra.database.entity.NativeOutgoingBaselineEntity
 import io.github.hvtklab.heroai.server.logging.DiagLog
@@ -110,14 +112,14 @@ internal object NativeOutgoingReconciler {
             val ownerBonds = owner.nativeSocial?.bonds
             if (ownerBonds?.sworn?.contains(partnerId) == true ||
                 ownerBonds?.spouse?.contains(partnerId) == true ||
-                ownerBonds?.romance?.containsKey(partnerId) == true
+                ownerBonds.observeRomanceToward(partnerId).isPresent
             ) {
                 return true
             }
             val partnerBonds = heroById[partnerId]?.nativeSocial?.bonds
             return partnerBonds?.sworn?.contains(owner.heroId) == true ||
                 partnerBonds?.spouse?.contains(owner.heroId) == true ||
-                partnerBonds?.romance?.containsKey(owner.heroId) == true
+                partnerBonds.observeRomanceToward(owner.heroId).isPresent
         }
 
         for (owner in heroes) {

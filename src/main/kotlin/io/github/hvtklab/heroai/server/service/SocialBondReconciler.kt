@@ -12,14 +12,18 @@ import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
 import io.github.hvtklab.heroai.server.domain.memory.journalDetail
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.JournalMessages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
+import io.github.hvtklab.heroai.server.domain.social.model.RomanceObservation
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.domain.social.model.isRomantic
+import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 import io.github.hvtklab.heroai.server.domain.social.model.priorityRank
+import io.github.hvtklab.heroai.server.domain.social.model.toBondTypeOrNull
 import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
@@ -189,7 +193,13 @@ internal object SocialBondReconciler {
                 if (edge.isReverted || edge.endedDay != null || edge.source != BondEvidenceSource.LIVE) continue
                 if (edge.ownerId == edge.targetId) continue
                 val pair = HeroPair.of(HeroId(edge.ownerId), HeroId(edge.targetId))
-                claimsByPair.getOrPut(pair) { linkedSetOf() }.add(edge.bondType)
+                if (edge.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED) {
+                    unclassifiedRomancePairs += pair
+                } else {
+                    edge.bondType.toBondTypeOrNull()?.let { bond ->
+                        claimsByPair.getOrPut(pair) { linkedSetOf() }.add(bond)
+                    }
+                }
                 edgePairsByOwnerTarget += Triple(edge.ownerId, edge.targetId, edge.slot)
             }
         }
@@ -250,6 +260,27 @@ internal object SocialBondReconciler {
                 return aClear && bClear && aNoSpouse && bNoSpouse
             }
             return aClear && bClear
+        }
+
+        fun confirmsSubtypeReplaced(pair: HeroPair, oldBond: BondType, newBond: BondType, rawClaims: Set<BondType>): Boolean {
+            val isUnmarriedSwap = (oldBond == BondType.BELOVED && newBond == BondType.LOVER) ||
+                (oldBond == BondType.LOVER && newBond == BondType.BELOVED)
+            if (!isUnmarriedSwap) return false
+            if (oldBond in rawClaims || BondType.SPOUSE in rawClaims || pair in unclassifiedRomancePairs) return false
+            val a = pair.heroA.value
+            val b = pair.heroB.value
+            val heroA = heroById[pair.heroA] ?: return false
+            val heroB = heroById[pair.heroB] ?: return false
+            val aNoSpouse = isSlotReadable(a, BondEvidenceSlot.SPOUSE) && !hasEdge(a, b, BondEvidenceSlot.SPOUSE)
+            val bNoSpouse = isSlotReadable(b, BondEvidenceSlot.SPOUSE) && !hasEdge(b, a, BondEvidenceSlot.SPOUSE)
+            if (!aNoSpouse || !bNoSpouse) return false
+            val romA = heroA.nativeSocial?.bonds.observeRomanceToward(pair.heroB)
+            val romB = heroB.nativeSocial?.bonds.observeRomanceToward(pair.heroA)
+            val aConfirmsNew = romA == RomanceObservation.Classified(newBond) ||
+                (pair.heroB == playerHeroId && heroA.nativeSocial?.playerRelationship?.stage?.stage?.toBondOrNull() == newBond)
+            val bConfirmsNew = romB == RomanceObservation.Classified(newBond) ||
+                (pair.heroA == playerHeroId && heroB.nativeSocial?.playerRelationship?.stage?.stage?.toBondOrNull() == newBond)
+            return aConfirmsNew && bConfirmsNew
         }
 
         val candidatePairs = (activeByPair.keys + unverifiedByPair.keys + claimsByPair.keys + unclassifiedRomancePairs)
@@ -366,16 +397,19 @@ internal object SocialBondReconciler {
 
             // If a verified native claim exists for this pair:
             if (winner != null) {
-                // F4: Never downgrade any protected episode (ACTIVE or UNVERIFIED) on a partial/unreadable slot.
+                // F4 & R3: Never downgrade any protected episode (ACTIVE or UNVERIFIED) on a partial/unreadable slot,
+                // unless bilateral absence OR bilateral explicit subtype transition (BELOVED <-> LOVER) is confirmed.
                 if (activeEp != null &&
                     winner.priorityRank() < activeEp.bondType.priorityRank() &&
-                    !confirmsAbsenceForPair(pair, activeEp.bondType)
+                    !confirmsAbsenceForPair(pair, activeEp.bondType) &&
+                    !confirmsSubtypeReplaced(pair, activeEp.bondType, winner, rawClaims)
                 ) {
                     continue
                 }
                 if (unverifiedEp != null &&
                     winner.priorityRank() < unverifiedEp.bondType.priorityRank() &&
-                    !confirmsAbsenceForPair(pair, unverifiedEp.bondType)
+                    !confirmsAbsenceForPair(pair, unverifiedEp.bondType) &&
+                    !confirmsSubtypeReplaced(pair, unverifiedEp.bondType, winner, rawClaims)
                 ) {
                     continue
                 }
@@ -415,12 +449,9 @@ internal object SocialBondReconciler {
                 continue
             }
 
-            // D22 / F7: Confirmed unmarried romance with unknown subtype preserves prior bond and never invents LOVER.
-            if (pair in unclassifiedRomancePairs) {
-                continue
-            }
-
-            // No live claim currently observed: end only when both directions confirm absence cleanly.
+            // R4: Scope unclassifiedRomance protection strictly to ROMANCE (handled inside confirmsAbsenceForPair).
+            // SWORN_BOND and SPOUSE evaluate their own slots independently; if SWORN_BOND ends while
+            // unclassifiedRomance is present, close via SUPERSEDED rather than emitting a false DIVORCED.
             if (unverifiedEp != null && confirmsAbsenceForPair(pair, unverifiedEp.bondType)) {
                 endEpisode(unverifiedEp, SocialBondEndReason.SUPERSEDED, pair)
             }
@@ -432,7 +463,12 @@ internal object SocialBondReconciler {
                         (activeEp.source == SocialBondSource.SIMULATION && activeEp.nativeConfirmedGameDay != null) ||
                         (activeEp.source != SocialBondSource.SIMULATION && (pair.heroA == playerHeroId || pair.heroB == playerHeroId))
                 if (mayEndOnNativeAbsence && confirmsAbsenceForPair(pair, activeEp.bondType)) {
-                    endEpisode(activeEp, SocialBondEndReason.DIVORCED, pair)
+                    val reason = if (activeEp.bondType == BondType.SWORN_BOND && pair in unclassifiedRomancePairs) {
+                        SocialBondEndReason.SUPERSEDED
+                    } else {
+                        SocialBondEndReason.DIVORCED
+                    }
+                    endEpisode(activeEp, reason, pair)
                 }
             }
         }

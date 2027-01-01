@@ -5,6 +5,8 @@ import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceSource
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
+import io.github.hvtklab.heroai.server.domain.social.model.toEvidenceType
 import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
@@ -17,7 +19,7 @@ private data class BondSlotKey(
 
 private data class DirectedBondKey(
     val targetId: String,
-    val bondType: BondType,
+    val bondType: BondEvidenceType,
 )
 
 /**
@@ -85,16 +87,30 @@ private val directedBondOrder = compareBy<DirectedBondKey>({ it.targetId }, { it
 private fun NativeBondSnapshot.extractSlot(ownerId: String, slot: BondEvidenceSlot): Set<DirectedBondKey>? = when (slot) {
     BondEvidenceSlot.SWORN -> sworn?.asSequence()
         ?.filter { it.value != ownerId }
-        ?.mapTo(linkedSetOf()) { DirectedBondKey(it.value, BondType.SWORN_BOND) }
-    BondEvidenceSlot.ROMANCE -> romance?.entries?.asSequence()
-        ?.filter { (id, _) -> id.value != ownerId }
-        ?.mapTo(linkedSetOf()) { (id, type) ->
-            require(type == BondType.BELOVED || type == BondType.LOVER) {
-                "ROMANCE slot cannot carry $type"
+        ?.mapTo(linkedSetOf()) { DirectedBondKey(it.value, BondEvidenceType.SWORN_BOND) }
+    BondEvidenceSlot.ROMANCE -> {
+        val classified = romance
+        val unclassified = unclassifiedRomance
+        if (classified == null && unclassified.isNullOrEmpty()) {
+            null
+        } else {
+            linkedSetOf<DirectedBondKey>().apply {
+                classified?.forEach { (id, type) ->
+                    if (id.value == ownerId) return@forEach
+                    require(type == BondType.BELOVED || type == BondType.LOVER) {
+                        "ROMANCE slot cannot carry $type"
+                    }
+                    add(DirectedBondKey(id.value, type.toEvidenceType()))
+                }
+                unclassified?.forEach { id ->
+                    if (id.value != ownerId) {
+                        add(DirectedBondKey(id.value, BondEvidenceType.ROMANCE_UNCLASSIFIED))
+                    }
+                }
             }
-            DirectedBondKey(id.value, type)
         }
+    }
     BondEvidenceSlot.SPOUSE -> spouse?.asSequence()
         ?.filter { it.value != ownerId }
-        ?.mapTo(linkedSetOf()) { DirectedBondKey(it.value, BondType.SPOUSE) }
+        ?.mapTo(linkedSetOf()) { DirectedBondKey(it.value, BondEvidenceType.SPOUSE) }
 }
