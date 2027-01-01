@@ -32,6 +32,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayP
 import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyRegistry
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
@@ -112,6 +113,7 @@ class EventIngestionService(
     private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
     private val log: Logger = DiagLog.bridge,
+    private val curatedPacks: () -> List<CuratedGenealogyCatalogue> = { CuratedGenealogyRegistry.ALL_PACKS },
 ) {
     internal companion object {
         const val SLOW_THRESHOLD_MS = 500L
@@ -617,7 +619,7 @@ class EventIngestionService(
             workingExisting + seededRelationships.associateBy { it.pair }
         }
 
-        // Reconcile legacy NPC-to-NPC bonds against confirmed #66 / verified cao-v1 kinship (R1/R4/R5).
+        // Reconcile legacy NPC-to-NPC bonds against confirmed #66 / verified curated kinship (R1/R4/R5).
         val kinshipEffectiveBonds = if (tick.hasRoster && familyEvidence != null && specialRelationDao != null) {
             val activeRowsNow = persistedSpecialRows.filter { !it.isReverted && it.status == SpecialRelationStatus.ACTIVE }
             val kinshipDiff = KinshipBondReconciler.reconcile(
@@ -898,11 +900,10 @@ class EventIngestionService(
             is PendingChoiceContext.Proposal -> playerHeroId to context.npcId
             is PendingChoiceContext.LoveRival -> context.suitorId to context.crushId
         }
-        // R6 (T14): If a reply targets Cao anchors in a vanilla scenario without verified proof (e.g., after
-        // restart or session switch), keep the offer pending until fresh proof arrives rather than granting a bond.
-        val touchesCaoAnchors = checkA.value in CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS &&
-            checkB.value in CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS
-        if (touchesCaoAnchors &&
+        // R6 (T14): If a reply targets two anchors in the same curated pack in a vanilla scenario without
+        // verified proof (e.g., after restart or session switch), keep the offer pending until fresh proof arrives.
+        val sharesCuratedPack = CuratedGenealogyRegistry.sharesPack(checkA.value, checkB.value, curatedPacks())
+        if (sharesCuratedPack &&
             campaign.scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS &&
             scenarioProfile == null &&
             (context is PendingChoiceContext.LoveRival || event.choiceIndex == 0)

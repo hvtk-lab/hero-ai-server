@@ -483,8 +483,8 @@ class PreparedFamilyEvidence private constructor(
             if (a <= b) a to b else b to a
 
         /**
-         * Prepares native family evidence at [cutoffDay] once and merges verified `cao-v1` curated edges on read
-         * when [scenarioId] and [scenarioProfile] pass [VanillaCampaignVerifier.verify].
+         * Prepares native family evidence at [cutoffDay] once and merges verified curated pack edges on read
+         * when [scenarioId] and [scenarioProfile] pass [VanillaCampaignVerifier.verifyAll].
          */
         fun prepare(
             campaignKey: String,

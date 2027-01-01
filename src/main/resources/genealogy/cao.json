@@ -42,44 +42,5 @@
     "Records of the Three Kingdoms, vol. 1 (Cao Song's adoption and uncertain birth family)",
     "Records of the Three Kingdoms, vol. 9 (Cao Ren and Cao Hong as Cao Cao's paternal cousins; Cao Xiu as clan nephew)"
   ],
-  "reviewNotes": "Separate Cao biological tree with anonymous placeholder intermediaries for Cao Ren/Chun, Cao Hong, and Cao Xiu. Excludes Cao Zhen (adopted, non-biological).",
-  "legacyVariants": [
-    {
-      "id": "cao",
-      "version": "cao-v1",
-      "familyName": "Cao of Pei",
-      "clanId": "GI100715",
-      "anchorHeroIds": [
-        "WJ10819",
-        "WJ10001",
-        "WJ10816",
-        "WJ10036",
-        "WJ10137"
-      ],
-      "requiredFatherLinks": [
-        { "child": "WJ10001", "father": "WJ10819" },
-        { "child": "WJ10816", "father": "WJ10819" }
-      ],
-      "requiredSiblingPairs": [
-        ["WJ10001", "WJ10816"],
-        ["WJ10036", "WJ10137"]
-      ],
-      "noFatherAnchors": [
-        "WJ10819",
-        "WJ10036",
-        "WJ10137"
-      ],
-      "curatedLinks": [
-        { "child": "WJ10819", "parent": "placeholder:cao-gp-1", "role": "FATHER" },
-        { "child": "placeholder:cao-p-2", "parent": "placeholder:cao-gp-1", "role": "FATHER" },
-        { "child": "WJ10036", "parent": "placeholder:cao-p-2", "role": "FATHER" },
-        { "child": "WJ10137", "parent": "placeholder:cao-p-2", "role": "FATHER" }
-      ],
-      "sourceCitations": [
-        "Records of the Three Kingdoms, vol. 9 (Cao Ren described as Cao Cao's younger cousin)",
-        "Records of the Three Kingdoms, vol. 1 (Cao Song's adoption and uncertain birth family)"
-      ],
-      "reviewNotes": "Legacy 5-anchor variant for older Bridge payloads that do not yet capture extended Cao anchors."
-    }
-  ]
+  "reviewNotes": "Separate Cao biological tree with anonymous placeholder intermediaries for Cao Ren/Chun, Cao Hong, and Cao Xiu. Excludes Cao Zhen (adopted, non-biological)."
 }

@@ -41,15 +41,20 @@ import io.github.hvtklab.heroai.server.domain.memory.ParticipantRole
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedParentLink
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.GenealogyNode
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalFamilyDecision
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
+import io.github.hvtklab.heroai.server.domain.social.model.ParentalRole
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
+import io.github.hvtklab.heroai.server.domain.social.model.RivalContestMode
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
@@ -552,18 +557,18 @@ class BridgeTimelineTest {
     @Test
     fun scenarioMatrixEnablesCuratedCaoPairsOnlyOnAll23VerifiedProfiles() {
         val anchors = listOf(
-            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_CAO_ID, targetId = CuratedGenealogyCatalogue.CAO_SONG_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
-            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_DE_ID, targetId = CuratedGenealogyCatalogue.CAO_SONG_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
-            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_CAO_ID, targetId = CuratedGenealogyCatalogue.CAO_DE_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.SIBLINGS, role = FamilyEdgeRole.BROTHER, observedDay = 1),
-            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_REN_ID, targetId = CuratedGenealogyCatalogue.CAO_CHUN_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.SIBLINGS, role = FamilyEdgeRole.BROTHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CaoTestData.CAO_CAO_ID, targetId = CaoTestData.CAO_SONG_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CaoTestData.CAO_DE_ID, targetId = CaoTestData.CAO_SONG_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS, role = FamilyEdgeRole.FATHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CaoTestData.CAO_CAO_ID, targetId = CaoTestData.CAO_DE_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.SIBLINGS, role = FamilyEdgeRole.BROTHER, observedDay = 1),
+            FamilyEvidenceEdgeEntity(campaignKey = "k", ownerId = CaoTestData.CAO_REN_ID, targetId = CaoTestData.CAO_CHUN_ID, source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.SIBLINGS, role = FamilyEdgeRole.BROTHER, observedDay = 1),
         )
         val sixNewPairs = listOf(
-            CuratedGenealogyCatalogue.CAO_CAO_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
-            CuratedGenealogyCatalogue.CAO_CAO_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
-            CuratedGenealogyCatalogue.CAO_DE_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
-            CuratedGenealogyCatalogue.CAO_DE_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
-            CuratedGenealogyCatalogue.CAO_SONG_ID to CuratedGenealogyCatalogue.CAO_REN_ID,
-            CuratedGenealogyCatalogue.CAO_SONG_ID to CuratedGenealogyCatalogue.CAO_CHUN_ID,
+            CaoTestData.CAO_CAO_ID to CaoTestData.CAO_REN_ID,
+            CaoTestData.CAO_CAO_ID to CaoTestData.CAO_CHUN_ID,
+            CaoTestData.CAO_DE_ID to CaoTestData.CAO_REN_ID,
+            CaoTestData.CAO_DE_ID to CaoTestData.CAO_CHUN_ID,
+            CaoTestData.CAO_SONG_ID to CaoTestData.CAO_REN_ID,
+            CaoTestData.CAO_SONG_ID to CaoTestData.CAO_CHUN_ID,
         )
         val nativeBaseline = PreparedFamilyEvidence.prepare("k", 10, anchors, scenarioId = null)
         for ((a, b) in sixNewPairs) {
@@ -573,45 +578,8 @@ class BridgeTimelineTest {
             )
         }
 
-        // All 23 verified vanilla scenarios block all 6 new Cao pairs for all 3 actions even with deceased anchors outside roster.
-        val caoProfile = NativeScenarioProfileSnapshot(
-            profileId = VanillaCampaignVerifier.VANILLA_PROFILE_ID,
-            heroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_HERO_SHA256,
-            storyHeroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_STORY_HERO_SHA256,
-            gentryCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_GENTRY_SHA256,
-            anchorFamilies = mapOf(
-                HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to NativeFamilySnapshot(
-                    fathers = setOf(HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)),
-                    mothers = emptySet(),
-                    children = emptySet(),
-                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_DE_ID) to SiblingRole.SIBLING),
-                ),
-                HeroId(CuratedGenealogyCatalogue.CAO_DE_ID) to NativeFamilySnapshot(
-                    fathers = setOf(HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)),
-                    mothers = emptySet(),
-                    children = emptySet(),
-                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID) to SiblingRole.SIBLING),
-                ),
-                HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID) to NativeFamilySnapshot(
-                    fathers = emptySet(),
-                    mothers = emptySet(),
-                    children = setOf(HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID), HeroId(CuratedGenealogyCatalogue.CAO_DE_ID)),
-                    siblings = emptyMap(),
-                ),
-                HeroId(CuratedGenealogyCatalogue.CAO_REN_ID) to NativeFamilySnapshot(
-                    fathers = emptySet(),
-                    mothers = emptySet(),
-                    children = emptySet(),
-                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID) to SiblingRole.SIBLING),
-                ),
-                HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID) to NativeFamilySnapshot(
-                    fathers = emptySet(),
-                    mothers = emptySet(),
-                    children = emptySet(),
-                    siblings = mapOf(HeroId(CuratedGenealogyCatalogue.CAO_REN_ID) to SiblingRole.SIBLING),
-                ),
-            ),
-        )
+        // All 23 verified vanilla scenarios block all 6 core Cao pairs for all 3 actions even with deceased anchors outside roster.
+        val caoProfile = CaoTestData.verifiedCaoProfile()
         assertEquals(23, VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS.size)
         for (scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS) {
             val prepared = PreparedFamilyEvidence.prepare("k", 10, anchors, scenarioId = scenarioId, scenarioProfile = caoProfile)
@@ -631,7 +599,7 @@ class BridgeTimelineTest {
         val unknownPrepared = PreparedFamilyEvidence.prepare("k", 10, anchors, scenarioId = "S_MOD_999")
         assertFalse(unknownPrepared.verification?.verified == true)
         val modifiedAnchors = anchors + FamilyEvidenceEdgeEntity(
-            campaignKey = "k", ownerId = CuratedGenealogyCatalogue.CAO_REN_ID, targetId = "WJ_MOD_DAD",
+            campaignKey = "k", ownerId = CaoTestData.CAO_REN_ID, targetId = "WJ_MOD_DAD",
             source = FamilyEvidenceSource.SCENARIO, slot = FamilyEvidenceSlot.FATHERS,
             role = FamilyEdgeRole.FATHER, observedDay = 1,
         )
@@ -671,19 +639,7 @@ class BridgeTimelineTest {
                 val key = session.syncSession(
                     BridgeSyncSessionRequest(campaign = camp, currentDate = date, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"), sessionEpoch = 1),
                 ).campaignKey
-                val profile = NativeScenarioProfileSnapshot(
-                    profileId = VanillaCampaignVerifier.VANILLA_PROFILE_ID,
-                    heroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_HERO_SHA256,
-                    storyHeroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_STORY_HERO_SHA256,
-                    gentryCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_GENTRY_SHA256,
-                    anchorFamilies = mapOf(
-                        HeroId("WJ10001") to NativeFamilySnapshot(fathers = setOf(HeroId("WJ10819")), mothers = emptySet(), children = emptySet(), siblings = mapOf(HeroId("WJ10816") to SiblingRole.SIBLING)),
-                        HeroId("WJ10816") to NativeFamilySnapshot(fathers = setOf(HeroId("WJ10819")), mothers = emptySet(), children = emptySet(), siblings = mapOf(HeroId("WJ10001") to SiblingRole.SIBLING)),
-                        HeroId("WJ10819") to NativeFamilySnapshot(fathers = emptySet(), mothers = emptySet(), children = setOf(HeroId("WJ10001"), HeroId("WJ10816")), siblings = emptyMap()),
-                        HeroId("WJ10036") to NativeFamilySnapshot(fathers = emptySet(), mothers = emptySet(), children = emptySet(), siblings = mapOf(HeroId("WJ10137") to SiblingRole.SIBLING)),
-                        HeroId("WJ10137") to NativeFamilySnapshot(fathers = emptySet(), mothers = emptySet(), children = emptySet(), siblings = mapOf(HeroId("WJ10036") to SiblingRole.SIBLING)),
-                    ),
-                )
+                val profile = CaoTestData.verifiedCaoProfile()
                 // Only live Show heroes enter the playable roster (WJ10816 Cao De & WJ10819 Cao Song are deceased).
                 val showHeroes = listOf(
                     HeroSnapshot(HeroId("WJ10001"), "Cao Cao"),
@@ -785,6 +741,234 @@ class BridgeTimelineTest {
                     events = listOf(PlayerDecisionEvent(freshCmd, choiceIndex = 0, date = next)),
                 ))
                 assertTrue(db.pendingChoiceDao().findActiveUnresolved(key.value).isEmpty())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun replyGuardChecksSamePackMembershipAcrossCaoXiahouSyntheticThirdCrossFamilyAndDecline() = runTest {
+        val syntheticSun = CuratedGenealogyCatalogue(
+            id = "sun",
+            version = "sun-v1",
+            familyName = "Sun of Wu",
+            clanId = "GI999999",
+            anchorHeroIds = setOf("WJ20001", "WJ20002"),
+            links = listOf(
+                CuratedParentLink(GenealogyNode.NativeHero("WJ20001"), GenealogyNode.Anonymous("placeholder:sun-p-1"), ParentalRole.FATHER),
+                CuratedParentLink(GenealogyNode.NativeHero("WJ20002"), GenealogyNode.Anonymous("placeholder:sun-p-1"), ParentalRole.FATHER),
+            ),
+            sourceCitations = listOf("synthetic"),
+            reviewNotes = "Synthetic third family for reply guard test.",
+        )
+        val packs = listOf(CaoTestData.CAO_V2_FIXTURE, syntheticSun) +
+            io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyRegistry.ALL_PACKS
+                .filter { it.id == "xiahou" }
+
+        suspend fun runReplyCase(
+            playerId: String,
+            partnerId: String,
+            choiceIndex: Int,
+            isLoveRival: Boolean = false,
+            crushId: String = partnerId,
+        ): Boolean {
+            val dir = Files.createTempDirectory("reply-guard-$playerId-$partnerId").toFile()
+            try {
+                return withDatabase(dir.resolve("memory.db").absolutePath) { db ->
+                    val tx = RoomTransactionRunner(db)
+                    val session = SessionService(
+                        db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                        pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
+                        familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
+                    )
+                    val ingestion = EventIngestionService(
+                        db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                        BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
+                        pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
+                        familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
+                        curatedPacks = { packs },
+                    )
+                    val date = GameDate(200, 3, 1)
+                    val key = session.syncSession(
+                        BridgeSyncSessionRequest(
+                            campaign = CampaignRef(HeroId(playerId), ScenarioId("S10102"), "Player", 160),
+                            currentDate = date,
+                            playerHero = HeroRef(HeroId(playerId), "Player"),
+                            sessionEpoch = 1,
+                        ),
+                    ).campaignKey
+                    val cmdId = CommandId("cmd-guard-$playerId-$partnerId-$choiceIndex-$isLoveRival")
+                    val payload = if (isLoveRival) {
+                        PendingChoiceContext.LoveRival(
+                            commandId = cmdId,
+                            suitorId = HeroId(partnerId),
+                            suitorName = "Suitor",
+                            crushId = HeroId(crushId),
+                            crushName = "Crush",
+                            isMarriage = false,
+                            pairPoints = 1000,
+                            totalCompat = 20,
+                            contestMode = RivalContestMode.DEBATE,
+                            contestModeLabel = "Debate",
+                            playerContestScore = 80,
+                            suitorContestScore = 70,
+                            playerBaseCompat = 10,
+                            playerCrushFavor = 900,
+                        )
+                    } else {
+                        PendingChoiceContext.Proposal(cmdId, ProposalKind.SWORN, HeroId(partnerId), "Partner", effectivePoints = 1200, totalCompat = 24)
+                    }
+                    db.pendingChoiceDao().upsertAll(
+                        listOf(
+                            PendingChoiceEntity(
+                                campaignKey = key.value,
+                                commandId = cmdId.value,
+                                gameDay = date.gameDay,
+                                payloadJson = ContractJson.encodeToString<PendingChoiceContext>(payload),
+                            ),
+                        ),
+                    )
+                    ingestion.ingest(
+                        BridgeSendEventsRequest(
+                            campaignKey = key,
+                            events = listOf(PlayerDecisionEvent(cmdId, choiceIndex = choiceIndex, date = date)),
+                            sessionEpoch = 1,
+                            batchSequence = 1,
+                        ),
+                    )
+                    db.pendingChoiceDao().findActiveUnresolved(key.value).isNotEmpty()
+                }
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+        // Same-pack acceptances and love-rival replies without proof MUST stay pending.
+        assertTrue(runReplyCase(CaoTestData.CAO_CAO_ID, CaoTestData.CAO_REN_ID, choiceIndex = 0), "Cao pair must stay pending")
+        assertTrue(runReplyCase("WJ10034", "WJ10035", choiceIndex = 0), "Xiahou pair must stay pending")
+        assertTrue(runReplyCase("WJ20001", "WJ20002", choiceIndex = 0), "Synthetic third family must stay pending")
+        assertTrue(runReplyCase(CaoTestData.CAO_CAO_ID, CaoTestData.CAO_REN_ID, choiceIndex = 1, isLoveRival = true), "LoveRival same-pack must stay pending")
+
+        // Cross-family pair (Cao <-> Xiahou) and ordinary decline MUST NOT be deferred by the guard.
+        assertFalse(runReplyCase(CaoTestData.CAO_CAO_ID, "WJ10034", choiceIndex = 0), "Cross-family pair must not be deferred")
+        assertFalse(runReplyCase(CaoTestData.CAO_CAO_ID, CaoTestData.CAO_REN_ID, choiceIndex = 1), "Ordinary decline must not be deferred")
+    }
+
+    @Test
+    fun mergeSameTickProfileCombinesDeduplicatesAndIsolatesConflictingDuplicates() = runTest {
+        val dir = Files.createTempDirectory("merge-same-tick").toFile()
+        try {
+            withDatabase(dir.resolve("memory.db").absolutePath) { db ->
+                val tx = RoomTransactionRunner(db)
+                val session = SessionService(
+                    db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                    pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
+                    familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
+                )
+                val ingestion = EventIngestionService(
+                    db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                    BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
+                    pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
+                    familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
+                )
+                val date = GameDate(200, 3, 1)
+                val key = session.syncSession(
+                    BridgeSyncSessionRequest(
+                        campaign = CampaignRef(HeroId("WJ10001"), ScenarioId("S10102"), "Cao Cao", 155),
+                        currentDate = date,
+                        playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"),
+                        sessionEpoch = 1,
+                    ),
+                ).campaignKey
+
+                val full = CaoTestData.caoAnchorFamilies() + CaoTestData.xiahouAnchorFamilies()
+                val livingCao = listOf(
+                    HeroSnapshot(
+                        HeroId(CaoTestData.CAO_CAO_ID), "Cao Cao",
+                        nativeSocial = NativeSocialSnapshot(liveFamily = full.getValue(HeroId(CaoTestData.CAO_CAO_ID))),
+                    ),
+                    HeroSnapshot(
+                        HeroId(CaoTestData.CAO_REN_ID), "Cao Ren",
+                        nativeSocial = NativeSocialSnapshot(liveFamily = full.getValue(HeroId(CaoTestData.CAO_REN_ID))),
+                    ),
+                    // Equal duplicate in liveFamily + off-roster anchorFamilies deduplicates cleanly.
+                    HeroSnapshot(
+                        HeroId(CaoTestData.CAO_XIU_ID), "Cao Xiu",
+                        nativeSocial = NativeSocialSnapshot(liveFamily = full.getValue(HeroId(CaoTestData.CAO_XIU_ID))),
+                    ),
+                )
+                val offRoster = full.toMutableMap().apply {
+                    remove(HeroId(CaoTestData.CAO_CAO_ID))
+                    remove(HeroId(CaoTestData.CAO_REN_ID))
+                }
+                val profile1 = CaoTestData.verifiedCaoProfile(overrideAnchors = offRoster)
+                ingestion.ingest(
+                    BridgeSendEventsRequest(
+                        campaignKey = key,
+                        events = listOf(DayTickEvent(date, livingCao, scenarioProfile = profile1)),
+                        sessionEpoch = 1,
+                        batchSequence = 1,
+                    ),
+                )
+                val snap1 = db.familyEvidenceDao().snapshotAt(key.value, date.gameDay)
+                val prepared1 = PreparedFamilyEvidence.prepare(
+                    key.value, date.gameDay, snap1.edges, snap1.coverage,
+                    scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
+                )
+                assertTrue(prepared1.verification?.verified == true)
+                assertTrue(prepared1.verification.catalogues.map { it.version }.containsAll(listOf("cao-v2", "xiahou-v1")))
+
+                // Conflicting duplicate for Cao Xiu rejects ONLY Cao while Xiahou stays verified.
+                val date2 = GameDate(200, 3, 2)
+                val conflictHeroes = livingCao.dropLast(1) + HeroSnapshot(
+                    HeroId(CaoTestData.CAO_XIU_ID), "Cao Xiu",
+                    nativeSocial = NativeSocialSnapshot(
+                        liveFamily = CaoTestData.emptySnap.copy(fathers = setOf(HeroId("WJ99999"))),
+                    ),
+                )
+                ingestion.ingest(
+                    BridgeSendEventsRequest(
+                        campaignKey = key,
+                        events = listOf(DayTickEvent(date2, conflictHeroes, scenarioProfile = profile1)),
+                        sessionEpoch = 1,
+                        batchSequence = 2,
+                    ),
+                )
+                val snap2 = db.familyEvidenceDao().snapshotAt(key.value, date2.gameDay)
+                val prepared2 = PreparedFamilyEvidence.prepare(
+                    key.value, date2.gameDay, snap2.edges, snap2.coverage,
+                    scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
+                )
+                assertTrue(prepared2.verification?.verified == true)
+                val versions2 = prepared2.verification.catalogues.map { it.version }
+                assertTrue("xiahou-v1" in versions2)
+                assertFalse("cao-v2" in versions2, "Conflicting duplicate on Cao Xiu must reject only Cao")
+
+                // Incomplete liveFamily (missing from off-roster too) disables only Cao.
+                val date3 = GameDate(200, 3, 3)
+                val incompleteHeroes = listOf(
+                    HeroSnapshot(
+                        HeroId(CaoTestData.CAO_CAO_ID), "Cao Cao",
+                        nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot()),
+                    ),
+                )
+                ingestion.ingest(
+                    BridgeSendEventsRequest(
+                        campaignKey = key,
+                        events = listOf(DayTickEvent(date3, incompleteHeroes, scenarioProfile = profile1)),
+                        sessionEpoch = 1,
+                        batchSequence = 3,
+                    ),
+                )
+                val snap3 = db.familyEvidenceDao().snapshotAt(key.value, date3.gameDay)
+                val prepared3 = PreparedFamilyEvidence.prepare(
+                    key.value, date3.gameDay, snap3.edges, snap3.coverage,
+                    scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
+                )
+                val versions3 = prepared3.verification?.catalogues?.map { it.version }.orEmpty()
+                assertTrue("xiahou-v1" in versions3)
+                assertFalse("cao-v2" in versions3)
             }
         } finally {
             dir.deleteRecursively()

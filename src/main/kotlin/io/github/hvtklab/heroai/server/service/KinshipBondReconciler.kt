@@ -32,7 +32,7 @@ internal data class KinshipReconcileDiff(
 }
 
 /**
- * Reconciles legacy NPC-to-NPC bonds contradicted by **confirmed** `#66` or verified `cao-v1`
+ * Reconciles legacy NPC-to-NPC bonds contradicted by **confirmed** `#66` or verified curated genealogy
  * kinship paths (#68, R1/R4/R5 + shared-child policy).
  *
  * Guarantees:
