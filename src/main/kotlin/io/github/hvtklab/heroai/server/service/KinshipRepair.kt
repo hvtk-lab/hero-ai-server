@@ -7,6 +7,8 @@ import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.dao.SocialBondDao
+import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import kotlinx.serialization.Serializable
 
 /**
@@ -32,14 +34,28 @@ internal data class KinshipRepair(
     ): Boolean {
         val a = pair.heroA.value
         val b = pair.heroB.value
-        val active = bonds.findByPair(key, a, b).filter {
+        val episodes = bonds.findByPair(key, a, b)
+        if (!matches(episodes)) return false
+        return finishFromSnapshot(day, episodes, relationships.findActivePair(key, a, b), bonds, relationships)
+    }
+
+    private fun matches(episodes: List<SocialBondEntity>): Boolean {
+        val active = episodes.filter {
             !it.isReverted && it.status == SocialBondStatus.ACTIVE
         }
         if (active.any { it.bondType == BondType.SPOUSE }) return false
         val matchingActiveIds = active.filter { it.bondType == bond }.map { it.id }.toSet()
-        if (matchingActiveIds != episodeIds.toSet()) return false
+        return matchingActiveIds == episodeIds.toSet()
+    }
 
-        val current = relationships.findActivePair(key, a, b)
+    suspend fun finishFromSnapshot(
+        day: Int,
+        episodes: List<SocialBondEntity>,
+        current: RelationshipEntity?,
+        bonds: SocialBondDao,
+        relationships: RelationshipDao,
+    ): Boolean {
+        if (!matches(episodes)) return false
         episodeIds.forEach { bonds.markEnded(it, SocialBondEndReason.REVOKED_KINSHIP, day) }
         if (current != null && (expectedBond == null || expectedBond == bond)) {
             relationships.upsert(

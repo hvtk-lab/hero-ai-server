@@ -19,6 +19,7 @@ import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.dao.SocialBondDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.NativeOutgoingBaselineEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import io.github.hvtklab.heroai.contract.common.id.HeroId
@@ -178,7 +179,7 @@ internal class WorldContextLoader(
             .mapNotNull { decodeStoredCommand(it.payloadJson) as? RevokeRelationCommand }
             .mapTo(hashSetOf()) { it.pair }
         val family = if (families == null) null else evidence(key, cutoffDay, campaign.scenarioId, scenarioProfile).family
-        return ReplyWorldState(relationships, active, unverified, unclassified, romancePartners, pendingRepairs, family)
+        return ReplyWorldState(relationships, active, unverified, unclassified, romancePartners, pendingRepairs, family, episodes)
     }
 
     suspend fun dayTick(
@@ -190,13 +191,15 @@ internal class WorldContextLoader(
     ): DayTickWorldState {
         val key = campaign.campaignKey
         val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && (nativeOutgoingBaselineDao != null || families != null))
-        val existingRelationshipsRaw = if (loadAllBonds || tick.hasRoster) {
+        val rows = if (loadAllBonds || tick.hasRoster) {
             relationshipDao.findActiveByCampaign(key, participant = if (loadAllBonds) null else playerHeroId.value)
-                .associate { entity ->
-                    val pair = HeroPair(HeroId(entity.heroAId), HeroId(entity.heroBId))
-                    pair to entity.toRelationship(pair)
-                }
-        } else emptyMap()
+        } else emptyList()
+        val futureRelationships = rows.filter { it.gameDay > gameDay }
+            .associateBy { HeroPair(HeroId(it.heroAId), HeroId(it.heroBId)) }
+        val existingRelationshipsRaw = rows.associate { row ->
+            val pair = HeroPair(HeroId(row.heroAId), HeroId(row.heroBId))
+            pair to row.toRelationship(pair)
+        }
         val unackedCommands = if (tick.hasRoster || loadAllBonds) {
             checkNotNull(pendingCommandDao).findUnacked(key).map { decodeStoredCommand(it.payloadJson) }
         } else emptyList()
@@ -238,7 +241,7 @@ internal class WorldContextLoader(
             evidence(key, gameDay, campaign.scenarioId, effectiveProfile).family
         } else null
         return DayTickWorldState(
-            relationships = existing, previousBondEpisodes = existingBondRows, outgoingBaselines = existingBaselines,
+            relationships = existing, futureRelationships = futureRelationships, previousBondEpisodes = existingBondRows, outgoingBaselines = existingBaselines,
             family = family, pendingMetricPairs = pendingMetricPairs, pendingBondPairs = pendingBondPairs,
             pendingRepairs = pendingRepairs,
             activeChoices = loadedActiveChoices, markedCrushes = markedCrushes, includesNpcPairs = loadAllBonds,
@@ -248,6 +251,7 @@ internal class WorldContextLoader(
 
 internal class DayTickWorldState(
     var relationships: Map<HeroPair, Relationship>,
+    val futureRelationships: Map<HeroPair, RelationshipEntity>,
     val previousBondEpisodes: List<SocialBondEntity>,
     val outgoingBaselines: List<NativeOutgoingBaselineEntity>,
     val family: PreparedFamilyEvidence?,
@@ -271,4 +275,5 @@ internal data class ReplyWorldState(
     val romancePartners: Map<HeroId, Set<HeroId>>,
     val pendingRepairs: Set<HeroPair>,
     val family: PreparedFamilyEvidence?,
+    val episodes: List<SocialBondEntity>,
 )

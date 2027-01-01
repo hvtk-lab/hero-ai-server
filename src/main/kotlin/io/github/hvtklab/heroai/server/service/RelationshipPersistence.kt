@@ -7,6 +7,7 @@ import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompat
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.infra.database.dao.SocialBondDao
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 
 internal fun RelationshipEntity.toRelationship(pair: HeroPair): Relationship = Relationship(
     pair = pair,
@@ -61,15 +62,13 @@ internal fun Relationship.toEntity(
     isReverted = false,
 )
 
-internal suspend fun SocialBondDao.applyReconciliation(diff: SocialBondSyncDiff) {
-    if (diff.isEmpty) return
+internal suspend fun SocialBondDao.applyReconciliation(diff: SocialBondSyncDiff): List<SocialBondEntity> {
     for (ending in diff.endings) {
         markEnded(ending.id, ending.endReason, ending.endedDay)
     }
     for (confirmation in diff.confirmations) {
         markNativeConfirmed(confirmation.id, confirmation.confirmedDay)
     }
-    if (diff.inserts.isNotEmpty()) {
-        insertAll(diff.inserts)
-    }
+    if (diff.inserts.isEmpty()) return emptyList()
+    return diff.inserts.zip(insertAll(diff.inserts)) { row, id -> row.copy(id = id) }
 }

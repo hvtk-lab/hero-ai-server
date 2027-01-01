@@ -49,6 +49,10 @@ internal class SqlStatementCounts {
     var repeatedReads = 0
         private set
 
+    fun readsFrom(table: String): Int = readsByStatement.entries.sumOf { (sql, count) ->
+        if (sql.contains("FROM $table", ignoreCase = true)) count else 0
+    }
+
     fun record(sql: String) {
         statements++
         val trimmed = sql.trimStart()

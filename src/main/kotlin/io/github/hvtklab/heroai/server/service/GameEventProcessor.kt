@@ -59,6 +59,7 @@ import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -414,7 +415,7 @@ class GameEventProcessor(
             audit = { audits += it },
         )
         val afterEvalNs = nanoTime()
-        val queued = reconciliation.queuedCommands + persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
+        val queued = reconciliation.queuedCommands + persistSocialChanges(key, playerHeroId, gameDay, diff.changes, state.bondEpisodes)
         val nextSocialGameDay = diff.nextSocialGameDay
         val nextDecayMonthIndex = diff.nextDecayMonthIndex
         val nextHistoricalSeeded = diff.historicalSeeded
@@ -469,7 +470,9 @@ class GameEventProcessor(
         player: HeroId,
         day: Int,
         changes: List<SocialChange>,
+        episodes: List<SocialBondEntity>,
     ): Int {
+        val bonds by lazy(LazyThreadSafetyMode.NONE) { SimulationBondIndex(episodes) }
         var queued = 0
         for (change in changes) {
             when (change) {
@@ -498,7 +501,7 @@ class GameEventProcessor(
                     },
                 )
                 is SocialChange.Commands -> {
-                    val allowed = recordSimulationBondsFromCommands(key, day, change.commands)
+                    val allowed = recordSimulationBondsFromCommands(key, day, change.commands, bonds)
                     queued += enqueueCommands(key, day, allowed)
                 }
             }
@@ -731,7 +734,7 @@ class GameEventProcessor(
         }
         dao.markResolved(campaign.campaignKey, event.commandId.value, gameDay)
         pendingCommandDao.markAcked(campaign.campaignKey, listOf(event.commandId.value), gameDay)
-        val allowedCommands = recordSimulationBondsFromCommands(campaign.campaignKey, gameDay, result.commands)
+        val allowedCommands = recordSimulationBondsFromCommands(campaign.campaignKey, gameDay, result.commands, SimulationBondIndex(world.episodes))
         val queued = enqueueCommands(campaign.campaignKey, gameDay, allowedCommands)
         audits.add(
             DiagLog.line(
@@ -807,6 +810,7 @@ class GameEventProcessor(
         campaignKey: String,
         gameDay: Int,
         commands: List<ServerCommand>,
+        index: SimulationBondIndex,
     ): List<ServerCommand> {
         val dao = socialBondDao ?: return commands
         if (commands.none { it is SetRelationCommand }) return commands
@@ -816,15 +820,7 @@ class GameEventProcessor(
                 allowed += cmd
                 continue
             }
-            val currentRows = dao.findAllByCampaign(campaignKey)
-            val diff = SocialBondReconciler.planSimulationBond(
-                campaignKey = campaignKey,
-                pair = cmd.pair,
-                bond = cmd.relation,
-                gameDay = gameDay,
-                existingEpisodes = currentRows,
-            )
-            if (diff.blocked) {
+            if (!index.record(dao, campaignKey, gameDay, cmd)) {
                 log.warn(
                     DiagLog.line(
                         "simulation_bond_blocked",
@@ -836,7 +832,6 @@ class GameEventProcessor(
                 )
                 continue
             }
-            dao.applyReconciliation(diff)
             allowed += cmd
         }
         return allowed

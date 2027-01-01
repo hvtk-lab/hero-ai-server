@@ -324,8 +324,15 @@ internal class ReconciliationOrchestrator(
                         val next = kinshipDiff.repairs[cmd.pair]
                         cmd.pair.takeIf { next?.bond == prior.bond && next.episodeIds == prior.episodeIds }
                     }.toSet()
+                val episodesByPair = activeRowsNow.groupBy { HeroPair(HeroId(it.heroAId), HeroId(it.heroBId)) }
+                val finishedPairs = hashSetOf<HeroPair>()
+                val finishedEpisodes = hashSetOf<Long>()
                 for ((pair, repair) in kinshipDiff.repairs) {
-                    if (pair !in nativePairs && repair.finish(key, pair, gameDay, socialBondDao, relationshipDao)) {
+                    if (pair in nativePairs) continue
+                    val current = state.futureRelationships[pair] ?: state.relationships[pair]?.toEntity(key, gameDay)
+                    if (repair.finishFromSnapshot(gameDay, episodesByPair[pair].orEmpty(), current, socialBondDao, relationshipDao)) {
+                        finishedPairs += pair
+                        finishedEpisodes += repair.episodeIds
                         audits += DiagLog.line(
                             "kinship_repair_committed", "gameDay" to gameDay,
                             "pair" to "${pair.heroA.value}:${pair.heroB.value}",
@@ -333,7 +340,14 @@ internal class ReconciliationOrchestrator(
                         )
                     }
                 }
-                val local = kinshipDiff.updatedRelationships.filter { it.pair !in nativePairs }
+                if (finishedEpisodes.isNotEmpty()) {
+                    state.bondEpisodes = state.bondEpisodes.map {
+                        if (it.id in finishedEpisodes) it.copy(
+                            status = SocialBondStatus.ENDED, endedDay = gameDay, endReason = SocialBondEndReason.REVOKED_KINSHIP,
+                        ) else it
+                    }
+                }
+                val local = kinshipDiff.updatedRelationships.filter { it.pair in finishedPairs }
                 val captureId = rawEvent.repairSnapshotId
                 val authorized = if (captureId.isNullOrBlank()) emptyList() else native
                     .filterNot { it.pair in refused }
