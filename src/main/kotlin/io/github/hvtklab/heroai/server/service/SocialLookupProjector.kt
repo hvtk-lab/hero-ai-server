@@ -469,12 +469,16 @@ internal object SocialLookupProjector {
     )
 
     private data class EvaluatedPath(
-        val key: FamilyFactKey,
+        val code: LookupFactCode,
+        val lineage: LookupLineage?,
         val status: LookupFactStatus,
         val source: FamilyEvidenceSource,
         val explicitForwardSiblingCode: LookupFactCode?,
+        val hasAnyForwardSiblingEdge: Boolean,
+        val siblingRoleDegraded: Boolean,
         val freshCertainty: LookupSiblingCertainty?,
         val certaintyDegradedByStale: Boolean,
+        val roleOrLineageDegradedByStale: Boolean,
     )
 
     private fun isEvidenceFresh(
@@ -498,15 +502,15 @@ internal object SocialLookupProjector {
                 evaluateFamilyPath(selectedHeroId, path, familyCoverageBySlot)
             }
             val (siblingPaths, otherPaths) = evaluated.partition {
-                it.key.code == LookupFactCode.SIBLING ||
-                    it.key.code == LookupFactCode.BROTHER ||
-                    it.key.code == LookupFactCode.SISTER
+                it.code == LookupFactCode.SIBLING ||
+                    it.code == LookupFactCode.BROTHER ||
+                    it.code == LookupFactCode.SISTER
             }
 
             val result = mutableListOf<LookupFactDto>()
             var incomplete = false
 
-            // F4 + F2: Collapse all directed SIBLING paths for this pair into a single fact.
+            // F4 + F4a + F2: Collapse all directed SIBLING paths for this pair into a single fact.
             if (siblingPaths.isNotEmpty()) {
                 val winningStatus = if (siblingPaths.any { it.status == LookupFactStatus.ACTIVE }) {
                     LookupFactStatus.ACTIVE
@@ -515,10 +519,20 @@ internal object SocialLookupProjector {
                 }
                 val winningPaths = siblingPaths.filter { it.status == winningStatus }
                 val explicitCodes = winningPaths.mapNotNullTo(linkedSetOf()) { it.explicitForwardSiblingCode }
+                val hadDirectSiblingEvidence = siblingPaths.any { it.hasAnyForwardSiblingEdge }
+                val liveSiblingSlotCoverage = familyCoverageBySlot[
+                    FamilyCoverageKey(
+                        selectedHeroId,
+                        FamilyEvidenceSource.LIVE,
+                        io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot.SIBLINGS,
+                    ),
+                ]
+                val allowLegacySiblingFallback = !hadDirectSiblingEvidence && liveSiblingSlotCoverage == null
                 val code = when {
                     explicitCodes.size == 1 -> explicitCodes.single()
                     explicitCodes.size > 1 -> LookupFactCode.SIBLING
                     winningStatus == LookupFactStatus.ACTIVE &&
+                        allowLegacySiblingFallback &&
                         (legacyBloodRole == SpecialRelationType.BROTHER || legacyBloodRole == SpecialRelationType.SISTER) ->
                         legacyBloodRole.toFactCode()
                     else -> LookupFactCode.SIBLING
@@ -532,7 +546,8 @@ internal object SocialLookupProjector {
                 val source = winningPaths.minBy { sourceRank(it.source) }.source
 
                 if (winningStatus == LookupFactStatus.LAST_KNOWN ||
-                    (certainty == null && siblingPaths.any { it.certaintyDegradedByStale })
+                    (certainty == null && siblingPaths.any { it.certaintyDegradedByStale }) ||
+                    (code == LookupFactCode.SIBLING && siblingPaths.any { it.siblingRoleDegraded })
                 ) {
                     incomplete = true
                 }
@@ -545,9 +560,8 @@ internal object SocialLookupProjector {
                 )
             }
 
-            // Non-sibling kinship kinds: group by (code, lineage), prefer ACTIVE over LAST_KNOWN,
-            // then LIVE > SCENARIO > CURATED_HISTORICAL.
-            val groupedOther = otherPaths.groupBy { it.key.code to it.key.lineage }
+            // F2a: Group non-sibling paths AFTER computing fresh effective (code, lineage) and source.
+            val groupedOther = otherPaths.groupBy { it.code to it.lineage }
             for ((codeAndLineage, group) in groupedOther) {
                 val winningStatus = if (group.any { it.status == LookupFactStatus.ACTIVE }) {
                     LookupFactStatus.ACTIVE
@@ -556,7 +570,9 @@ internal object SocialLookupProjector {
                 }
                 val winningPaths = group.filter { it.status == winningStatus }
                 val source = winningPaths.minBy { sourceRank(it.source) }.source
-                if (winningStatus == LookupFactStatus.LAST_KNOWN) {
+                if (winningStatus == LookupFactStatus.LAST_KNOWN ||
+                    winningPaths.any { it.roleOrLineageDegradedByStale }
+                ) {
                     incomplete = true
                 }
                 result += LookupFactDto(
@@ -604,29 +620,81 @@ internal object SocialLookupProjector {
             step.evidence.any { isEvidenceFresh(it, coverage) }
         }
         val status = if (pathFresh) LookupFactStatus.ACTIVE else LookupFactStatus.LAST_KNOWN
+        fun relevantObs(
+            list: List<io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceStep>,
+        ): List<io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceStep> =
+            if (pathFresh) list.filter { isEvidenceFresh(it, coverage) } else list
 
-        // Determine explicit BROTHER/SISTER support using evidence matching the path's freshness.
-        val explicitForwardSiblingCode = if (path.kind == FamilyKinshipKind.SIBLING) {
-            val forwardRoles = path.steps
+        // F2a: Specific parent role (FATHER / MOTHER) requires fresh FATHER / MOTHER evidence;
+        // a reverse CHILD edge confirms PARENT only.
+        var effectiveCode = baseKey.code
+        var roleDegraded = false
+        var roleEvidenceUsed = emptyList<io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceStep>()
+        if (path.kind == FamilyKinshipKind.PARENT && path.steps.isNotEmpty()) {
+            val parentRoleObs = relevantObs(path.steps.first().evidence).filter {
+                it.role == FamilyEdgeRole.FATHER || it.role == FamilyEdgeRole.MOTHER
+            }
+            val distinctRoles = parentRoleObs.mapTo(linkedSetOf()) { it.role }
+            effectiveCode = when {
+                distinctRoles.size == 1 && distinctRoles.single() == FamilyEdgeRole.FATHER -> LookupFactCode.FATHER
+                distinctRoles.size == 1 && distinctRoles.single() == FamilyEdgeRole.MOTHER -> LookupFactCode.MOTHER
+                else -> LookupFactCode.PARENT
+            }
+            roleDegraded = pathFresh && baseKey.code != LookupFactCode.PARENT && effectiveCode == LookupFactCode.PARENT
+            if (effectiveCode != LookupFactCode.PARENT) {
+                roleEvidenceUsed = parentRoleObs
+            }
+        }
+
+        // F2a: Lineage (PATERNAL / MATERNAL) requires fresh FATHER / MOTHER evidence on the lineage-defining step.
+        var effectiveLineage: LookupLineage? = null
+        var lineageDegraded = false
+        var lineageEvidenceUsed = emptyList<io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceStep>()
+        if (baseKey.lineage != null && path.steps.isNotEmpty()) {
+            val lineageStep = when (path.kind) {
+                FamilyKinshipKind.GRANDCHILD, FamilyKinshipKind.SIBLING_CHILD -> path.steps.last()
+                else -> path.steps.first()
+            }
+            val lineageRoleObs = relevantObs(lineageStep.evidence).filter {
+                it.role == FamilyEdgeRole.FATHER || it.role == FamilyEdgeRole.MOTHER
+            }
+            val distinctLineageRoles = lineageRoleObs.mapTo(linkedSetOf()) { it.role }
+            effectiveLineage = when {
+                distinctLineageRoles.size == 1 && distinctLineageRoles.single() == FamilyEdgeRole.FATHER -> LookupLineage.PATERNAL
+                distinctLineageRoles.size == 1 && distinctLineageRoles.single() == FamilyEdgeRole.MOTHER -> LookupLineage.MATERNAL
+                else -> null
+            }
+            lineageDegraded = pathFresh && effectiveLineage == null
+            if (effectiveLineage != null) {
+                lineageEvidenceUsed = lineageRoleObs
+            }
+        }
+
+        // F4a: Track whether any forward BROTHER/SISTER edge existed vs remains fresh.
+        val allForwardSiblingObs = if (path.kind == FamilyKinshipKind.SIBLING) {
+            path.steps
                 .flatMap { it.evidence }
                 .filter { obs ->
                     obs.ownerId == selectedHeroId &&
-                        (obs.role == FamilyEdgeRole.BROTHER || obs.role == FamilyEdgeRole.SISTER) &&
-                        (!pathFresh || isEvidenceFresh(obs, coverage))
+                        (obs.role == FamilyEdgeRole.BROTHER || obs.role == FamilyEdgeRole.SISTER)
                 }
-                .mapTo(linkedSetOf()) { it.role }
-            when {
-                forwardRoles.size == 1 && forwardRoles.single() == FamilyEdgeRole.BROTHER -> LookupFactCode.BROTHER
-                forwardRoles.size == 1 && forwardRoles.single() == FamilyEdgeRole.SISTER -> LookupFactCode.SISTER
-                else -> null
-            }
         } else {
-            null
+            emptyList()
         }
+        val hasAnyForwardSiblingEdge = allForwardSiblingObs.isNotEmpty()
+        val relevantForwardSiblingObs = relevantObs(allForwardSiblingObs)
+        val forwardRoles = relevantForwardSiblingObs.mapTo(linkedSetOf()) { it.role }
+        val explicitForwardSiblingCode = when {
+            forwardRoles.size == 1 && forwardRoles.single() == FamilyEdgeRole.BROTHER -> LookupFactCode.BROTHER
+            forwardRoles.size == 1 && forwardRoles.single() == FamilyEdgeRole.SISTER -> LookupFactCode.SISTER
+            else -> null
+        }
+        val siblingRoleDegraded = pathFresh && hasAnyForwardSiblingEdge && explicitForwardSiblingCode == null
+        val siblingRoleEvidenceUsed = if (explicitForwardSiblingCode != null) relevantForwardSiblingObs else emptyList()
 
         // Check classificationEvidence per required (childId, parentId) link for FULL / HALF certainty.
         val hasRawCertainty = baseKey.siblingCertainty != null
-        val classificationFresh = if (hasRawCertainty && path.classificationEvidence.isNotEmpty()) {
+        val classificationGroups = if (hasRawCertainty && path.classificationEvidence.isNotEmpty()) {
             path.classificationEvidence
                 .groupBy { obs ->
                     if (obs.role == FamilyEdgeRole.CHILD) {
@@ -636,9 +704,12 @@ internal object SocialLookupProjector {
                     }
                 }
                 .values
-                .all { linkObs -> linkObs.any { isEvidenceFresh(it, coverage) } }
+                .toList()
         } else {
-            true
+            emptyList()
+        }
+        val classificationFresh = classificationGroups.all { linkObs ->
+            linkObs.any { isEvidenceFresh(it, coverage) }
         }
         val freshCertainty = if (pathFresh && hasRawCertainty && classificationFresh) {
             baseKey.siblingCertainty
@@ -647,41 +718,43 @@ internal object SocialLookupProjector {
         }
         val certaintyDegraded = hasRawCertainty && (!pathFresh || !classificationFresh)
 
-        // Choose source from the evidence actually supporting this path's freshness.
-        val stepDependsOnCurated = path.steps.any { step ->
-            val relevant = if (pathFresh) step.evidence.filter { isEvidenceFresh(it, coverage) } else step.evidence
-            relevant.isNotEmpty() && relevant.all { it.source == FamilyEvidenceSource.CURATED_HISTORICAL }
+        // F2a: Component-wise source resolution — each required component uses its best source,
+        // and the overall path takes the weakest (highest rank) required source.
+        val componentRanks = mutableListOf<Int>()
+        for (step in path.steps) {
+            relevantObs(step.evidence).minOfOrNull { sourceRank(it.source) }?.let { componentRanks += it }
         }
-        val classificationDependsOnCurated = freshCertainty != null &&
-            path.classificationEvidence.isNotEmpty() &&
-            path.classificationEvidence
-                .filter { !pathFresh || isEvidenceFresh(it, coverage) }
-                .let { rel -> rel.isNotEmpty() && rel.all { it.source == FamilyEvidenceSource.CURATED_HISTORICAL } }
-
-        val source = if (stepDependsOnCurated || classificationDependsOnCurated) {
-            FamilyEvidenceSource.CURATED_HISTORICAL
-        } else {
-            val usedObs = path.steps.flatMap { step ->
-                if (pathFresh) step.evidence.filter { isEvidenceFresh(it, coverage) } else step.evidence
-            } + if (freshCertainty != null) {
-                path.classificationEvidence.filter { !pathFresh || isEvidenceFresh(it, coverage) }
-            } else {
-                emptyList()
+        if (roleEvidenceUsed.isNotEmpty()) {
+            componentRanks += roleEvidenceUsed.minOf { sourceRank(it.source) }
+        }
+        if (lineageEvidenceUsed.isNotEmpty()) {
+            componentRanks += lineageEvidenceUsed.minOf { sourceRank(it.source) }
+        }
+        if (siblingRoleEvidenceUsed.isNotEmpty()) {
+            componentRanks += siblingRoleEvidenceUsed.minOf { sourceRank(it.source) }
+        }
+        if (freshCertainty != null) {
+            for (linkObs in classificationGroups) {
+                relevantObs(linkObs).minOfOrNull { sourceRank(it.source) }?.let { componentRanks += it }
             }
-            when {
-                usedObs.any { it.source == FamilyEvidenceSource.LIVE } -> FamilyEvidenceSource.LIVE
-                usedObs.any { it.source == FamilyEvidenceSource.SCENARIO } -> FamilyEvidenceSource.SCENARIO
-                else -> FamilyEvidenceSource.CURATED_HISTORICAL
-            }
+        }
+        val source = when (componentRanks.maxOrNull() ?: 0) {
+            0 -> FamilyEvidenceSource.LIVE
+            1 -> FamilyEvidenceSource.SCENARIO
+            else -> FamilyEvidenceSource.CURATED_HISTORICAL
         }
 
         return EvaluatedPath(
-            key = baseKey,
+            code = effectiveCode,
+            lineage = effectiveLineage,
             status = status,
             source = source,
             explicitForwardSiblingCode = explicitForwardSiblingCode,
+            hasAnyForwardSiblingEdge = hasAnyForwardSiblingEdge,
+            siblingRoleDegraded = siblingRoleDegraded,
             freshCertainty = freshCertainty,
             certaintyDegradedByStale = certaintyDegraded,
+            roleOrLineageDegradedByStale = roleDegraded || lineageDegraded,
         )
     }
 

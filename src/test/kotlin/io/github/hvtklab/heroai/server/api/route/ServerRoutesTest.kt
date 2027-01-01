@@ -99,7 +99,7 @@ class ServerRoutesTest {
             assertEquals("ready", identity.status)
             assertTrue(identity.version.isNotBlank())
 
-            val syncReq = BridgeSyncSessionRequest(
+            val syncReq = BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                 campaign = CampaignRef(HeroId("hero_caocao"), ScenarioId("scenario_190"), "Cao Cao", 155),
                 currentDate = GameDate(190, 3, 15),
                 playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -245,7 +245,7 @@ class ServerRoutesTest {
                 )
             }
 
-            val syncReq = BridgeSyncSessionRequest(
+            val syncReq = BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                 campaign = CampaignRef(HeroId("hero_caocao"), ScenarioId("scenario_190"), "Cao Cao", 155),
                 currentDate = GameDate(190, 3, 15),
                 playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -348,7 +348,7 @@ class ServerRoutesTest {
                 )
             }
 
-            val syncReq = BridgeSyncSessionRequest(
+            val syncReq = BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                 campaign = CampaignRef(HeroId("hero_caocao"), ScenarioId("scenario_190"), "Cao Cao", 155),
                 currentDate = GameDate(190, 3, 15),
                 playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -416,5 +416,134 @@ class ServerRoutesTest {
             db.close()
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun mixedPeersRejectBeforeJournalAndMatchedJournalRoundTrips() = testApplication {
+        val tempDir = Files.createTempDirectory("hero-ai-f3-protocol").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val sessionService = SessionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val eventIngestionService = EventIngestionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val commandQueueService = CommandQueueService(db.pendingCommandDao(), tx, db.bridgeSessionDao())
+            val socialOverviewService = SocialOverviewService(
+                sessionService, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            application {
+                heroAiModule(sessionService, eventIngestionService, commandQueueService, socialOverviewService)
+            }
+
+            // Omitting schemaVersion in raw JSON decodes as legacy 1 and MUST be rejected without creating a session.
+            val omittedVersionJson = """
+                {
+                  "campaign": {"playerId":"hero_caocao","scenarioId":"scenario_190","playerName":"Cao Cao","birthYear":155},
+                  "currentDate": {"year":190,"month":3,"day":15},
+                  "playerHero": {"heroId":"hero_caocao","name":"Cao Cao"},
+                  "sessionEpoch": 1
+                }
+            """.trimIndent()
+            val omittedResp = client.post("/api/v1/session/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(omittedVersionJson)
+            }
+            assertEquals(HttpStatusCode.Conflict, omittedResp.status)
+            assertTrue(omittedResp.bodyAsText().contains("unsupported_protocol"))
+            assertEquals(null, db.bridgeSessionDao().active())
+
+            // Explicit legacy schemaVersion = 1 is also rejected without creating a session.
+            val legacyReq = BridgeSyncSessionRequest(
+                schemaVersion = 1,
+                campaign = CampaignRef(HeroId("hero_caocao"), ScenarioId("scenario_190"), "Cao Cao", 155),
+                currentDate = GameDate(190, 3, 15),
+                playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
+                sessionEpoch = 1L,
+            )
+            val legacyResp = client.post("/api/v1/session/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(legacyReq))
+            }
+            assertEquals(HttpStatusCode.Conflict, legacyResp.status)
+            assertTrue(legacyResp.bodyAsText().contains("unsupported_protocol"))
+            assertEquals(null, db.bridgeSessionDao().active())
+
+            // Matched protocol version succeeds and serves hero-scoped Lookup + global journal + overview.
+            val matchedResp = client.post("/api/v1/session/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(legacyReq.copy(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION)))
+            }
+            assertEquals(HttpStatusCode.OK, matchedResp.status)
+            val syncDto = ContractJson.decodeFromString<ServerSyncSessionResponse>(matchedResp.bodyAsText())
+
+            // Hero with no relations still returns non-null lookup with empty rows.
+            val emptyHeroResp = client.get(
+                "/api/v1/social/journal?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1&heroId=hero_caocao",
+            )
+            assertEquals(HttpStatusCode.OK, emptyHeroResp.status)
+            val emptyHeroJournal = ContractJson.decodeFromString<SocialJournalDto>(emptyHeroResp.bodyAsText())
+            assertNotNull(emptyHeroJournal.lookup)
+            assertTrue(emptyHeroJournal.lookup!!.rows.isEmpty())
+
+            // Global journal allows lookup == null.
+            val globalResp = client.get(
+                "/api/v1/social/journal?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1",
+            )
+            assertEquals(HttpStatusCode.OK, globalResp.status)
+            val globalJournal = ContractJson.decodeFromString<SocialJournalDto>(globalResp.bodyAsText())
+            assertEquals(null, globalJournal.lookup)
+
+            // POST participantIds journal works cleanly.
+            val postResp = client.post(
+                "/api/v1/social/journal?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1",
+            ) {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(listOf("hero_caocao")))
+            }
+            assertEquals(HttpStatusCode.OK, postResp.status)
+            val postJournal = ContractJson.decodeFromString<SocialJournalDto>(postResp.bodyAsText())
+            assertEquals(null, postJournal.lookup)
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun socialJournalFixtureMatchesContractAndF5Semantics() {
+        val resourceStream = requireNotNull(this::class.java.classLoader.getResourceAsStream("social-journal-dto.json")) {
+            "Missing server test copy of social-journal-dto.json"
+        }
+        val serverText = resourceStream.bufferedReader().readText().replace("\r\n", "\n")
+        val siblingContractFixture = File("../hero-ai-contract/fixtures/v1/social-journal-dto.json")
+        if (siblingContractFixture.isFile) {
+            val contractText = siblingContractFixture.readText().replace("\r\n", "\n")
+            assertEquals(contractText, serverText, "Server copy of social-journal-dto.json drifted from hero-ai-contract")
+        }
+
+        val journal = ContractJson.decodeFromString<SocialJournalDto>(serverText)
+        val lookup = requireNotNull(journal.lookup)
+        val kinSworn = lookup.rows.single { it.partner.heroId == HeroId("hero_kin_sworn") }
+        val scenarioClan = kinSworn.facts.single {
+            it.code == io.github.hvtklab.heroai.contract.social.lookup.LookupFactCode.CLANMATE &&
+                it.status == io.github.hvtklab.heroai.contract.social.lookup.LookupFactStatus.AT_SCENARIO_START
+        }
+        assertEquals(io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource.SCENARIO, scenarioClan.source)
+        assertEquals(
+            setOf(
+                io.github.hvtklab.heroai.contract.social.lookup.LookupFilter.BONDS,
+                io.github.hvtklab.heroai.contract.social.lookup.LookupFilter.FAMILY,
+            ),
+            kinSworn.filters,
+        )
     }
 }

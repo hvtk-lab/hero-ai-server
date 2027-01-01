@@ -1,6 +1,7 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
+import io.github.hvtklab.heroai.contract.session.ContractProtocol
 import io.github.hvtklab.heroai.contract.session.ServerSyncSessionResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
@@ -61,7 +62,7 @@ class SessionService(
     private val onCampaignReset: (String) -> Unit = {},
 ) {
     internal companion object {
-        const val PROTOCOL_VERSION = 1
+        const val PROTOCOL_VERSION = ContractProtocol.VERSION
         const val SLOW_SYNC_THRESHOLD_MS = 500L
         val BUILD_VERSION = SessionService::class.java.`package`.implementationVersion ?: "dev"
         private val logger = LoggerFactory.getLogger(SessionService::class.java)

@@ -923,7 +923,7 @@ class FamilyEvidenceTest {
         )
 
         suspend fun sync(epoch: Long, day: GameDate, scenario: String = "main") = session.syncSession(
-            BridgeSyncSessionRequest(
+            BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                 campaign = CampaignRef(HeroId("player"), ScenarioId(scenario), "P", 170),
                 currentDate = day, playerHero = HeroRef(HeroId("player"), "P"), sessionEpoch = epoch,
             ),

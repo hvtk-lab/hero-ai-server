@@ -84,9 +84,12 @@ class SocialOverviewService(
             val rosterNames = session.latestRosterJson
                 ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }
                 .orEmpty()
+            val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
+            val playerId = status.activeCampaign?.playerId
+            var preparedFamilyForJournal: PreparedFamilyEvidence? = null
+            var familyAvailableForJournal = true
             val lookup = if (heroId != null) {
-                val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
-                val viewerHeroId = status.activeCampaign?.playerId?.value ?: heroId.value
+                val viewerHeroId = playerId?.value ?: heroId.value
                 val directory = linkedMapOf<String, HeroDirectoryEntry>()
                 // Seed from latestRosterJson as ACTIVE, then overlay persisted world-truth hero_directory.
                 for ((id, name) in rosterNames) {
@@ -97,7 +100,9 @@ class SocialOverviewService(
                 }
 
                 // One atomic cutoff snapshot per evidence source inside this transaction.
-                val familySnap = familyEvidenceDao?.snapshotAt(campaignKey, cutoffDay)
+                val familySnap = runCatching { familyEvidenceDao?.snapshotAt(campaignKey, cutoffDay) }
+                    .onFailure { familyAvailableForJournal = false }
+                    .getOrNull()
                 val orgSnap = organizationEvidenceDao?.snapshotAt(campaignKey, cutoffDay)
                 val preparedFamily = familySnap?.let { snap ->
                     PreparedFamilyEvidence.prepare(
@@ -111,6 +116,7 @@ class SocialOverviewService(
                         scenarioProfile = scenarioProfileProvider(campaignKey),
                     )
                 }
+                preparedFamilyForJournal = preparedFamily
                 val organizations = orgSnap?.let { snap ->
                     OrganizationAffiliationResolver.resolve(
                         campaignKey = campaignKey,
@@ -159,11 +165,26 @@ class SocialOverviewService(
             }
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             val isCrush = heroId != null && heroId.value in crushHeroIds
+            val canMarkCrush = if (heroId != null && playerId != null && playerId != heroId) {
+                val pair = HeroPair.of(playerId, heroId)
+                val hasBlockingSpecialRole = resolveDirectedRoles(campaignKey, playerId.value).containsKey(heroId.value) ||
+                    relationshipDao.findActivePair(campaignKey, pair.heroA.value, pair.heroB.value)?.specialRole != null
+                PlayerCrushPolicy.evaluate(
+                    playerHeroId = playerId,
+                    targetHeroId = heroId,
+                    hasBlockingSpecialRole = hasBlockingSpecialRole,
+                    preparedFamily = preparedFamilyForJournal,
+                    familyEvidenceAvailable = familyAvailableForJournal,
+                ) == PlayerCrushEligibility.ALLOWED
+            } else {
+                false
+            }
 
             SocialJournalDto(
                 lookup = lookup,
                 recentEvents = events.map { it.toDto() },
                 isCrush = isCrush,
+                canMarkCrush = canMarkCrush,
                 crushHeroIds = crushHeroIds.map(::HeroId),
             )
         }
@@ -180,10 +201,35 @@ class SocialOverviewService(
 
             if (isCrush) {
                 val playerId = status.activeCampaign?.playerId ?: return@inTransaction null
+                val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
                 val pair = HeroPair.of(playerId, heroId)
-                val hasSpecialRole = resolveDirectedRoles(campaignKey, playerId.value).containsKey(heroId.value) ||
+                val hasBlockingSpecialRole = resolveDirectedRoles(campaignKey, playerId.value).containsKey(heroId.value) ||
                     relationshipDao.findActivePair(campaignKey, pair.heroA.value, pair.heroB.value)?.specialRole != null
-                if (hasSpecialRole) return@inTransaction null
+                var familyAvailable = true
+                val familySnap = runCatching { familyEvidenceDao?.snapshotAt(campaignKey, cutoffDay) }
+                    .onFailure { familyAvailable = false }
+                    .getOrNull()
+                val orgSnap = organizationEvidenceDao?.snapshotAt(campaignKey, cutoffDay)
+                val preparedFamily = familySnap?.let { snap ->
+                    PreparedFamilyEvidence.prepare(
+                        campaignKey = campaignKey,
+                        cutoffDay = cutoffDay,
+                        edges = snap.edges,
+                        coverage = snap.coverage,
+                        scenarioId = status.activeCampaign?.scenarioId?.value,
+                        organizationEdges = orgSnap?.edges.orEmpty(),
+                        organizationCoverage = orgSnap?.coverage.orEmpty(),
+                        scenarioProfile = scenarioProfileProvider(campaignKey),
+                    )
+                }
+                val eligibility = PlayerCrushPolicy.evaluate(
+                    playerHeroId = playerId,
+                    targetHeroId = heroId,
+                    hasBlockingSpecialRole = hasBlockingSpecialRole,
+                    preparedFamily = preparedFamily,
+                    familyEvidenceAvailable = familyAvailable,
+                )
+                if (eligibility != PlayerCrushEligibility.ALLOWED) return@inTransaction null
                 playerCrushDao?.upsert(PlayerCrushEntity(campaignKey, heroId.value, System.currentTimeMillis()))
             } else {
                 playerCrushDao?.delete(campaignKey, heroId.value)

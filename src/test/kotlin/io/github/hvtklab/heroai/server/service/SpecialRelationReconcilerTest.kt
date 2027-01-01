@@ -73,7 +73,7 @@ class SpecialRelationReconcilerTest {
 
             val day1 = GameDate(195, 1, 1)
             val sync1 = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(player, ScenarioId("S10202"), "Lu Su", 172),
                     currentDate = day1,
                     playerHero = HeroRef(player, "Lu Su"),
@@ -186,7 +186,7 @@ class SpecialRelationReconcilerTest {
             // - historical dead SPOUSE (day 1) stays ENDED / PARTNER_DIED!
             val dayRewind = GameDate(195, 1, 5)
             session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(player, ScenarioId("S10202"), "Lu Su", 172),
                     currentDate = dayRewind,
                     playerHero = HeroRef(player, "Lu Su"),

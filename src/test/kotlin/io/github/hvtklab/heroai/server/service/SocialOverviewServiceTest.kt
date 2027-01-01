@@ -77,7 +77,7 @@ class SocialOverviewServiceTest {
             )
 
             val sync = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Player"),
@@ -207,7 +207,7 @@ class SocialOverviewServiceTest {
             )
 
             val sync = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Player"),
@@ -418,7 +418,7 @@ class SocialOverviewServiceTest {
                 playerCrushDao = db.playerCrushDao(),
             )
             val sync = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Player"),
@@ -491,7 +491,7 @@ class SocialOverviewServiceTest {
                 specialRelationDao = db.specialRelationDao(),
             )
             val sync = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s195"), "Player", 195),
                     currentDate = GameDate(195, 6, 10),
                     playerHero = HeroRef(playerId, "Player"),
@@ -608,7 +608,7 @@ class SocialOverviewServiceTest {
             )
 
             val sync = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Player"),
@@ -725,7 +725,7 @@ class SocialOverviewServiceTest {
                 familyEvidenceDao = db.familyEvidenceDao(),
             )
             val sync = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Player", 160),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Player"),
@@ -789,7 +789,7 @@ class SocialOverviewServiceTest {
                 scenarioProfileProvider = { CaoTestData.verifiedCaoProfile() },
             )
             val sync = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("S10102"), "Player", 160),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Player"),

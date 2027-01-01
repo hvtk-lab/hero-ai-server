@@ -150,7 +150,7 @@ class SocialLookupProjectionTest {
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Cao Cao", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Cao Cao"),
@@ -304,7 +304,7 @@ class SocialLookupProjectionTest {
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Cao Cao", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Cao Cao"),
@@ -443,7 +443,7 @@ class SocialLookupProjectionTest {
 
             // Rewind to Day 1 (190-03-02): restores Xiahou Yuan borrowed retainer and fellow retainer link!
             session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Cao Cao", 155),
                     currentDate = GameDate(190, 3, 2),
                     playerHero = HeroRef(playerId, "Cao Cao"),
@@ -483,7 +483,7 @@ class SocialLookupProjectionTest {
                 scenarioProfileProvider = { profile },
             )
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(HeroId(CaoTestData.CAO_CAO_ID), ScenarioId("S10102"), "Cao Cao", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(HeroId(CaoTestData.CAO_CAO_ID), "Cao Cao"),
@@ -593,7 +593,7 @@ class SocialLookupProjectionTest {
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Cao Cao", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Cao Cao"),
@@ -707,7 +707,7 @@ class SocialLookupProjectionTest {
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Cao Cao", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(playerId, "Cao Cao"),
@@ -809,7 +809,7 @@ class SocialLookupProjectionTest {
             val clan = ClanId("GI_SHARED")
             val heroes = listOf(HeroSnapshot(p, "P"), HeroSnapshot(a, "A"), HeroSnapshot(b, "B"))
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(p, "P"),
@@ -911,7 +911,7 @@ class SocialLookupProjectionTest {
             val b = HeroId("hero_b")
             val heroes = listOf(HeroSnapshot(p, "P"), HeroSnapshot(a, "A"), HeroSnapshot(b, "B"))
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(p, "P"),
@@ -971,7 +971,7 @@ class SocialLookupProjectionTest {
 
             // Rewind to Day 1 -> ACTIVE again
             session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
                     currentDate = GameDate(190, 3, 2),
                     playerHero = HeroRef(p, "P"),
@@ -1017,7 +1017,7 @@ class SocialLookupProjectionTest {
             val b = HeroId("hero_b")
             val f = HeroId("hero_f")
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(p, "P"),
@@ -1116,7 +1116,7 @@ class SocialLookupProjectionTest {
             val f = HeroId("hero_f")
             val m = HeroId("hero_m")
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(p, "P"),
@@ -1242,7 +1242,7 @@ class SocialLookupProjectionTest {
             val gp = HeroId("hero_gp")
             val unrelated = HeroId("hero_unrelated")
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(p, "P"),
@@ -1354,7 +1354,7 @@ class SocialLookupProjectionTest {
             val c = HeroId("hero_c")
             val f = HeroId("hero_f")
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(p, "P"),
@@ -1447,7 +1447,7 @@ class SocialLookupProjectionTest {
             val m2 = HeroId("hero_m2")
             val clan = ClanId("GI_1")
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(p, "P"),
@@ -1531,7 +1531,7 @@ class SocialLookupProjectionTest {
             val b = HeroId("hero_b")
             val f = HeroId("hero_f")
             val sync = session.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
                     currentDate = GameDate(190, 3, 1),
                     playerHero = HeroRef(p, "P"),
@@ -1577,6 +1577,675 @@ class SocialLookupProjectionTest {
             val factAB = viewA.rows.single { it.partner.heroId == b }.facts.single()
             assertEquals(LookupFactCode.SIBLING, factAB.code)
             assertEquals(LookupFactStatus.ACTIVE, factAB.status)
+        } finally {
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    // ---- F2a regressions ----
+
+    @Test
+    fun reverseChildCannotRefreshStaleParentRole() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-f2a-reverse-child").toFile()
+        val db = openHeroAiDatabase(File(dir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val session = SessionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val ingestion = EventIngestionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val overview = SocialOverviewService(
+                session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val p = HeroId("hero_p")
+            val b = HeroId("hero_b")
+            val f = HeroId("hero_f")
+            val m = HeroId("hero_m")
+            val sync = session.syncSession(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
+                    campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(p, "P"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey
+
+            // Day 1: B declares F as father and M as mother; F and M declare B as child.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 2),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f), mothers = setOf(m)))),
+                                HeroSnapshot(f, "F", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(b)))),
+                                HeroSnapshot(m, "M", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(b)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            // Day 2: B.fathers = null and B.mothers = null, while F.children and M.children still have B.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 3),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = null, mothers = null))),
+                                HeroSnapshot(f, "F", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(b)))),
+                                HeroSnapshot(m, "M", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(b)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+
+            val viewB = overview.journal(key.value, 1L, b).lookup!!
+            val factBF = viewB.rows.single { it.partner.heroId == f }.facts.single()
+            assertEquals(LookupFactCode.PARENT, factBF.code)
+            assertEquals(LookupFactStatus.ACTIVE, factBF.status)
+            val factBM = viewB.rows.single { it.partner.heroId == m }.facts.single()
+            assertEquals(LookupFactCode.PARENT, factBM.code)
+            assertEquals(LookupFactStatus.ACTIVE, factBM.status)
+            assertEquals(listOf(LookupCoverageNotice.FAMILY_INCOMPLETE), viewB.coverageNotices)
+
+            val viewF = overview.journal(key.value, 1L, f).lookup!!
+            val factFB = viewF.rows.single { it.partner.heroId == b }.facts.single()
+            assertEquals(LookupFactCode.CHILD, factFB.code)
+            assertEquals(LookupFactStatus.ACTIVE, factFB.status)
+
+            // Day 3: B.fathers and B.mothers read cleanly again -> restore FATHER / MOTHER.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 4),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f), mothers = setOf(m)))),
+                                HeroSnapshot(f, "F", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(b)))),
+                                HeroSnapshot(m, "M", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(b)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val restoredB = overview.journal(key.value, 1L, b).lookup!!
+            assertEquals(LookupFactCode.FATHER, restoredB.rows.single { it.partner.heroId == f }.facts.single().code)
+            assertEquals(LookupFactCode.MOTHER, restoredB.rows.single { it.partner.heroId == m }.facts.single().code)
+            assertTrue(restoredB.coverageNotices.isEmpty())
+        } finally {
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun lineageNeedsFreshRole() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-f2a-lineage").toFile()
+        val db = openHeroAiDatabase(File(dir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val session = SessionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val ingestion = EventIngestionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val overview = SocialOverviewService(
+                session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val p = HeroId("hero_p")
+            val b = HeroId("hero_b")
+            val f = HeroId("hero_f")
+            val g = HeroId("hero_g")
+            val sync = session.syncSession(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
+                    campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(p, "P"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey
+
+            // Day 1: B -> F (father), F -> B (child), F -> G (father).
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 2),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f)))),
+                                HeroSnapshot(f, "F", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(g), children = setOf(b)))),
+                                HeroSnapshot(g, "G"),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            // Day 2: B.fathers = null, F.children still has B -> B->G is GRANDPARENT ACTIVE with lineage == null.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 3),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = null))),
+                                HeroSnapshot(f, "F", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(g), children = setOf(b)))),
+                                HeroSnapshot(g, "G"),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val viewB2 = overview.journal(key.value, 1L, b).lookup!!
+            val factBG2 = viewB2.rows.single { it.partner.heroId == g }.facts.single()
+            assertEquals(LookupFactCode.GRANDPARENT, factBG2.code)
+            assertEquals(LookupFactStatus.ACTIVE, factBG2.status)
+            assertNull(factBG2.lineage)
+            assertEquals(listOf(LookupCoverageNotice.FAMILY_INCOMPLETE), viewB2.coverageNotices)
+
+            // Day 3: F.children = null as well -> entire B-F link is stale -> B->G becomes LAST_KNOWN.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 4),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = null))),
+                                HeroSnapshot(f, "F", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(g), children = null))),
+                                HeroSnapshot(g, "G"),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val viewB3 = overview.journal(key.value, 1L, b).lookup!!
+            val factBG3 = viewB3.rows.single { it.partner.heroId == g }.facts.single()
+            assertEquals(LookupFactCode.GRANDPARENT, factBG3.code)
+            assertEquals(LookupFactStatus.LAST_KNOWN, factBG3.status)
+            assertEquals(listOf(LookupCoverageNotice.FAMILY_INCOMPLETE), viewB3.coverageNotices)
+        } finally {
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun freshRoleFromAnotherSourceWins() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-f2a-other-source").toFile()
+        val db = openHeroAiDatabase(File(dir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val session = SessionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val ingestion = EventIngestionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val overview = SocialOverviewService(
+                session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val p = HeroId("hero_p")
+            val b = HeroId("hero_b")
+            val f = HeroId("hero_f")
+            val sync = session.syncSession(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
+                    campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(p, "P"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey
+
+            // Day 1: B declares F in both LIVE and SCENARIO fathers; F declares B in LIVE children.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 2),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"),
+                                HeroSnapshot(
+                                    b, "B",
+                                    nativeSocial = NativeSocialSnapshot(
+                                        liveFamily = NativeFamilySnapshot(fathers = setOf(f)),
+                                        scenarioFamily = NativeFamilySnapshot(fathers = setOf(f)),
+                                    ),
+                                ),
+                                HeroSnapshot(f, "F", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(b)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            // Day 2: B.liveFamily.fathers = null, but B.scenarioFamily.fathers still confirms F.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 3),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"),
+                                HeroSnapshot(
+                                    b, "B",
+                                    nativeSocial = NativeSocialSnapshot(
+                                        liveFamily = NativeFamilySnapshot(fathers = null),
+                                        scenarioFamily = NativeFamilySnapshot(fathers = setOf(f)),
+                                    ),
+                                ),
+                                HeroSnapshot(f, "F", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(b)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val viewB2 = overview.journal(key.value, 1L, b).lookup!!
+            val factBF2 = viewB2.rows.single { it.partner.heroId == f }.facts.single()
+            assertEquals(LookupFactCode.FATHER, factBF2.code)
+            assertEquals(LookupFactStatus.ACTIVE, factBF2.status)
+            assertEquals(FamilyEvidenceSource.SCENARIO, factBF2.source)
+
+            // Day 3: Empty set confirms slot ended (no longer unavailable) -> scenario still keeps FATHER, then rewind to Day 1 restores LIVE.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 4),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"),
+                                HeroSnapshot(
+                                    b, "B",
+                                    nativeSocial = NativeSocialSnapshot(
+                                        liveFamily = NativeFamilySnapshot(fathers = emptySet()),
+                                        scenarioFamily = NativeFamilySnapshot(fathers = emptySet()),
+                                    ),
+                                ),
+                                HeroSnapshot(f, "F", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = emptySet()))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val viewB3 = overview.journal(key.value, 1L, b).lookup!!
+            assertFalse(viewB3.rows.any { it.partner.heroId == f })
+
+            // Rewind back to Day 1 (190-3-2) restores LIVE FATHER.
+            session.syncSession(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
+                    campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
+                    currentDate = GameDate(190, 3, 2),
+                    playerHero = HeroRef(p, "P"),
+                    sessionEpoch = 2L,
+                ),
+            )
+            val rewoundB = overview.journal(key.value, 2L, b).lookup!!
+            val factRewound = rewoundB.rows.single { it.partner.heroId == f }.facts.single()
+            assertEquals(LookupFactCode.FATHER, factRewound.code)
+            assertEquals(FamilyEvidenceSource.LIVE, factRewound.source)
+
+            // Another campaign does not inherit B->F.
+            val otherSync = session.syncSession(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
+                    campaign = CampaignRef(p, ScenarioId("s194"), "P", 155),
+                    currentDate = GameDate(194, 1, 1),
+                    playerHero = HeroRef(p, "P"),
+                    sessionEpoch = 3L,
+                ),
+            )
+            val otherView = overview.journal(otherSync.campaignKey.value, 3L, b).lookup!!
+            assertTrue(otherView.rows.isEmpty())
+        } finally {
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    // ---- F4a regressions ----
+
+    @Test
+    fun staleSiblingWithLegacyRowStaysNeutral() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-f4a-stale-legacy").toFile()
+        val db = openHeroAiDatabase(File(dir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val session = SessionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                specialRelationDao = db.specialRelationDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val ingestion = EventIngestionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                specialRelationDao = db.specialRelationDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val overview = SocialOverviewService(
+                session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
+                specialRelationDao = db.specialRelationDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val p = HeroId("hero_p")
+            val a = HeroId("hero_a")
+            val b = HeroId("hero_b")
+            val c = HeroId("hero_c")
+            val f = HeroId("hero_f")
+            val sync = session.syncSession(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
+                    campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(p, "P"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey
+
+            // Day 1: A, B, C share father F; A declares BROTHER B and SISTER C.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 2),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"), HeroSnapshot(f, "F"),
+                                HeroSnapshot(a, "A", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f), siblings = mapOf(b to SiblingRole.BROTHER, c to SiblingRole.SISTER)))),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f)))),
+                                HeroSnapshot(c, "C", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            // Seed legacy NATIVE BROTHER / SISTER in special_relations AND RelationshipEntity.specialRole.
+            db.specialRelationDao().insertAll(
+                listOf(
+                    io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity(
+                        campaignKey = key.value, ownerId = a.value, partnerId = b.value,
+                        role = SpecialRelationType.BROTHER, status = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus.ACTIVE,
+                        source = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource.NATIVE,
+                        startedDay = 1,
+                    ),
+                    io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity(
+                        campaignKey = key.value, ownerId = a.value, partnerId = c.value,
+                        role = SpecialRelationType.SISTER, status = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus.ACTIVE,
+                        source = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource.NATIVE,
+                        startedDay = 1,
+                    ),
+                ),
+            )
+            db.relationshipDao().upsert(
+                RelationshipEntity(
+                    campaignKey = key.value, heroAId = a.value, heroBId = b.value,
+                    specialRole = SpecialRelationType.BROTHER, gameDay = 1,
+                ),
+            )
+
+            // Day 2: A.siblings = null (stale), shared father F still fresh.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 3),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"), HeroSnapshot(f, "F"),
+                                HeroSnapshot(a, "A", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f), siblings = null))),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f)))),
+                                HeroSnapshot(c, "C", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+
+            val viewA = overview.journal(key.value, 1L, a).lookup!!
+            val factAB = viewA.rows.single { it.partner.heroId == b }.facts.single()
+            assertEquals(LookupFactCode.SIBLING, factAB.code)
+            assertEquals(LookupFactStatus.ACTIVE, factAB.status)
+            assertNull(factAB.siblingCertainty)
+
+            val factAC = viewA.rows.single { it.partner.heroId == c }.facts.single()
+            assertEquals(LookupFactCode.SIBLING, factAC.code)
+            assertEquals(LookupFactStatus.ACTIVE, factAC.status)
+            assertNull(factAC.siblingCertainty)
+
+            // B -> A never inherits A's explicit role.
+            val viewB = overview.journal(key.value, 1L, b).lookup!!
+            val factBA = viewB.rows.single { it.partner.heroId == a }.facts.single()
+            assertEquals(LookupFactCode.SIBLING, factBA.code)
+            assertEquals(LookupFactStatus.ACTIVE, factBA.status)
+        } finally {
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun freshSiblingRestoresExplicitRole() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-f4a-restore").toFile()
+        val db = openHeroAiDatabase(File(dir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val session = SessionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val ingestion = EventIngestionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val overview = SocialOverviewService(
+                session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val p = HeroId("hero_p")
+            val a = HeroId("hero_a")
+            val b = HeroId("hero_b")
+            val f = HeroId("hero_f")
+            val m = HeroId("hero_m")
+            val clan = ClanId("GI_CLAN")
+            val sync = session.syncSession(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
+                    campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(p, "P"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey
+
+            // Day 1: A & B share father F and mother M, plus explicit BROTHER B.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 2),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"), HeroSnapshot(f, "F"), HeroSnapshot(m, "M"),
+                                HeroSnapshot(a, "A", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f), mothers = setOf(m), siblings = mapOf(b to SiblingRole.BROTHER)))),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f), mothers = setOf(m)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            // Day 2: Stale siblings -> neutral SIBLING FULL.
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 3),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"), HeroSnapshot(f, "F"), HeroSnapshot(m, "M"),
+                                HeroSnapshot(a, "A", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f), mothers = setOf(m), siblings = null))),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f), mothers = setOf(m)))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            // Day 3: Re-confirm BROTHER + add real shared LIVE clan -> exactly 2 facts (BROTHER FULL + CLAN_MEMBER).
+            ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 4),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P"), HeroSnapshot(f, "F"), HeroSnapshot(m, "M"),
+                                HeroSnapshot(a, "A", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f), mothers = setOf(m), siblings = mapOf(b to SiblingRole.BROTHER)))),
+                                HeroSnapshot(b, "B", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f), mothers = setOf(m)))),
+                            ),
+                            liveClans = mapOf(clan to NativeClanSnapshot(headHeroId = a, memberHeroIds = setOf(a, b))),
+                        ),
+                    ),
+                ),
+            )
+            val viewA = overview.journal(key.value, 1L, a).lookup!!
+            val factsAB = viewA.rows.single { it.partner.heroId == b }.facts
+            assertEquals(2, factsAB.size)
+            val familyFact = factsAB.single { it.category == LookupFactCategory.FAMILY }
+            assertEquals(LookupFactCode.BROTHER, familyFact.code)
+            assertEquals(LookupFactStatus.ACTIVE, familyFact.status)
+            assertEquals(LookupSiblingCertainty.FULL, familyFact.siblingCertainty)
+            assertEquals(LookupFactCode.CLAN_MEMBER, factsAB.single { it.category == LookupFactCategory.CLAN }.code)
+        } finally {
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacyOnlySaveKeepsDirectedRole() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-f4a-legacy-only").toFile()
+        val db = openHeroAiDatabase(File(dir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val session = SessionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                specialRelationDao = db.specialRelationDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val overview = SocialOverviewService(
+                session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
+                specialRelationDao = db.specialRelationDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val p = HeroId("hero_p")
+            val a = HeroId("hero_a")
+            val b = HeroId("hero_b")
+            val sync = session.syncSession(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
+                    campaign = CampaignRef(p, ScenarioId("s190"), "P", 155),
+                    currentDate = GameDate(190, 3, 1),
+                    playerHero = HeroRef(p, "P"),
+                    sessionEpoch = 1L,
+                ),
+            )
+            val key = sync.campaignKey
+
+            // No family graph edges at all; only legacy directed special_relation A -> B = BROTHER.
+            db.specialRelationDao().insertAll(
+                listOf(
+                    io.github.hvtklab.heroai.server.infra.database.entity.SpecialRelationEntity(
+                        campaignKey = key.value, ownerId = a.value, partnerId = b.value,
+                        role = SpecialRelationType.BROTHER, status = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus.ACTIVE,
+                        source = io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource.NATIVE,
+                        startedDay = 1,
+                    ),
+                ),
+            )
+
+            val viewA = overview.journal(key.value, 1L, a).lookup!!
+            val factAB = viewA.rows.single { it.partner.heroId == b }.facts.single()
+            assertEquals(LookupFactCode.BROTHER, factAB.code)
+            assertEquals(LookupFactStatus.ACTIVE, factAB.status)
+
+            // Reverse direction B -> A has no legacy row and does not mirror A's label.
+            val viewB = overview.journal(key.value, 1L, b).lookup!!
+            assertFalse(viewB.rows.any { it.partner.heroId == a })
         } finally {
             db.close()
             dir.deleteRecursively()

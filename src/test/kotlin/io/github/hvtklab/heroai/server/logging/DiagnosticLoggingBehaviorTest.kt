@@ -362,12 +362,12 @@ class DiagnosticLoggingBehaviorTest {
             val campaign = CampaignRef(HeroId("hero_player"), ScenarioId("s190"), "Liu Bei", 161)
             val playerRef = HeroRef(HeroId("hero_player"), "Liu Bei")
             val key = sessionService.syncSession(
-                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 1, 1), playerHero = playerRef, sessionEpoch = 1L),
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = campaign, currentDate = GameDate(190, 1, 1), playerHero = playerRef, sessionEpoch = 1L),
             ).campaignKey
 
             // Save reload at same day
             sessionService.syncSession(
-                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 1, 1), playerHero = playerRef, sessionEpoch = 2L),
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = campaign, currentDate = GameDate(190, 1, 1), playerHero = playerRef, sessionEpoch = 2L),
             )
             assertTrue(sessionRecords.any { it.level == "INFO" && it.message.startsWith("session_sync ") && "mode=new_campaign" in it.message })
             assertTrue(sessionRecords.any { it.level == "INFO" && it.message.startsWith("session_sync ") && "mode=save_reload" in it.message })
@@ -425,16 +425,16 @@ class DiagnosticLoggingBehaviorTest {
 
             // Advance then rewind + stale conflict emit WARN
             sessionService.syncSession(
-                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 2, 1), playerHero = playerRef, sessionEpoch = 3L),
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = campaign, currentDate = GameDate(190, 2, 1), playerHero = playerRef, sessionEpoch = 3L),
             )
             sessionService.syncSession(
-                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 1, 5), playerHero = playerRef, sessionEpoch = 4L),
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = campaign, currentDate = GameDate(190, 1, 5), playerHero = playerRef, sessionEpoch = 4L),
             )
             assertTrue(sessionRecords.any { it.level == "WARN" && it.message.startsWith("session_rewind ") && "incomingDay=" in it.message })
 
             assertFailsWith<BridgeSessionConflict> {
                 sessionService.syncSession(
-                    BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 1, 5), playerHero = playerRef, sessionEpoch = 3L),
+                    BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = campaign, currentDate = GameDate(190, 1, 5), playerHero = playerRef, sessionEpoch = 3L),
                 )
             }
             assertTrue(sessionRecords.any { it.level == "WARN" && it.message.startsWith("session_sync_conflict ") && "reason=stale_session" in it.message })

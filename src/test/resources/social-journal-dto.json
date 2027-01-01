@@ -45,8 +45,7 @@
                 },
                 "filters": [
                     "BONDS",
-                    "FAMILY",
-                    "CLAN"
+                    "FAMILY"
                 ],
                 "facts": [
                     {
@@ -134,6 +133,7 @@
         }
     ],
     "isCrush": false,
+    "canMarkCrush": false,
     "crushHeroIds": [
         "hero_crush_candidate"
     ]

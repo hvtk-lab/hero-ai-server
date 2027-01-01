@@ -637,7 +637,7 @@ class BridgeTimelineTest {
                 val date = GameDate(200, 3, 1)
                 val camp = CampaignRef(HeroId("WJ10001"), ScenarioId("S10102"), "Cao Cao", 155)
                 val key = session.syncSession(
-                    BridgeSyncSessionRequest(campaign = camp, currentDate = date, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"), sessionEpoch = 1),
+                    BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = camp, currentDate = date, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"), sessionEpoch = 1),
                 ).campaignKey
                 val profile = CaoTestData.verifiedCaoProfile()
                 // Only live Show heroes enter the playable roster (WJ10816 Cao De & WJ10819 Cao Song are deceased).
@@ -791,7 +791,7 @@ class BridgeTimelineTest {
                     )
                     val date = GameDate(200, 3, 1)
                     val key = session.syncSession(
-                        BridgeSyncSessionRequest(
+                        BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                             campaign = CampaignRef(HeroId(playerId), ScenarioId("S10102"), "Player", 160),
                             currentDate = date,
                             playerHero = HeroRef(HeroId(playerId), "Player"),
@@ -874,7 +874,7 @@ class BridgeTimelineTest {
                 )
                 val date = GameDate(200, 3, 1)
                 val key = session.syncSession(
-                    BridgeSyncSessionRequest(
+                    BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                         campaign = CampaignRef(HeroId("WJ10001"), ScenarioId("S10102"), "Cao Cao", 155),
                         currentDate = date,
                         playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"),
@@ -975,7 +975,7 @@ class BridgeTimelineTest {
         }
     }
 
-    private fun sync(epoch: Long, date: GameDate, scenario: String = "first") = BridgeSyncSessionRequest(
+    private fun sync(epoch: Long, date: GameDate, scenario: String = "first") = BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
         campaign = CampaignRef(hero, ScenarioId(scenario), "Player", 157),
         currentDate = date,
         playerHero = HeroRef(hero, "Player"),

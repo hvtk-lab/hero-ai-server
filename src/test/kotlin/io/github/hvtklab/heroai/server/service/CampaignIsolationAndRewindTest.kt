@@ -44,7 +44,7 @@ class CampaignIsolationAndRewindTest {
                 transactionRunner = RoomTransactionRunner(db),
             )
             val caoSync = service.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = caoRef,
                     currentDate = GameDate(190, 6, 1),
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -53,7 +53,7 @@ class CampaignIsolationAndRewindTest {
             assertNull(caoSync.rewoundFromDay)
 
             val liuSync = service.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = liuRef,
                     currentDate = GameDate(190, 6, 1),
                     playerHero = HeroRef(HeroId("hero_liubei"), "Liu Bei"),
@@ -121,7 +121,7 @@ class CampaignIsolationAndRewindTest {
 
             // Rewind Cao Cao to month 4 day 1 -> June 1 memory is soft-reverted, Liu Bei untouched
             val rewindResult = service.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = caoRef,
                     currentDate = GameDate(190, 4, 1),
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -170,8 +170,8 @@ class CampaignIsolationAndRewindTest {
             val camp2 = CampaignRef(HeroId("WJ10001"), ScenarioId("S10102"), "Cao Cao", 155, branchId = "c2")
             val day100 = GameDate(200, 4, 1)
             val day101 = GameDate(200, 4, 2)
-            val k1 = session.syncSession(BridgeSyncSessionRequest(campaign = camp1, currentDate = day100, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"))).campaignKey.value
-            val k2 = session.syncSession(BridgeSyncSessionRequest(campaign = camp2, currentDate = day100, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"))).campaignKey.value
+            val k1 = session.syncSession(BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = camp1, currentDate = day100, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"))).campaignKey.value
+            val k2 = session.syncSession(BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = camp2, currentDate = day100, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"))).campaignKey.value
 
             db.pendingChoiceDao().upsertAll(
                 listOf(PendingChoiceEntity(k1, "cmd-100", day100.gameDay, """{"type":"proposal","commandId":"cmd-100","kind":"SWORN","npcId":"WJ10036","npcName":"Cao Ren","effectivePoints":1200,"totalCompat":24}""")),
@@ -184,7 +184,7 @@ class CampaignIsolationAndRewindTest {
             )
 
             // Advance camp1 to day101, withdraw cmd-100, and insert a future dispute edge.
-            session.syncSession(BridgeSyncSessionRequest(campaign = camp1, currentDate = day101, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao")))
+            session.syncSession(BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = camp1, currentDate = day101, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao")))
             db.familyEvidenceDao().insertEdges(
                 listOf(
                     FamilyEvidenceEdgeEntity(
@@ -201,7 +201,7 @@ class CampaignIsolationAndRewindTest {
             assertEquals(1, db.pendingChoiceDao().findActiveUnresolved(k2).size)
 
             // Rewind camp1 to day100 -> choice and command reopen together; future edge reverted; camp2 unchanged.
-            session.syncSession(BridgeSyncSessionRequest(campaign = camp1, currentDate = day100, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao")))
+            session.syncSession(BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = camp1, currentDate = day100, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao")))
             assertEquals(listOf("cmd-100"), db.pendingChoiceDao().findActiveUnresolved(k1).map { it.commandId })
             assertEquals(listOf("cmd-100"), db.pendingCommandDao().findUnacked(k1).map { it.commandId })
             assertEquals(0, db.familyEvidenceDao().findActiveEdgesByCampaign(k1).size)
