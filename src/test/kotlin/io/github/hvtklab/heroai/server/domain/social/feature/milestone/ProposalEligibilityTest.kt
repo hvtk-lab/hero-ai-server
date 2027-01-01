@@ -282,14 +282,12 @@ class ProposalEligibilityTest {
             edge("x", "y", FamilyEdgeRole.BROTHER),
         )
         val prepared = PreparedFamilyEvidence.prepare(campaign, 50, anchors)
-        assertEquals(1, prepared.graphPreparationCount)
 
         for (action in allActions) {
             ProposalEligibility.check(hero("a"), hero("b"), action, false, prepared)
             ProposalEligibility.check(hero("b"), hero("a"), action, false, prepared)
             ProposalEligibility.check(hero("x"), hero("y"), action, false, prepared)
         }
-        assertEquals(1, prepared.graphPreparationCount)
         assertEquals(2, prepared.resolvedPairCount)
 
         // Matches direct FamilyKinshipResolver.resolve in both directions.

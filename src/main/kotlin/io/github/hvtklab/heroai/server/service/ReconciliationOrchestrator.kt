@@ -63,6 +63,7 @@ internal class ReconciliationOrchestrator(
         tick: SocialDayTickCoordinator.Tick,
         rawEvent: DayTickEvent,
         effectiveProfile: NativeScenarioProfileSnapshot?,
+        sessionEpoch: Long?,
         audits: MutableList<String>,
     ): Result {
         val stageTimes = if (log.isDebugEnabled) linkedMapOf<String, Long>() else null
@@ -82,7 +83,7 @@ internal class ReconciliationOrchestrator(
         heroDirectoryDao?.let { HeroDirectoryRecorder.record(it, key, rawEvent) }
 
         markStage("recordObservations")
-        val state = loader.dayTick(campaign, playerHeroId, tick, gameDay, effectiveProfile)
+        val state = loader.dayTick(campaign, playerHeroId, tick, gameDay, effectiveProfile, sessionEpoch)
         val afterLoadNs = nanoTime()
         val loadedRelationshipCount = state.relationships.size
         markStage("loadWorld")
@@ -121,7 +122,6 @@ internal class ReconciliationOrchestrator(
                 "reconciliation_stages",
                 "campaignKey" to key, "gameDay" to gameDay,
                 "stageMs" to stageTimes.entries.joinToString(",") { "${it.key}:${it.value}" },
-                "graphPreparations" to (state.family?.graphPreparationCount ?: 0),
                 "pairVerdicts" to (state.family?.resolvedPairCount ?: 0),
             ))
         }

@@ -3,6 +3,8 @@ package io.github.hvtklab.heroai.server.infra.database
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
 import io.github.hvtklab.heroai.server.logging.DiagLog
+import io.github.hvtklab.heroai.server.logging.GraphPreparationCounts
+import io.github.hvtklab.heroai.server.logging.GraphPreparationDiagnostics
 import io.github.hvtklab.heroai.server.service.BridgeSessionConflict
 import io.github.hvtklab.heroai.server.service.TransactionRunner
 import kotlinx.coroutines.CancellationException
@@ -28,11 +30,22 @@ class RoomTransactionRunner internal constructor(
                 afterCommit(result)
                 return result
             }
+            suspend fun measured(): T {
+                if (!DiagLog.bridge.isDebugEnabled && !DiagLog.session.isDebugEnabled) return execute()
+                val counts = GraphPreparationCounts()
+                val result = GraphPreparationDiagnostics.measure(counts, ::execute)
+                val log = if (DiagLog.bridge.isDebugEnabled) DiagLog.bridge else DiagLog.session
+                log.debug(DiagLog.line(
+                    "family_graph_preparations", "total" to counts.total,
+                    "snapshots" to counts.perSnapshot.size, "perSnapshot" to counts.perSnapshot.joinToString(","),
+                ))
+                return result
+            }
             if (diagnostics == null) {
-                execute()
+                measured()
             } else {
                 val counts = SqlStatementCounts()
-                val result = diagnostics.measure(counts, ::execute)
+                val result = diagnostics.measure(counts, ::measured)
                 DiagLog.sql.debug(DiagLog.line(
                     "database_transaction",
                     "statements" to counts.statements, "reads" to counts.reads, "repeatedReads" to counts.repeatedReads,

@@ -70,7 +70,7 @@ class SocialOverviewService(
             .orEmpty()
         val evidence = worldContexts.evidence(
             key, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(key, session?.epoch, cutoffDay),
-            tolerateUnreadableFamily = true,
+            tolerateUnreadableFamily = true, sessionEpoch = session?.epoch,
         )
         val preparedFamily = evidence.family
 
@@ -122,7 +122,7 @@ class SocialOverviewService(
             val world = heroId?.let {
                 worldContexts.lookup(
                     campaignKey, cutoffDay, it, rosterNames, status.activeCampaign?.scenarioId?.value,
-                    scenarioProfileProvider(campaignKey, epoch, cutoffDay),
+                    scenarioProfileProvider(campaignKey, epoch, cutoffDay), sessionEpoch = epoch,
                 )
             }
             val lookup = if (world != null) {
@@ -172,7 +172,6 @@ class SocialOverviewService(
                     DiagLog.line(
                         "lookup_world_context",
                         "campaignKey" to campaignKey,
-                        "graphPreparations" to (world.evidence.family?.graphPreparationCount ?: 0),
                         "pairHits" to world.pairHits,
                         "pairMisses" to world.pairMisses,
                     ),
@@ -204,7 +203,7 @@ class SocialOverviewService(
                 val hasBlockingBond = worldContexts.hasBlockingCrushBond(campaignKey, cutoffDay, playerId, heroId)
                 val evidence = worldContexts.evidence(
                     campaignKey, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(campaignKey, epoch, cutoffDay),
-                    tolerateUnreadableFamily = true,
+                    tolerateUnreadableFamily = true, sessionEpoch = epoch,
                 )
                 val eligibility = PlayerCrushPolicy.evaluate(
                     playerHeroId = playerId,

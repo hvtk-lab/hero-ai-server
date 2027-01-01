@@ -75,6 +75,7 @@ internal class WorldContextLoader(
         scenarioId: String?,
         scenarioProfile: NativeScenarioProfileSnapshot?,
         tolerateUnreadableFamily: Boolean = false,
+        sessionEpoch: Long? = null,
     ): WorldEvidence {
         var familyAvailable = true
         val family = try {
@@ -95,6 +96,7 @@ internal class WorldContextLoader(
                 organizationEdges = organization?.edges.orEmpty(),
                 organizationCoverage = organization?.coverage.orEmpty(),
                 scenarioProfile = scenarioProfile,
+                sessionEpoch = sessionEpoch,
             )
         }
         return WorldEvidence(campaignKey, cutoffDay, prepared, family?.coverage.orEmpty(), familyAvailable, organization)
@@ -115,10 +117,11 @@ internal class WorldContextLoader(
         roster: Map<String, String>,
         scenarioId: String?,
         scenarioProfile: NativeScenarioProfileSnapshot?,
+        sessionEpoch: Long? = null,
     ): SnapshotWorldContext {
         val edges = readBondEdges(campaignKey, cutoffDay)
         return SnapshotWorldContext(
-            evidence = evidence(campaignKey, cutoffDay, scenarioId, scenarioProfile, tolerateUnreadableFamily = true),
+            evidence = evidence(campaignKey, cutoffDay, scenarioId, scenarioProfile, tolerateUnreadableFamily = true, sessionEpoch = sessionEpoch),
             directory = directory(campaignKey, cutoffDay, roster),
             relationships = relationshipDao.findActiveByHero(campaignKey, selected.value, cutoffDay),
             socialBonds = socialBondDao?.findByHero(campaignKey, selected.value).orEmpty(),
@@ -154,6 +157,7 @@ internal class WorldContextLoader(
         campaign: CampaignEntity,
         cutoffDay: Int,
         scenarioProfile: NativeScenarioProfileSnapshot?,
+        sessionEpoch: Long? = null,
     ): ReplyWorldState {
         val key = campaign.campaignKey
         val episodes = socialBondDao?.findAllByCampaign(key).orEmpty()
@@ -178,7 +182,7 @@ internal class WorldContextLoader(
         val pendingRepairs = checkNotNull(pendingCommandDao).findUnacked(key)
             .mapNotNull { decodeStoredCommand(it.payloadJson) as? RevokeRelationCommand }
             .mapTo(hashSetOf()) { it.pair }
-        val family = if (families == null) null else evidence(key, cutoffDay, campaign.scenarioId, scenarioProfile).family
+        val family = if (families == null) null else evidence(key, cutoffDay, campaign.scenarioId, scenarioProfile, sessionEpoch = sessionEpoch).family
         return ReplyWorldState(relationships, active, unverified, unclassified, romancePartners, pendingRepairs, family, episodes)
     }
 
@@ -188,6 +192,7 @@ internal class WorldContextLoader(
         tick: SocialDayTickCoordinator.Tick,
         gameDay: Int,
         effectiveProfile: NativeScenarioProfileSnapshot?,
+        sessionEpoch: Long?,
     ): DayTickWorldState {
         val key = campaign.campaignKey
         val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && (nativeOutgoingBaselineDao != null || families != null))
@@ -238,7 +243,7 @@ internal class WorldContextLoader(
         } else emptyList()
 
         val family = if (families != null && (tick.needsChoices || loadedActiveChoices.isNotEmpty() || tick.hasRoster)) {
-            evidence(key, gameDay, campaign.scenarioId, effectiveProfile).family
+            evidence(key, gameDay, campaign.scenarioId, effectiveProfile, sessionEpoch = sessionEpoch).family
         } else null
         return DayTickWorldState(
             relationships = existing, futureRelationships = futureRelationships, previousBondEpisodes = existingBondRows, outgoingBaselines = existingBaselines,

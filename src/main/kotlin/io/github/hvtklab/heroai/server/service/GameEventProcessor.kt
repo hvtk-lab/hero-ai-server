@@ -246,7 +246,7 @@ class GameEventProcessor(
                             campaign.campaignKey, request.sessionEpoch, event.date.gameDay, effectiveProfile,
                         )
                         NativeSocialDiagnostics.observe(event, playerHeroId, log)
-                        val outcome = handleDayTick(campaign, playerHeroId, event, effectiveProfile, audits)
+                        val outcome = handleDayTick(campaign, playerHeroId, event, effectiveProfile, request.sessionEpoch, audits)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -260,7 +260,7 @@ class GameEventProcessor(
                             scenarioProofs.profileFor(campaign.campaignKey, request.sessionEpoch, replyDate.gameDay)
                         }
                         queuedInBatch += handlePlayerDecision(
-                            campaign, playerHeroId, event, profile, latestRosterJson, audits,
+                            campaign, playerHeroId, event, profile, latestRosterJson, request.sessionEpoch, audits,
                         )
                     }
                 }
@@ -392,6 +392,7 @@ class GameEventProcessor(
         playerHeroId: HeroId,
         event: DayTickEvent,
         effectiveProfile: NativeScenarioProfileSnapshot?,
+        sessionEpoch: Long?,
         audits: MutableList<String>,
     ): DayTickOutcome {
         val tickStartNs = nanoTime()
@@ -399,7 +400,7 @@ class GameEventProcessor(
         val clock = SocialClock(campaign.lastSocialGameDay, campaign.lastDecayMonthIndex, campaign.historicalSeeded)
         val tick = socialDays.plan(event, clock, socialSettingsStore?.current())
         val key = campaign.campaignKey
-        val reconciliation = reconciliationOrchestrator.reconcile(campaign, playerHeroId, tick, event, effectiveProfile, audits)
+        val reconciliation = reconciliationOrchestrator.reconcile(campaign, playerHeroId, tick, event, effectiveProfile, sessionEpoch, audits)
         val state = reconciliation.state
         val diff = tick.process(
             player = playerHeroId,
@@ -515,6 +516,7 @@ class GameEventProcessor(
         event: PlayerDecisionEvent,
         scenarioProfile: NativeScenarioProfileSnapshot?,
         latestRosterJson: String?,
+        sessionEpoch: Long?,
         audits: MutableList<String>,
     ): Int {
         val dao = pendingChoiceDao ?: run {
@@ -554,7 +556,7 @@ class GameEventProcessor(
         val gameDay = date.gameDay
         val monthIndex = date.inWholeMonths
 
-        val world = worldContexts.reply(campaign, gameDay, scenarioProfile)
+        val world = worldContexts.reply(campaign, gameDay, scenarioProfile, sessionEpoch)
 
         val liveHeroIds = (latestRosterJson ?: bridgeSessionDao?.active()
             ?.takeIf { it.campaignKey == campaign.campaignKey }
