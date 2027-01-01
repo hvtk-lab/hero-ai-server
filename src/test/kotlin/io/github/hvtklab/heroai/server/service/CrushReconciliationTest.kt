@@ -69,7 +69,7 @@ class CrushReconciliationTest {
             baseTx
         } else {
             object : TransactionRunner {
-                override suspend fun <T> inTransaction(block: suspend () -> T): T =
+                override suspend fun <T> inTransaction(afterCommit: (T) -> Unit, block: suspend () -> T): T =
                     baseTx.inTransaction {
                         block()
                         throw IllegalStateException("simulated_post_sweep_failure")

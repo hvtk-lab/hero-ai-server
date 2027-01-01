@@ -721,7 +721,7 @@ class BridgeTimelineTest {
                         ),
                     ),
                 )
-                ingestion.invalidateCampaign(key.value)
+                ingestion.scenarioProofs.clear()
                 ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key,
@@ -919,7 +919,7 @@ class BridgeTimelineTest {
                 val snap1 = db.familyEvidenceDao().snapshotAt(key.value, date.gameDay)
                 val prepared1 = PreparedFamilyEvidence.prepare(
                     key.value, date.gameDay, snap1.edges, snap1.coverage,
-                    scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
+                    scenarioId = "S10102", scenarioProfile = ingestion.scenarioProofs.profileFor(key.value),
                 )
                 assertTrue(prepared1.verification?.verified == true)
                 assertTrue(prepared1.verification.catalogues.map { it.version }.containsAll(listOf("cao-pei-v1", "xiahou-qiao-v1")))
@@ -943,7 +943,7 @@ class BridgeTimelineTest {
                 val snap2 = db.familyEvidenceDao().snapshotAt(key.value, date2.gameDay)
                 val prepared2 = PreparedFamilyEvidence.prepare(
                     key.value, date2.gameDay, snap2.edges, snap2.coverage,
-                    scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
+                    scenarioId = "S10102", scenarioProfile = ingestion.scenarioProofs.profileFor(key.value),
                 )
                 assertTrue(prepared2.verification?.verified == true)
                 val versions2 = prepared2.verification.catalogues.map { it.version }
@@ -969,7 +969,7 @@ class BridgeTimelineTest {
                 val snap3 = db.familyEvidenceDao().snapshotAt(key.value, date3.gameDay)
                 val prepared3 = PreparedFamilyEvidence.prepare(
                     key.value, date3.gameDay, snap3.edges, snap3.coverage,
-                    scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
+                    scenarioId = "S10102", scenarioProfile = ingestion.scenarioProofs.profileFor(key.value),
                 )
                 val versions3 = prepared3.verification?.catalogues?.map { it.version }.orEmpty()
                 assertTrue("xiahou-qiao-v1" in versions3)

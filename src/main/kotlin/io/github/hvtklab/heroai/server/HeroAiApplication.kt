@@ -10,6 +10,7 @@ import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import io.github.hvtklab.heroai.server.service.CommandQueueService
 import io.github.hvtklab.heroai.server.service.GameEventProcessor
+import io.github.hvtklab.heroai.server.service.ScenarioProofStore
 import io.github.hvtklab.heroai.server.service.SessionService
 import io.github.hvtklab.heroai.server.service.SocialOverviewService
 import io.ktor.server.cio.CIO
@@ -26,7 +27,7 @@ fun main(args: Array<String>) {
 
     val database = initializeDatabase(dbPath)
     val transactionRunner = RoomTransactionRunner(database)
-    var onCampaignReset: (String) -> Unit = {}
+    val scenarioProofs = ScenarioProofStore()
     val sessionService = SessionService(
         campaignDao = database.campaignDao(),
         memoryDao = database.memoryDao(),
@@ -41,7 +42,7 @@ fun main(args: Array<String>) {
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
-        onCampaignReset = { onCampaignReset(it) },
+        onCampaignReset = { scenarioProofs.clear() },
     )
     val socialSettingsStore = SocialSettingsStore()
     val gameEventProcessor = GameEventProcessor(
@@ -63,8 +64,8 @@ fun main(args: Array<String>) {
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
+        scenarioProofs = scenarioProofs,
     )
-    onCampaignReset = gameEventProcessor::invalidateCampaign
     val commandQueueService = CommandQueueService(
         socialBonds = database.socialBondDao(), relationships = database.relationshipDao(),
         pendingCommandDao = database.pendingCommandDao(),
@@ -75,7 +76,7 @@ fun main(args: Array<String>) {
     val socialOverviewService = SocialOverviewService(
         sessionService, database.bridgeSessionDao(), database.relationshipDao(), database.memoryDao(), transactionRunner,
         database.playerCrushDao(), database.socialBondDao(), database.familyEvidenceDao(),
-        scenarioProfileProvider = gameEventProcessor::retainedProfileFor,
+        scenarioProfileProvider = scenarioProofs::profileFor,
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
         bondEvidenceDao = database.bondEvidenceDao(),

@@ -38,7 +38,6 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMa
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
-import java.util.concurrent.ConcurrentHashMap
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
@@ -121,6 +120,7 @@ class GameEventProcessor(
     private val slowLog: (String) -> Unit = { logger.warn(it) },
     private val log: Logger = DiagLog.bridge,
     private val curatedPacks: () -> List<CuratedGenealogyCatalogue> = { CuratedGenealogyRegistry.ALL_PACKS },
+    internal val scenarioProofs: ScenarioProofStore = ScenarioProofStore(),
 ) {
     internal companion object {
         const val SLOW_THRESHOLD_MS = 500L
@@ -133,23 +133,6 @@ class GameEventProcessor(
         val queuedCommands: Int,
         val loggedSlow: Boolean,
     )
-
-    private data class RetainedScenarioProfile(
-        val sessionEpoch: Long?,
-        val gameDay: Int,
-        val profile: NativeScenarioProfileSnapshot,
-    )
-
-    private val retainedProfiles = ConcurrentHashMap<String, RetainedScenarioProfile>()
-
-    /** Clears retained scenario proof on rewind or session change (R6). */
-    fun invalidateCampaign(campaignKey: String) {
-        retainedProfiles.remove(campaignKey)
-    }
-
-    /** Returns the last runtime observation for fresh verification retained for [campaignKey], if any. */
-    internal fun retainedProfileFor(campaignKey: String): NativeScenarioProfileSnapshot? =
-        retainedProfiles[campaignKey]?.profile
 
     private val socialDays = SocialDayTickCoordinator(
         historicalRelationSeeder, dailySocialProcessor, monthlyDecayProcessor, monthlyMajorEventsProcessor,
@@ -165,7 +148,13 @@ class GameEventProcessor(
         var loggedSlowDayTick = false
         var queuedInBatch = 0
         val audits = mutableListOf<String>()
-        val result = transactionRunner.inTransaction {
+        val batchProofs = mutableListOf<ScenarioProofStore.Observation>()
+        val result = transactionRunner.inTransaction(afterCommit = {
+            batchProofs.lastOrNull()?.let(scenarioProofs::publish)
+            for (summary in audits) {
+                log.info("{} sessionEpoch={} batchSequence={}", summary, request.sessionEpoch, request.batchSequence)
+            }
+        }) {
             val session = request.sessionEpoch?.let {
                 bridgeSessionDao.requireSession(it, request.campaignKey.value, log)
             }
@@ -227,9 +216,8 @@ class GameEventProcessor(
 
             val playerHeroId = HeroId(campaign.playerId)
             var latestRosterJson = session?.latestRosterJson
-            var batchScenarioProfile: NativeScenarioProfileSnapshot? = null
-            var batchTickDay: Int? = null
-            val previousProfile = retainedProfiles[campaign.campaignKey]
+            val previousProof = scenarioProofs.forCampaign(campaign.campaignKey)
+                ?.takeIf { it.sessionEpoch == request.sessionEpoch }
 
             for (event in request.events) {
                 when (event) {
@@ -243,10 +231,11 @@ class GameEventProcessor(
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
                         val effectiveProfile = mergeSameTickProfile(event)
-                        batchScenarioProfile = effectiveProfile
-                        batchTickDay = event.date.gameDay
+                        batchProofs += ScenarioProofStore.Observation(
+                            campaign.campaignKey, request.sessionEpoch, event.date.gameDay, effectiveProfile,
+                        )
                         val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
-                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, effectiveProfile, audits, request.sessionEpoch)
+                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, effectiveProfile, audits)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -255,14 +244,11 @@ class GameEventProcessor(
                     is PlayerDecisionEvent -> {
                         event.date?.let { campaign = advanceTimeline(campaign, it) }
                         val replyDate = event.date ?: GameDate(campaign.lastSeenYear, campaign.lastSeenMonth, campaign.lastSeenDay)
-                        val profileForReply = if (batchTickDay?.let { it <= replyDate.gameDay } == true) {
-                            batchScenarioProfile
-                        } else {
-                            previousProfile
-                                ?.takeIf { it.sessionEpoch == request.sessionEpoch && it.gameDay <= replyDate.gameDay }
-                                ?.profile
-                        }
-                        queuedInBatch += handlePlayerDecision(campaign, playerHeroId, event, profileForReply, latestRosterJson)
+                        val proofForReply = batchProofs.lastOrNull { it.gameDay <= replyDate.gameDay }
+                            ?: previousProof?.takeIf { it.gameDay <= replyDate.gameDay }
+                        queuedInBatch += handlePlayerDecision(
+                            campaign, playerHeroId, event, proofForReply?.profile, latestRosterJson, audits,
+                        )
                     }
                 }
             }
@@ -280,7 +266,6 @@ class GameEventProcessor(
                 queuedCommands = queuedInBatch,
             )
         }
-        for (summary in audits) log.info("{} sessionEpoch={} batchSequence={}", summary, request.sessionEpoch, request.batchSequence)
         val batchTotalMs = nanosToMs(nanoTime() - batchStartNs)
         if (batchTotalMs >= slowThresholdMs && !loggedSlowDayTick) {
             slowLog(
@@ -396,7 +381,6 @@ class GameEventProcessor(
         rawEvent: DayTickEvent,
         effectiveProfile: NativeScenarioProfileSnapshot?,
         audits: MutableList<String>,
-        sessionEpoch: Long? = null,
     ): DayTickOutcome {
         val tickStartNs = nanoTime()
         val gameDay = event.date.gameDay
@@ -481,17 +465,8 @@ class GameEventProcessor(
                 organizationEdges = orgSnap?.edges.orEmpty(),
                 organizationCoverage = orgSnap?.coverage.orEmpty(),
                 scenarioProfile = effectiveProfile,
-            ).also {
-                if (effectiveProfile != null) {
-                    retainedProfiles[key] = RetainedScenarioProfile(sessionEpoch, gameDay, effectiveProfile)
-                } else {
-                    retainedProfiles.remove(key)
-                }
-            }
+            )
         } else {
-            if (effectiveProfile == null) {
-                retainedProfiles.remove(key)
-            }
             null
         }
 
@@ -855,8 +830,9 @@ class GameEventProcessor(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: PlayerDecisionEvent,
-        scenarioProfile: NativeScenarioProfileSnapshot? = null,
-        latestRosterJson: String? = null,
+        scenarioProfile: NativeScenarioProfileSnapshot?,
+        latestRosterJson: String?,
+        audits: MutableList<String>,
     ): Int {
         val dao = pendingChoiceDao ?: run {
             log.warn(
@@ -970,7 +946,7 @@ class GameEventProcessor(
         // F5 & R1: Defer conflicting replies against UNVERIFIED, unclassified-romance, or pending-repair episodes
         // (and higher-priority active bonds) without changing bonds, cooldowns, memories, or queueing commands.
         if (wouldMutateBond && targetPair != null && targetPair in (unverifiedBonds.keys + pendingRepairs)) {
-            log.info(
+            audits.add(
                 DiagLog.line(
                     "player_decision_deferred",
                     "reason" to if (targetPair in unverifiedBonds) "unverified_bond_episode" else "pending_repair",
@@ -984,7 +960,7 @@ class GameEventProcessor(
         if (wouldMutateBond && targetPair != null && targetPair in activeUnclassifiedRomancePairs &&
             (context is PendingChoiceContext.Proposal || context is PendingChoiceContext.LoveRival)
         ) {
-            log.info(
+            audits.add(
                 DiagLog.line(
                     "player_decision_deferred",
                     "reason" to "unclassified_romance_evidence",
@@ -1017,7 +993,7 @@ class GameEventProcessor(
             }
         }
         if (blockedByThirdPartyRomance) {
-            log.info(
+            audits.add(
                 DiagLog.line(
                     "player_decision_deferred",
                     "reason" to "third_party_romance_evidence",
@@ -1036,7 +1012,7 @@ class GameEventProcessor(
             }
             val currentActive = activeBonds[targetPair]
             if (currentActive != null && currentActive.priorityRank() > proposedBond.priorityRank()) {
-                log.info(
+                audits.add(
                     DiagLog.line(
                         "player_decision_deferred",
                         "reason" to "higher_priority_active_bond",
@@ -1058,7 +1034,7 @@ class GameEventProcessor(
             scenarioProfile == null &&
             (context is PendingChoiceContext.LoveRival || event.choiceIndex == 0)
         ) {
-            log.info(
+            audits.add(
                 DiagLog.line(
                     "player_decision_deferred",
                     "reason" to "missing_scenario_profile_proof",
@@ -1096,7 +1072,7 @@ class GameEventProcessor(
         if (result.withdrawn) {
             dao.markResolved(campaign.campaignKey, event.commandId.value, gameDay)
             pendingCommandDao.markAcked(campaign.campaignKey, listOf(event.commandId.value), gameDay)
-            log.info(
+            audits.add(
                 DiagLog.line(
                     "player_decision_withdrawn",
                     "campaignKey" to campaign.campaignKey,
@@ -1134,7 +1110,7 @@ class GameEventProcessor(
         pendingCommandDao.markAcked(campaign.campaignKey, listOf(event.commandId.value), gameDay)
         val allowedCommands = recordSimulationBondsFromCommands(campaign.campaignKey, gameDay, result.commands)
         val queued = enqueueCommands(campaign.campaignKey, gameDay, allowedCommands)
-        log.info(
+        audits.add(
             DiagLog.line(
                 "player_decision_resolved",
                 "campaignKey" to campaign.campaignKey,

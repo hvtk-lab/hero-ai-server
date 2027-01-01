@@ -101,7 +101,16 @@ class SessionService(
         var isRewind = false
         var rewindMs = 0L
         var upsertMs = 0L
-        val response = transactionRunner.inTransaction {
+        var committedAudit: String? = null
+        val response = transactionRunner.inTransaction(afterCommit = {
+            committedAudit?.let { audit ->
+                val priorLegacyKey = activeCampaignKey.getAndSet(if (epoch == null) key else null)
+                if (isRewind || epoch != null || priorLegacyKey != key) {
+                    onCampaignReset(key.value)
+                }
+                if (isRewind) log.warn(audit) else log.info(audit)
+            }
+        }) {
             if (epoch != null) {
                 val active = bridgeSessionDao?.active()
                 if (epoch <= 0) {
@@ -222,9 +231,8 @@ class SessionService(
                     serverVersion = serverVersion,
                 ))
             }
-            if (rewoundFromDay != null) {
-                log.warn(
-                    DiagLog.line(
+            committedAudit = if (rewoundFromDay != null) {
+                DiagLog.line(
                         "session_rewind",
                         "campaignKey" to key.value,
                         "epoch" to epoch,
@@ -233,7 +241,6 @@ class SessionService(
                         "incomingMonthIndex" to incomingMonthIndex,
                         "playerId" to request.campaign.playerId.value,
                         "scenarioId" to request.campaign.scenarioId.value,
-                    ),
                 )
             } else {
                 val mode = when {
@@ -241,8 +248,7 @@ class SessionService(
                     incomingDay == existing.lastSeenGameDay -> "save_reload"
                     else -> "resumed"
                 }
-                log.info(
-                    DiagLog.line(
+                DiagLog.line(
                         "session_sync",
                         "campaignKey" to key.value,
                         "epoch" to epoch,
@@ -251,7 +257,6 @@ class SessionService(
                         "incomingDay" to incomingDay,
                         "playerId" to request.campaign.playerId.value,
                         "scenarioId" to request.campaign.scenarioId.value,
-                    ),
                 )
             }
             upsertMs = nanosToMs(nanoTime() - upsertStartNs)
@@ -269,10 +274,6 @@ class SessionService(
                     totalMs = totalMs,
                 ).formatSlowLog(),
             )
-        }
-        activeCampaignKey.set(if (epoch == null) key else null)
-        if (isRewind || epoch != null) {
-            onCampaignReset(key.value)
         }
         return response
     }
