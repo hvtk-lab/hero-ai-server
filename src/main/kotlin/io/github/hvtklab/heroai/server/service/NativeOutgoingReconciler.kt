@@ -85,7 +85,7 @@ internal object NativeOutgoingReconciler {
         deceasedHeroIds: Set<HeroId>?,
         existingRelationships: Map<HeroPair, Relationship>,
         existingBaselines: List<NativeOutgoingBaselineEntity>,
-        freshPendingBondPairs: Set<HeroPair> = emptySet(),
+        protectedBondPairs: Set<HeroPair> = emptySet(),
         endedSwornPairs: Set<HeroPair> = emptySet(),
     ): NativeOutgoingSyncDiff {
         if (heroes.isEmpty()) return NativeOutgoingSyncDiff()
@@ -150,7 +150,7 @@ internal object NativeOutgoingReconciler {
                 val target = heroById[partnerId]
 
                 // 2.2A: Keep established native mutable bonds intact.
-                if (pair in freshPendingBondPairs || hasNativeBond(owner, partnerId)) {
+                if (pair in protectedBondPairs || hasNativeBond(owner, partnerId)) {
                     keptNativeBonds++
                     if (prevBaseline != tier) {
                         val entity = NativeOutgoingBaselineEntity(campaignKey, owner.heroId.value, partnerId.value, tier, gameDay)
@@ -164,8 +164,7 @@ internal object NativeOutgoingReconciler {
                 // and native outgoing level is hostile.
                 if (current.bond != null &&
                     ownerBondsComplete &&
-                    tier < 0 &&
-                    pair !in freshPendingBondPairs
+                    tier < 0
                 ) {
                     current = current.copy(
                         bond = null,
@@ -375,7 +374,7 @@ internal object NativeOutgoingReconciler {
         }
         val belovedStage = BondType.BELOVED.defaultStage()
         for ((pair, rel) in working.toList()) {
-            if (rel.bond != BondType.LOVER || pair in freshPendingBondPairs) continue
+            if (rel.bond != BondType.LOVER || pair in protectedBondPairs) continue
             if (pair.heroA == playerHeroId || pair.heroB == playerHeroId) continue
             if (isDeceased(pair.heroA) || isDeceased(pair.heroB)) continue
             if (pair.heroA in heroesWithLivingSpouse || pair.heroB in heroesWithLivingSpouse) continue

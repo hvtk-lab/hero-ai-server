@@ -197,10 +197,9 @@ internal class WorldContextLoader(
                     pair to entity.toRelationship(pair)
                 }
         } else emptyMap()
-        val unackedEntities = if (tick.hasRoster || loadAllBonds) {
-            checkNotNull(pendingCommandDao).findUnacked(key)
+        val unackedCommands = if (tick.hasRoster || loadAllBonds) {
+            checkNotNull(pendingCommandDao).findUnacked(key).map { decodeStoredCommand(it.payloadJson) }
         } else emptyList()
-        val unackedCommands = unackedEntities.mapNotNull { decodeStoredCommand(it.payloadJson) }
         val pendingMetricPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
             (it as? AdjustRelationMetricsCommand)?.pair
         }
@@ -210,13 +209,6 @@ internal class WorldContextLoader(
                 is SetRelationCommand -> it.pair
                 is RevokeRelationCommand -> it.pair
                 else -> null
-            }
-        }
-        val freshPendingBondPairs = unackedEntities.mapNotNullTo(hashSetOf()) { entity ->
-            if (gameDay - entity.gameDay <= 1) {
-                (decodeStoredCommand(entity.payloadJson) as? SetRelationCommand)?.pair
-            } else {
-                null
             }
         }
         val loadedActiveChoices = if (pendingChoiceDao != null) {
@@ -248,7 +240,7 @@ internal class WorldContextLoader(
         return DayTickWorldState(
             relationships = existing, previousBondEpisodes = existingBondRows, outgoingBaselines = existingBaselines,
             family = family, pendingMetricPairs = pendingMetricPairs, pendingBondPairs = pendingBondPairs,
-            freshPendingBondPairs = freshPendingBondPairs, pendingRepairs = pendingRepairs,
+            pendingRepairs = pendingRepairs,
             activeChoices = loadedActiveChoices, markedCrushes = markedCrushes, includesNpcPairs = loadAllBonds,
         )
     }
@@ -261,7 +253,6 @@ internal class DayTickWorldState(
     val family: PreparedFamilyEvidence?,
     val pendingMetricPairs: Set<HeroPair>,
     val pendingBondPairs: MutableSet<HeroPair>,
-    val freshPendingBondPairs: Set<HeroPair>,
     val pendingRepairs: MutableSet<HeroPair>,
     var activeChoices: List<PendingChoiceContext>,
     var markedCrushes: Set<HeroId>,

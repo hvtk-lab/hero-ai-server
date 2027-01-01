@@ -183,7 +183,7 @@ internal class ReconciliationOrchestrator(
                     deceasedHeroIds = rawEvent.deceasedHeroIds,
                     existingRelationships = state.relationships,
                     existingBaselines = state.outgoingBaselines,
-                    freshPendingBondPairs = state.freshPendingBondPairs + state.pendingBondPairs + protectedKinshipPairs,
+                    protectedBondPairs = state.pendingBondPairs + protectedKinshipPairs,
                     endedSwornPairs = endedSwornPairs,
                 )
                 if (outgoingDiff.updatedRelationships.isNotEmpty()) {
