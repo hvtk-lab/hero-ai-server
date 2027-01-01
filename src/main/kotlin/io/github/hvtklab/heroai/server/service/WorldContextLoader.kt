@@ -30,7 +30,6 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedF
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationAffiliationExplanation
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
-import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceSnapshot
 import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceSnapshot
@@ -125,9 +124,7 @@ internal class WorldContextLoader(
             directory = directory(campaignKey, cutoffDay, roster),
             relationships = relationshipDao.findActiveByHero(campaignKey, selected.value, cutoffDay),
             socialBonds = socialBondDao?.findByHero(campaignKey, selected.value).orEmpty(),
-            observations = edges?.let {
-                BondEvidenceSnapshot(it, bondEvidenceDao?.findLatestCoverageAt(campaignKey, cutoffDay).orEmpty())
-            },
+            observations = edges.orEmpty(),
             bondEvidenceAvailable = edges != null,
         )
     }

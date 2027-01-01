@@ -12,8 +12,6 @@ import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSource
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
-import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceSnapshot
-import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
@@ -36,7 +34,6 @@ internal data class PairRelationship(
     val episodes: List<SocialBondEntity>,
     val activeBonds: List<BondType>,
     val nativeBonds: List<BondEvidenceEdgeEntity>,
-    val nativeCoverage: List<BondEvidenceCoverageEntity>,
     val score: DirectedRelationshipScore?,
     val selectedAffiliations: List<DatedOrganizationAffiliation>,
     val partnerAffiliations: List<DatedOrganizationAffiliation>,
@@ -56,15 +53,14 @@ internal class SnapshotWorldContext(
     val directory: Map<String, HeroDirectoryEntry>,
     relationships: List<RelationshipEntity>,
     socialBonds: List<SocialBondEntity>,
-    observations: BondEvidenceSnapshot?,
+    observations: List<BondEvidenceEdgeEntity>,
     val bondEvidenceAvailable: Boolean = true,
 ) : WorldContext {
     private val relationshipsByPair = relationships.filter { it.heroAId != it.heroBId }
         .associateBy { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
     private val bondsByPair = socialBonds.filterNot { it.isReverted }.groupBy { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
-    private val observedByPair = observations?.edges.orEmpty().filter { it.ownerId != it.targetId }
+    private val observedByPair = observations.filter { it.ownerId != it.targetId }
         .groupBy { HeroPair.of(HeroId(it.ownerId), HeroId(it.targetId)) }
-    private val coverageByOwner = observations?.coverage.orEmpty().groupBy { it.ownerId }
     private val affiliationByHero by lazy(LazyThreadSafetyMode.NONE) {
         evidence.organizations?.affiliations.orEmpty().groupBy { it.heroId }
     }
@@ -128,7 +124,6 @@ internal class SnapshotWorldContext(
             episodes = episodes,
             activeBonds = bonds,
             nativeBonds = observedByPair[pair].orEmpty(),
-            nativeCoverage = coverageByOwner[selected.value].orEmpty() + coverageByOwner[partner.value].orEmpty(),
             score = score,
             selectedAffiliations = affiliationByHero[selected.value].orEmpty(),
             partnerAffiliations = affiliationByHero[partner.value].orEmpty(),

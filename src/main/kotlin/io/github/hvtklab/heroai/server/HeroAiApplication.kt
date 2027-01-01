@@ -78,14 +78,7 @@ fun main(args: Array<String>) {
         bridgeSessionDao = database.bridgeSessionDao(),
         campaignDao = database.campaignDao(),
     )
-    val socialOverviewService = SocialOverviewService(
-        sessionService, database.bridgeSessionDao(), database.relationshipDao(), database.memoryDao(), transactionRunner,
-        database.playerCrushDao(), database.socialBondDao(), database.familyEvidenceDao(),
-        scenarioProfileProvider = scenarioProofs::profileFor,
-        organizationEvidenceDao = database.organizationEvidenceDao(),
-        heroDirectoryDao = database.heroDirectoryDao(),
-        bondEvidenceDao = database.bondEvidenceDao(),
-    )
+    val socialOverviewService = SocialOverviewService.fromDatabase(database, sessionService, transactionRunner, scenarioProofs)
     val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
         heroAiModule(
             sessionService = sessionService,

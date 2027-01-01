@@ -1,5 +1,6 @@
 package io.github.hvtklab.heroai.server.service
 
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
@@ -39,6 +40,8 @@ import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.SqlDiagnostics
+import io.github.hvtklab.heroai.server.infra.database.SqlStatementCounts
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
@@ -131,7 +134,8 @@ class SocialLookupProjectionTest {
     @Test
     fun measuredNeutralScoresOnlyAppearWithStructuralTiesAndRemainDirected() = runTest {
         val directory = Files.createTempDirectory("world-lookup-scores").toFile()
-        val db = openHeroAiDatabase(directory.resolve("memory.db").absolutePath)
+        val diagnostics = SqlDiagnostics(BundledSQLiteDriver())
+        val db = openHeroAiDatabase(directory.resolve("memory.db").absolutePath, diagnostics)
         try {
             val tx = RoomTransactionRunner(db)
             val session = SessionService(
@@ -144,7 +148,16 @@ class SocialLookupProjectionTest {
                 bridgeSessionDao = db.bridgeSessionDao(), familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(), heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val overview = SocialOverviewService(
+            val proofs = ScenarioProofStore()
+            val overview = SocialOverviewService.fromDatabase(db, session, tx, proofs)
+            val explicitOverview = SocialOverviewService(
+                session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
+                db.playerCrushDao(), db.socialBondDao(), db.familyEvidenceDao(),
+                scenarioProfileProvider = proofs::profileFor,
+                organizationEvidenceDao = db.organizationEvidenceDao(), heroDirectoryDao = db.heroDirectoryDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+            )
+            val withoutCrushAndBondEvidence = SocialOverviewService(
                 session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
                 familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
@@ -206,6 +219,22 @@ class SocialLookupProjectionTest {
             val child = partnersByKind.getValue("family").getValue(40)
             val reverse = assertNotNull(overview.journal(key.value, 1L, child).lookup)
             assertEquals(0, reverse.rows.single { it.partner.heroId == playerId }.score?.metrics?.total)
+            for (subject in listOf(playerId, child)) {
+                val productionCounts = SqlStatementCounts()
+                val explicitCounts = SqlStatementCounts()
+                val controlCounts = SqlStatementCounts()
+                val actual = diagnostics.measure(productionCounts) { overview.journal(key.value, 1L, subject) }
+                val explicit = diagnostics.measure(explicitCounts) { explicitOverview.journal(key.value, 1L, subject) }
+                diagnostics.measure(controlCounts) { withoutCrushAndBondEvidence.journal(key.value, 1L, subject) }
+                assertEquals(explicit, actual)
+                assertEquals(explicitCounts.reads, productionCounts.reads)
+                for (table in listOf("player_crushes", "bond_evidence_edges")) {
+                    assertEquals(explicitCounts.readsFrom(table), productionCounts.readsFrom(table))
+                    assertEquals(0, controlCounts.readsFrom(table))
+                    assertTrue(productionCounts.readsFrom(table) > 0)
+                }
+                assertEquals(0, productionCounts.readsFrom("bond_evidence_coverage"))
+            }
             val loader = WorldContextLoader(db.familyEvidenceDao(), db.organizationEvidenceDao(), db.heroDirectoryDao(), db.relationshipDao())
             tx.inTransaction {
                 val world = loader.lookup(key.value, date.gameDay, playerId, emptyMap(), "score-scenario", null)

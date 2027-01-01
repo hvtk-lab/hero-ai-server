@@ -22,6 +22,7 @@ import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
+import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
@@ -102,6 +103,20 @@ class SocialOverviewService(
     companion object {
         const val DEFAULT_JOURNAL_LIMIT = 50
         const val MAX_JOURNAL_LIMIT = 500
+
+        internal fun fromDatabase(
+            database: HeroAiDatabase,
+            sessionService: SessionService,
+            transactions: TransactionRunner,
+            proofs: ScenarioProofStore,
+        ): SocialOverviewService = SocialOverviewService(
+            sessionService, database.bridgeSessionDao(), database.relationshipDao(), database.memoryDao(), transactions,
+            database.playerCrushDao(), database.socialBondDao(), database.familyEvidenceDao(),
+            scenarioProfileProvider = proofs::profileFor,
+            organizationEvidenceDao = database.organizationEvidenceDao(),
+            heroDirectoryDao = database.heroDirectoryDao(),
+            bondEvidenceDao = database.bondEvidenceDao(),
+        )
     }
 
     suspend fun journal(

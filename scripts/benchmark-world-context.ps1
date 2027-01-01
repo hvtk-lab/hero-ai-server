@@ -14,12 +14,13 @@ try {
     $output = New-Item -ItemType Directory -Path "build/world-benchmarks/$Label" -Force
     $init = Join-Path $output.FullName 'benchmark.gradle'
     $logging = if ($Diagnostics) { 'debug' } else { 'warn' }
+    $socialLogging = if ($Diagnostics) { 'info' } else { 'warn' }
     @"
 allprojects {
     tasks.withType(Test).configureEach {
         maxHeapSize = '128m'
         systemProperty 'org.slf4j.simpleLogger.defaultLogLevel', 'warn'
-        systemProperty 'org.slf4j.simpleLogger.log.HVTK-Social', 'warn'
+        systemProperty 'org.slf4j.simpleLogger.log.HVTK-Social', '$socialLogging'
         systemProperty 'org.slf4j.simpleLogger.log.HVTK-Bridge', '$logging'
         systemProperty 'org.slf4j.simpleLogger.log.HVTK-Session', '$logging'
     }
