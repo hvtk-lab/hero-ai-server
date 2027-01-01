@@ -227,7 +227,7 @@ class SocialOverviewService(
 
     private suspend fun requireActiveSession(campaignKey: String, epoch: Long): Pair<BridgeSessionEntity, ServerStatusDto> {
         val session = bridgeSessionDao.requireSession(epoch, campaignKey, log)
-        val status = sessionService.getServerStatus()
+        val status = sessionService.getServerStatus(session)
         if (status.activeCampaignKey?.value != campaignKey) {
             log.warn(
                 DiagLog.line(

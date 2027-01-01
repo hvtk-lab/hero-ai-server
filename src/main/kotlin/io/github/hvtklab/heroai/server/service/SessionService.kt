@@ -280,10 +280,20 @@ class SessionService(
 
     suspend fun getServerStatus(): ServerStatusDto {
         val key = activeCampaignKey.get() ?: bridgeSessionDao?.active()?.campaignKey?.let(::CampaignKey)
-            ?: return ServerStatusDto(online = true)
+        return statusForCampaign(key, includeMemoryCount = true)
+    }
+
+    /** The current transaction already validated this session. Journal and Crush only use campaign and date. */
+    internal suspend fun getServerStatus(session: BridgeSessionEntity): ServerStatusDto {
+        val key = activeCampaignKey.get() ?: session.campaignKey.takeIf { bridgeSessionDao != null }?.let(::CampaignKey)
+        return statusForCampaign(key, includeMemoryCount = false)
+    }
+
+    private suspend fun statusForCampaign(key: CampaignKey?, includeMemoryCount: Boolean): ServerStatusDto {
+        if (key == null) return ServerStatusDto(online = true)
         val campaign = campaignDao.findByKey(key.value)
             ?: return ServerStatusDto(online = true, activeCampaignKey = key)
-        val activeMemories = memoryDao.countActiveByCampaign(key.value)
+        val activeMemories = if (includeMemoryCount) memoryDao.countActiveByCampaign(key.value) else 0L
 
         return ServerStatusDto(
             online = true,

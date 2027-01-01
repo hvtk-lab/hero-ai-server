@@ -74,8 +74,9 @@ internal class SnapshotWorldContext(
     val pairMisses: Int get() = memo.size
 
     fun storedPartners(selected: HeroId): Set<String> = buildSet {
-        for (pair in relationshipsByPair.keys) {
-            pair.otherParticipant(selected)?.let { add(it.value) }
+        for ((pair, relationship) in relationshipsByPair) {
+            // Neutral scores are available to any row selected by structural evidence.
+            if (relationship.canIdentifyPartner()) pair.otherParticipant(selected)?.let { add(it.value) }
         }
         for ((pair, episodes) in bondsByPair) {
             if (episodes.any { it.status == SocialBondStatus.ACTIVE }) pair.otherParticipant(selected)?.let { add(it.value) }
@@ -105,13 +106,18 @@ internal class SnapshotWorldContext(
         val family = evidence.family?.explain(selected.value, partner.value)
         val relationship = relationshipsByPair[pair]
         val score = relationship?.let { stored ->
-            val storedOrder = HeroPair(HeroId(stored.heroAId), HeroId(stored.heroBId))
-            val stance = stored.toRelationship(storedOrder).stanceOf(selected)
-            val points = stance.metrics.total
+            val reverse = selected.value == stored.heroBId
+            val metrics = if (reverse) {
+                RelationMetrics(stored.favorBToA, stored.respectBToA, stored.gratitudeBToA, stored.approvalBToA)
+            } else {
+                RelationMetrics(stored.favor, stored.respect, stored.gratitude, stored.approval)
+            }
+            val stage = if (reverse) stored.stageBToA else stored.stageAToB
+            val points = metrics.total
             val cap = points >= FriendshipStages.LEGENDARY_BOND_THRESHOLD && bonds.isEmpty() &&
                 family != null && evidence.family.hasConfirmedKinship(family)
             DirectedRelationshipScore(
-                stance.metrics, stance.stage, FriendshipStages.levelForPoints(points, stance.stage, bonds.firstOrNull(), cap),
+                metrics, stage, FriendshipStages.levelForPoints(points, stage, bonds.firstOrNull(), cap),
                 stored.gameDay,
             )
         }
