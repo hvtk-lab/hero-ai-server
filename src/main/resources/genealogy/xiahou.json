@@ -1,0 +1,39 @@
+{
+  "version": "xiahou-v1",
+  "familyName": "Xiahou of Qiao",
+  "clanId": "GI103215",
+  "anchorHeroIds": [
+    "WJ10034",
+    "WJ10035",
+    "WJ10398",
+    "WJ10392",
+    "WJ10427",
+    "WJ10215"
+  ],
+  "requiredFatherLinks": [
+    { "child": "WJ10427", "father": "WJ10034" },
+    { "child": "WJ10215", "father": "WJ10035" }
+  ],
+  "requiredSiblingPairs": [
+    ["WJ10398", "WJ10392"]
+  ],
+  "noFatherAnchors": [
+    "WJ10034",
+    "WJ10035",
+    "WJ10398",
+    "WJ10392"
+  ],
+  "curatedLinks": [
+    { "child": "placeholder:xiahou-p-dun", "parent": "placeholder:xiahou-gp-1", "role": "FATHER" },
+    { "child": "WJ10034", "parent": "placeholder:xiahou-p-dun", "role": "FATHER" },
+    { "child": "placeholder:xiahou-p-yuan", "parent": "placeholder:xiahou-gp-1", "role": "FATHER" },
+    { "child": "WJ10035", "parent": "placeholder:xiahou-p-yuan", "role": "FATHER" },
+    { "child": "placeholder:xiahou-p-shang", "parent": "placeholder:xiahou-p-yuan", "role": "FATHER" },
+    { "child": "WJ10398", "parent": "placeholder:xiahou-p-shang", "role": "FATHER" },
+    { "child": "WJ10392", "parent": "placeholder:xiahou-p-shang", "role": "FATHER" }
+  ],
+  "sourceCitations": [
+    "Records of the Three Kingdoms, vol. 9 (Xiahou Yuan as Xiahou Dun's clan cousin; Xiahou Shang as nephew-generation clan relative)"
+  ],
+  "reviewNotes": "Independent Xiahou biological tree (kept separate from Cao per Sanguozhi vol. 1). Uses anonymous placeholder intermediaries only."
+}

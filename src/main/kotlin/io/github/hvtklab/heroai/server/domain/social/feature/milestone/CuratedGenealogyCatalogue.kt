@@ -1,10 +1,12 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
+import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyEvidenceSlot
 import io.github.hvtklab.heroai.server.domain.social.model.ParentalRole
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
+import kotlinx.serialization.Serializable
 
 /** Distinct node types so anonymous intermediaries can never be confused with native heroes. */
 sealed interface GenealogyNode {
@@ -55,6 +57,9 @@ data class CuratedGenealogyCatalogue(
     val links: List<CuratedParentLink>,
     val sourceCitations: List<String>,
     val reviewNotes: String,
+    val requiredFatherLinks: List<Pair<String, String>> = emptyList(),
+    val requiredSiblingPairs: List<Pair<String, String>> = emptyList(),
+    val noFatherAnchors: Set<String> = emptySet(),
 ) {
     init {
         validate()
@@ -207,6 +212,15 @@ data class CuratedGenealogyCatalogue(
             familyName = "Cao of Pei",
             clanId = CAO_GENTRY_ID,
             anchorHeroIds = CAO_ANCHOR_HERO_IDS,
+            requiredFatherLinks = listOf(
+                CAO_CAO_ID to CAO_SONG_ID,
+                CAO_DE_ID to CAO_SONG_ID,
+            ),
+            requiredSiblingPairs = listOf(
+                CAO_CAO_ID to CAO_DE_ID,
+                CAO_REN_ID to CAO_CHUN_ID,
+            ),
+            noFatherAnchors = linkedSetOf(CAO_SONG_ID, CAO_REN_ID, CAO_CHUN_ID),
             links = listOf(
                 CuratedParentLink(
                     child = GenealogyNode.NativeHero(CAO_SONG_ID),
@@ -238,5 +252,90 @@ data class CuratedGenealogyCatalogue(
         )
 
         fun isPlaceholderId(id: String): Boolean = id.startsWith(PLACEHOLDER_PREFIX)
+    }
+}
+
+@Serializable
+private data class CuratedFatherRequirementDto(val child: String, val father: String)
+
+@Serializable
+private data class CuratedLinkDto(val child: String, val parent: String, val role: String = "FATHER")
+
+@Serializable
+private data class CuratedGenealogyPackDto(
+    val version: String,
+    val familyName: String,
+    val clanId: String,
+    val anchorHeroIds: List<String>,
+    val requiredFatherLinks: List<CuratedFatherRequirementDto> = emptyList(),
+    val requiredSiblingPairs: List<List<String>> = emptyList(),
+    val noFatherAnchors: List<String> = emptyList(),
+    val curatedLinks: List<CuratedLinkDto>,
+    val sourceCitations: List<String>,
+    val reviewNotes: String,
+) {
+    fun toCatalogue(): CuratedGenealogyCatalogue {
+        fun nodeOf(id: String): GenealogyNode =
+            if (CuratedGenealogyCatalogue.isPlaceholderId(id)) GenealogyNode.Anonymous(id)
+            else GenealogyNode.NativeHero(id)
+
+        return CuratedGenealogyCatalogue(
+            version = version,
+            familyName = familyName,
+            clanId = clanId,
+            anchorHeroIds = anchorHeroIds.toCollection(linkedSetOf()),
+            requiredFatherLinks = requiredFatherLinks.map { it.child to it.father },
+            requiredSiblingPairs = requiredSiblingPairs.map { pair ->
+                require(pair.size == 2) { "Sibling pair must have 2 hero IDs in $version: $pair" }
+                pair[0] to pair[1]
+            },
+            noFatherAnchors = noFatherAnchors.toCollection(linkedSetOf()),
+            links = curatedLinks.map { link ->
+                CuratedParentLink(
+                    child = nodeOf(link.child),
+                    parent = nodeOf(link.parent),
+                    parentalRole = ParentalRole.valueOf(link.role),
+                )
+            },
+            sourceCitations = sourceCitations,
+            reviewNotes = reviewNotes,
+        )
+    }
+}
+
+/**
+ * Loads and validates all declarative curated genealogy JSON packs under `resources/genealogy/`.
+ * Adding a new family pack is a pure JSON addition plus regression tests — no Kotlin verifier edits needed.
+ */
+object CuratedGenealogyRegistry {
+    private const val INDEX_PATH = "genealogy/packs.json"
+
+    val ALL_PACKS: List<CuratedGenealogyCatalogue> by lazy { loadAll() }
+
+    fun loadAll(): List<CuratedGenealogyCatalogue> {
+        val loader = CuratedGenealogyRegistry::class.java.classLoader
+        val indexText = loader.getResourceAsStream(INDEX_PATH)?.bufferedReader()?.use { it.readText() }
+            ?: error("Missing curated genealogy index resource: $INDEX_PATH")
+        val packFiles = ContractJson.decodeFromString<List<String>>(indexText)
+        val packs = packFiles.map { fileName ->
+            val path = "genealogy/$fileName"
+            val text = loader.getResourceAsStream(path)?.bufferedReader()?.use { it.readText() }
+                ?: error("Missing curated genealogy pack resource: $path")
+            ContractJson.decodeFromString<CuratedGenealogyPackDto>(text).toCatalogue()
+        }
+        // Guard against duplicate versions or colliding placeholder IDs across packs.
+        val seenVersions = hashSetOf<String>()
+        val seenPlaceholders = hashSetOf<String>()
+        for (pack in packs) {
+            require(seenVersions.add(pack.version)) { "Duplicate curated genealogy version: ${pack.version}" }
+            val packPlaceholders = pack.links.flatMap { listOf(it.child, it.parent) }
+                .filterIsInstance<GenealogyNode.Anonymous>()
+                .map { it.id }
+                .toSet()
+            for (ph in packPlaceholders) {
+                require(seenPlaceholders.add(ph)) { "Placeholder ID $ph collides across curated genealogy packs" }
+            }
+        }
+        return packs
     }
 }

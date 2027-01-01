@@ -17,9 +17,10 @@ data class VanillaVerificationResult(
     val verified: Boolean,
     val reason: String,
     val catalogue: CuratedGenealogyCatalogue? = null,
+    val catalogues: List<CuratedGenealogyCatalogue> = listOfNotNull(catalogue),
 ) {
     val catalogueVersion: String?
-        get() = catalogue?.version
+        get() = if (catalogues.size <= 1) catalogue?.version else catalogues.joinToString(",") { it.version }
 }
 
 /**
@@ -63,6 +64,70 @@ object VanillaCampaignVerifier {
         "S11215",
         "S11315",
     )
+
+    /**
+     * Verifies all registered curated genealogy packs independently and returns every verified pack.
+     * Falls back to `CAO_V1` when a legacy 5-anchor Bridge snapshot omits the extended `cao-v2` anchors
+     * (`WJ10031` Cao Hong, `WJ10135` Cao Xiu) so older clients degrade gracefully without losing core Cao checks.
+     */
+    fun verifyAll(
+        campaignKey: String,
+        scenarioId: String,
+        cutoffDay: Int,
+        familyEdges: List<FamilyEvidenceEdgeEntity>,
+        organizationEdges: List<OrganizationEvidenceEdgeEntity> = emptyList(),
+        organizationCoverage: List<OrganizationEvidenceCoverageEntity> = emptyList(),
+        scenarioProfile: NativeScenarioProfileSnapshot? = null,
+        packs: List<CuratedGenealogyCatalogue> = CuratedGenealogyRegistry.ALL_PACKS,
+    ): VanillaVerificationResult {
+        val verifiedPacks = mutableListOf<CuratedGenealogyCatalogue>()
+        var firstFailure: VanillaVerificationResult? = null
+        for (pack in packs) {
+            val res = verify(
+                campaignKey = campaignKey,
+                scenarioId = scenarioId,
+                cutoffDay = cutoffDay,
+                familyEdges = familyEdges,
+                organizationEdges = organizationEdges,
+                organizationCoverage = organizationCoverage,
+                catalogue = pack,
+                scenarioProfile = scenarioProfile,
+            )
+            if (res.verified && res.catalogue != null) {
+                verifiedPacks += res.catalogue
+            } else {
+                if (pack.clanId == CuratedGenealogyCatalogue.CAO_GENTRY_ID &&
+                    res.reason.startsWith("missing_runtime_anchors:")
+                ) {
+                    val v1 = verify(
+                        campaignKey = campaignKey,
+                        scenarioId = scenarioId,
+                        cutoffDay = cutoffDay,
+                        familyEdges = familyEdges,
+                        organizationEdges = organizationEdges,
+                        organizationCoverage = organizationCoverage,
+                        catalogue = CuratedGenealogyCatalogue.CAO_V1,
+                        scenarioProfile = scenarioProfile,
+                    )
+                    if (v1.verified && v1.catalogue != null) {
+                        verifiedPacks += v1.catalogue
+                        continue
+                    }
+                }
+                if (firstFailure == null) firstFailure = res
+            }
+        }
+        return if (verifiedPacks.isNotEmpty()) {
+            VanillaVerificationResult(
+                verified = true,
+                reason = "verified:${verifiedPacks.joinToString(",") { it.version }}:$scenarioId",
+                catalogue = verifiedPacks.first(),
+                catalogues = verifiedPacks,
+            )
+        } else {
+            firstFailure ?: VanillaVerificationResult(verified = false, reason = "no_curated_packs")
+        }
+    }
 
     fun verify(
         campaignKey: String,
@@ -150,23 +215,15 @@ object VanillaCampaignVerifier {
         }
 
         // Check required links strictly against LOADED runtime records (stored rows cannot fill gaps).
-        val caoSong = CuratedGenealogyCatalogue.CAO_SONG_ID
-        val caoCao = CuratedGenealogyCatalogue.CAO_CAO_ID
-        val caoDe = CuratedGenealogyCatalogue.CAO_DE_ID
-        val caoRen = CuratedGenealogyCatalogue.CAO_REN_ID
-        val caoChun = CuratedGenealogyCatalogue.CAO_CHUN_ID
-
-        if (runtimeFathersByChild[caoCao] != setOf(caoSong)) {
-            return VanillaVerificationResult(false, "missing_runtime_anchor_link:cao_cao_father")
+        for ((child, expectedFather) in catalogue.requiredFatherLinks) {
+            if (runtimeFathersByChild[child] != setOf(expectedFather)) {
+                return VanillaVerificationResult(false, "missing_runtime_anchor_link:${child}_father")
+            }
         }
-        if (runtimeFathersByChild[caoDe] != setOf(caoSong)) {
-            return VanillaVerificationResult(false, "missing_runtime_anchor_link:cao_de_father")
-        }
-        if (setOf(caoCao, caoDe) !in runtimeSiblingPairs) {
-            return VanillaVerificationResult(false, "missing_runtime_anchor_link:cao_cao_cao_de_sibling")
-        }
-        if (setOf(caoRen, caoChun) !in runtimeSiblingPairs) {
-            return VanillaVerificationResult(false, "missing_runtime_anchor_link:cao_ren_cao_chun_sibling")
+        for ((sibA, sibB) in catalogue.requiredSiblingPairs) {
+            if (setOf(sibA, sibB) !in runtimeSiblingPairs) {
+                return VanillaVerificationResult(false, "missing_runtime_anchor_link:${sibA}_${sibB}_sibling")
+            }
         }
 
         // 2. Check contradictions across BOTH loaded runtime anchors and persisted SCENARIO edges.
@@ -205,14 +262,13 @@ object VanillaCampaignVerifier {
             }
         }
 
-        // Reject contradicting fathers on the 5 Cao anchors (e.g., mod reusing IDs with altered lineage).
-        if (fathersByChild[caoCao].orEmpty().any { it != caoSong }) {
-            return VanillaVerificationResult(false, "contradicting_anchor_father:$caoCao")
+        // Reject contradicting fathers on pack anchors (e.g., mod reusing IDs with altered lineage).
+        for ((child, expectedFather) in catalogue.requiredFatherLinks) {
+            if (fathersByChild[child].orEmpty().any { it != expectedFather }) {
+                return VanillaVerificationResult(false, "contradicting_anchor_father:$child")
+            }
         }
-        if (fathersByChild[caoDe].orEmpty().any { it != caoSong }) {
-            return VanillaVerificationResult(false, "contradicting_anchor_father:$caoDe")
-        }
-        for (noFatherAnchor in listOf(caoSong, caoRen, caoChun)) {
+        for (noFatherAnchor in catalogue.noFatherAnchors) {
             if (fathersByChild[noFatherAnchor].orEmpty().isNotEmpty()) {
                 return VanillaVerificationResult(false, "contradicting_anchor_father:$noFatherAnchor")
             }

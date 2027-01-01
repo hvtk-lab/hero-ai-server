@@ -583,6 +583,108 @@ object FamilyKinshipResolver {
                         }
                     }
                 }
+
+                // 9. PARENT_FIRST_COUSIN (heroB is a first cousin of a parent of heroA, e.g., Cao Pi -> Cao Ren)
+                for ((parentAId, linkAPA) in parentLinks[heroAId].orEmpty().toSortedMap()) {
+                    if (parentAId == heroBId) continue
+                    for ((gpAId, linkPAGpA) in parentLinks[parentAId].orEmpty().toSortedMap()) {
+                        if (gpAId == heroAId || gpAId == heroBId || gpAId == parentAId) continue
+                        for ((parentBId, linkPBB) in parentLinks[heroBId].orEmpty().toSortedMap()) {
+                            if (parentBId == heroAId || parentBId == parentAId || parentBId == gpAId) continue
+                            val sibs = assessSiblings(gpAId, parentBId, parentLinks)
+                            val sharedGgps = (parentLinks[gpAId]?.keys.orEmpty() intersect parentLinks[parentBId]?.keys.orEmpty())
+                                .filter { it != heroAId && it != heroBId && it != parentAId && it != gpAId && it != parentBId }
+                                .sorted()
+                            for (ggpId in sharedGgps) {
+                                val linkGpAGgp = parentLinks.getValue(gpAId).getValue(ggpId)
+                                val linkGgpPB = parentLinks.getValue(parentBId).getValue(ggpId)
+                                paths += FamilyKinshipPath(
+                                    kind = FamilyKinshipKind.PARENT_FIRST_COUSIN,
+                                    fromHeroId = heroAId,
+                                    toHeroId = heroBId,
+                                    lineage = linkAPA.parentalRole.toLineage(),
+                                    siblingCertainty = sibs.certainty,
+                                    classificationEvidence = sibs.evidence,
+                                    steps = listOf(
+                                        linkAPA.toChildToParentStep(),
+                                        linkPAGpA.toChildToParentStep(),
+                                        linkGpAGgp.toChildToParentStep(),
+                                        linkGgpPB.toParentToChildStep(),
+                                        linkPBB.toParentToChildStep(),
+                                    ),
+                                )
+                            }
+                            explicitSiblings[gpAId]?.get(parentBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
+                                paths += FamilyKinshipPath(
+                                    kind = FamilyKinshipKind.PARENT_FIRST_COUSIN,
+                                    fromHeroId = heroAId,
+                                    toHeroId = heroBId,
+                                    lineage = linkAPA.parentalRole.toLineage(),
+                                    siblingCertainty = sibs.certainty,
+                                    classificationEvidence = sibs.evidence,
+                                    explicitSiblingRole = resolveForwardSiblingRole(gpAId, sibEdges),
+                                    steps = listOf(
+                                        linkAPA.toChildToParentStep(),
+                                        linkPAGpA.toChildToParentStep(),
+                                        buildExplicitSiblingStep(gpAId, parentBId, sibEdges),
+                                        linkPBB.toParentToChildStep(),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 10. FIRST_COUSIN_CHILD (heroB is a child of a first cousin of heroA, e.g., Cao Ren -> Cao Pi / Cao Cao -> Cao Xiu)
+                for ((parentAId, linkAPA) in parentLinks[heroAId].orEmpty().toSortedMap()) {
+                    if (parentAId == heroBId) continue
+                    for ((parentBId, linkPBB) in parentLinks[heroBId].orEmpty().toSortedMap()) {
+                        if (parentBId == heroAId || parentBId == parentAId) continue
+                        for ((gpBId, linkPBGpB) in parentLinks[parentBId].orEmpty().toSortedMap()) {
+                            if (gpBId == heroAId || gpBId == heroBId || gpBId == parentAId || gpBId == parentBId) continue
+                            val sibs = assessSiblings(parentAId, gpBId, parentLinks)
+                            val sharedGgps = (parentLinks[parentAId]?.keys.orEmpty() intersect parentLinks[gpBId]?.keys.orEmpty())
+                                .filter { it != heroAId && it != heroBId && it != parentAId && it != parentBId && it != gpBId }
+                                .sorted()
+                            for (ggpId in sharedGgps) {
+                                val linkPAGgp = parentLinks.getValue(parentAId).getValue(ggpId)
+                                val linkGgpGpB = parentLinks.getValue(gpBId).getValue(ggpId)
+                                paths += FamilyKinshipPath(
+                                    kind = FamilyKinshipKind.FIRST_COUSIN_CHILD,
+                                    fromHeroId = heroAId,
+                                    toHeroId = heroBId,
+                                    lineage = linkAPA.parentalRole.toLineage(),
+                                    siblingCertainty = sibs.certainty,
+                                    classificationEvidence = sibs.evidence,
+                                    steps = listOf(
+                                        linkAPA.toChildToParentStep(),
+                                        linkPAGgp.toChildToParentStep(),
+                                        linkGgpGpB.toParentToChildStep(),
+                                        linkPBGpB.toParentToChildStep(),
+                                        linkPBB.toParentToChildStep(),
+                                    ),
+                                )
+                            }
+                            explicitSiblings[parentAId]?.get(gpBId)?.takeIf { it.isNotEmpty() }?.let { sibEdges ->
+                                paths += FamilyKinshipPath(
+                                    kind = FamilyKinshipKind.FIRST_COUSIN_CHILD,
+                                    fromHeroId = heroAId,
+                                    toHeroId = heroBId,
+                                    lineage = linkAPA.parentalRole.toLineage(),
+                                    siblingCertainty = sibs.certainty,
+                                    classificationEvidence = sibs.evidence,
+                                    explicitSiblingRole = resolveForwardSiblingRole(parentAId, sibEdges),
+                                    steps = listOf(
+                                        linkAPA.toChildToParentStep(),
+                                        buildExplicitSiblingStep(parentAId, gpBId, sibEdges),
+                                        linkPBGpB.toParentToChildStep(),
+                                        linkPBB.toParentToChildStep(),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Scope quarantined claims to the connected component(s) touching heroA or heroB.

@@ -1,6 +1,7 @@
 package io.github.hvtklab.heroai.server.domain.social.feature.milestone
 
 import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.SiblingRole
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
@@ -15,6 +16,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceS
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSource
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
 import io.github.hvtklab.heroai.server.domain.social.model.ParentalRole
+import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.SiblingCertainty
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceCoverageEntity
@@ -362,5 +364,88 @@ class CuratedGenealogyAndVerifierTest {
         assertNotNull(CuratedGenealogyCatalogue.CAO_V1.reviewNotes)
         assertTrue(CuratedGenealogyCatalogue.isPlaceholderId(CuratedGenealogyCatalogue.CAO_GRANDPARENT_ID))
         assertFalse(CuratedGenealogyCatalogue.isPlaceholderId(CuratedGenealogyCatalogue.CAO_CAO_ID))
+    }
+
+    @Test
+    fun registryLoadsCaoAndXiahouJsonPacksWithFirstCousinOnceRemovedAndAllowsSecondCousins() {
+        val packs = CuratedGenealogyRegistry.ALL_PACKS
+        assertEquals(listOf("cao-v2", "xiahou-v1"), packs.map { it.version })
+
+        val emptySnap = NativeFamilySnapshot(
+            fathers = emptySet(), mothers = emptySet(), children = emptySet(), siblings = emptyMap(),
+        )
+        val fullAnchors = verifiedCaoProfile().anchorFamilies!!.toMutableMap().apply {
+            // Extended Cao anchors
+            put(HeroId("WJ10031"), emptySnap.copy(children = setOf(HeroId("WJ1014002")))) // Cao Hong
+            put(HeroId("WJ10135"), emptySnap) // Cao Xiu
+            // Xiahou anchors
+            put(HeroId("WJ10034"), emptySnap.copy(children = setOf(HeroId("WJ10427")))) // Xiahou Dun
+            put(HeroId("WJ10035"), emptySnap.copy(children = setOf(HeroId("WJ10215")))) // Xiahou Yuan
+            put(HeroId("WJ10427"), emptySnap.copy(fathers = setOf(HeroId("WJ10034")))) // Xiahou Mao
+            put(HeroId("WJ10215"), emptySnap.copy(fathers = setOf(HeroId("WJ10035")))) // Xiahou Ba
+            put(HeroId("WJ10398"), emptySnap.copy(siblings = mapOf(HeroId("WJ10392") to SiblingRole.BROTHER))) // Xiahou Shang
+            put(HeroId("WJ10392"), emptySnap.copy(siblings = mapOf(HeroId("WJ10398") to SiblingRole.BROTHER))) // Xiahou De
+        }
+        val profile = verifiedCaoProfile(overrideAnchors = fullAnchors)
+
+        val nativeEdges = vanillaCaoAnchorEdges() + listOf(
+            edge("WJ10104", "WJ10001", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS), // Cao Pi -> Cao Cao
+            edge("WJ1014002", "WJ10031", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS), // Cao Shi -> Cao Hong
+            edge("WJ10427", "WJ10034", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS), // Xiahou Mao -> Xiahou Dun
+            edge("WJ10215", "WJ10035", FamilyEdgeRole.FATHER, FamilyEvidenceSlot.FATHERS), // Xiahou Ba -> Xiahou Yuan
+            edge("WJ10398", "WJ10392", FamilyEdgeRole.BROTHER, FamilyEvidenceSlot.SIBLINGS),
+            edge("WJ10392", "WJ10398", FamilyEdgeRole.BROTHER, FamilyEvidenceSlot.SIBLINGS),
+        )
+
+        val evidence = PreparedFamilyEvidence.prepare(
+            campaignKey = campaign,
+            cutoffDay = 1,
+            edges = nativeEdges,
+            scenarioId = "S10102",
+            scenarioProfile = profile,
+        )
+        assertEquals(true, evidence.verification?.verified)
+        assertEquals(listOf("cao-v2", "xiahou-v1"), evidence.verification?.catalogues?.map { it.version })
+
+        // Cao Gen 2 cousins
+        assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN), evidence.explain("WJ10001", "WJ10031").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN), evidence.explain("WJ10036", "WJ10031").supportedPaths.map { it.kind }.toSet())
+
+        // Cao first cousins once removed (blocked)
+        assertEquals(setOf(FamilyKinshipKind.PARENT_FIRST_COUSIN), evidence.explain("WJ10104", "WJ10036").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN_CHILD), evidence.explain("WJ10036", "WJ10104").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN_CHILD), evidence.explain("WJ10001", "WJ10135").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.PARENT_FIRST_COUSIN), evidence.explain("WJ10135", "WJ10001").supportedPaths.map { it.kind }.toSet())
+
+        fun hero(id: String, name: String) = HeroSnapshot(heroId = HeroId(id), name = name)
+        for (action in ProposalKind.entries) {
+            val piRen = ProposalEligibility.check(hero("WJ10104", "Cao Pi"), hero("WJ10036", "Cao Ren"), action, null, evidence)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, piRen.decision)
+            val caoXiu = ProposalEligibility.check(hero("WJ10001", "Cao Cao"), hero("WJ10135", "Cao Xiu"), action, null, evidence)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, caoXiu.decision)
+        }
+
+        // Cao Gen 3 second cousins (NOT blocked)
+        assertTrue(evidence.explain("WJ10104", "WJ10135").supportedPaths.isEmpty())
+        assertTrue(evidence.explain("WJ10104", "WJ1014002").supportedPaths.isEmpty())
+        for (action in ProposalKind.entries) {
+            assertEquals(
+                ProposalFamilyDecision.ALLOWED,
+                ProposalEligibility.check(hero("WJ10104", "Cao Pi"), hero("WJ1014002", "Cao Shi"), action, null, evidence).decision,
+            )
+        }
+
+        // Xiahou tree: cousins, uncle/nephew, first cousins once removed (blocked), second cousins (allowed)
+        assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN), evidence.explain("WJ10034", "WJ10035").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.SIBLING_CHILD), evidence.explain("WJ10035", "WJ10398").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.PARENT_SIBLING), evidence.explain("WJ10398", "WJ10035").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.FIRST_COUSIN_CHILD), evidence.explain("WJ10034", "WJ10398").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.PARENT_FIRST_COUSIN), evidence.explain("WJ10427", "WJ10035").supportedPaths.map { it.kind }.toSet())
+        assertEquals(setOf(FamilyKinshipKind.PARENT_FIRST_COUSIN), evidence.explain("WJ10215", "WJ10034").supportedPaths.map { it.kind }.toSet())
+        assertTrue(evidence.explain("WJ10427", "WJ10215").supportedPaths.isEmpty(), "Second cousins Xiahou Mao <-> Xiahou Ba stay allowed")
+
+        // Separate Cao and Xiahou trees: zero links between Cao and Xiahou
+        assertTrue(evidence.explain("WJ10001", "WJ10034").supportedPaths.isEmpty())
+        assertTrue(evidence.explain("WJ10104", "WJ10427").supportedPaths.isEmpty())
     }
 }

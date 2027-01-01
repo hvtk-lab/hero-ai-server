@@ -428,7 +428,7 @@ class PreparedFamilyEvidence private constructor(
                     (it.endedDay == null || it.endedDay > cutoffDay)
             }
             val verification = scenarioId?.let {
-                VanillaCampaignVerifier.verify(
+                VanillaCampaignVerifier.verifyAll(
                     campaignKey = campaignKey,
                     scenarioId = it,
                     cutoffDay = cutoffDay,
@@ -438,8 +438,8 @@ class PreparedFamilyEvidence private constructor(
                     scenarioProfile = scenarioProfile,
                 )
             }
-            val curatedEdges = if (verification?.verified == true && verification.catalogue != null) {
-                verification.catalogue.toReadOnlyEdges(campaignKey)
+            val curatedEdges = if (verification?.verified == true && verification.catalogues.isNotEmpty()) {
+                verification.catalogues.flatMap { it.toReadOnlyEdges(campaignKey) }
             } else {
                 emptyList()
             }
