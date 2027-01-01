@@ -79,7 +79,7 @@ class RelationshipRewindTest {
             val day50 = GameDate(190, 2, 20)
 
             val sync1 = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = campaignRef,
                     currentDate = day10,
                     playerHero = HeroRef(liuBei, "Liu Bei"),
@@ -112,7 +112,7 @@ class RelationshipRewindTest {
 
             // Day 50: Liu Bei + Guan Yu fight AGAIN (snapshot #2), and Liu Bei + Zhang Fei fight for the first time
             sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = campaignRef,
                     currentDate = day50,
                     playerHero = HeroRef(liuBei, "Liu Bei"),
@@ -150,7 +150,7 @@ class RelationshipRewindTest {
 
             // Rewind to Day 30 -> Day 50 snapshots reverted; Day 10 snapshot for Liu Bei + Guan Yu MUST remain intact!
             val rewind = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = campaignRef,
                     currentDate = day30,
                     playerHero = HeroRef(liuBei, "Liu Bei"),

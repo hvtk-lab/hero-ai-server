@@ -279,6 +279,39 @@ object FamilyKinshipResolver {
             return reached
         }
 
+        /**
+         * Bounded clean-edge BFS around [heroId] up to [maxHops] (default 5, covering all ten
+         * supported kinship kinds including five-hop first-cousin-once-removed paths) without
+         * scanning campaign-wide pairs or traversing quarantined edges.
+         */
+        internal fun cleanNeighborhood(heroId: String, maxHops: Int = 5): Set<String> {
+            val reached = linkedSetOf(heroId)
+            var frontier = setOf(heroId)
+            repeat(maxHops) {
+                if (frontier.isEmpty()) return@repeat
+                val next = hashSetOf<String>()
+                for (u in frontier) {
+                    for (v in parentLinks[u]?.keys.orEmpty()) {
+                        if (reached.add(v)) next += v
+                    }
+                    for (v in childLinks[u]?.keys.orEmpty()) {
+                        if (reached.add(v)) next += v
+                    }
+                    for (v in explicitSiblings[u]?.keys.orEmpty()) {
+                        if (reached.add(v)) next += v
+                    }
+                }
+                frontier = next
+            }
+            reached.remove(heroId)
+            return reached
+        }
+
+        internal fun hasEvidenceForHero(heroId: String): Boolean =
+            heroId in parentLinks || heroId in childLinks || heroId in explicitSiblings ||
+                parentClaims.any { it.childId == heroId || it.parentId == heroId } ||
+                siblingClaims.any { it.ownerId == heroId || it.targetId == heroId }
+
         fun resolve(heroAId: String, heroBId: String): FamilyKinshipExplanation =
             resolveFromPrepared(this, heroAId, heroBId)
 

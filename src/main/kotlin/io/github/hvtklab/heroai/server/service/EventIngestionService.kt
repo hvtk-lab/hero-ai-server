@@ -48,6 +48,7 @@ import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationS
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
+import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
@@ -109,6 +110,7 @@ class EventIngestionService(
     private val nativeOutgoingBaselineDao: NativeOutgoingBaselineDao? = null,
     private val familyEvidenceDao: FamilyEvidenceDao? = null,
     private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
+    private val heroDirectoryDao: HeroDirectoryDao? = null,
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
@@ -399,6 +401,7 @@ class EventIngestionService(
         val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && (nativeOutgoingBaselineDao != null || familyEvidenceDao != null))
         familyEvidenceDao?.recordFamilyEvidence(key, rawEvent)
         organizationEvidenceDao?.recordOrganizationEvidence(key, playerHeroId.value, rawEvent)
+        heroDirectoryDao?.let { HeroDirectoryRecorder.record(it, key, rawEvent) }
         val existing = if (loadAllBonds || tick.hasRoster) {
             relationshipDao.findActiveByCampaign(key, participant = if (loadAllBonds) null else playerHeroId.value)
                 .associate { entity ->
@@ -431,7 +434,7 @@ class EventIngestionService(
         val loadedActiveChoices = if (pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
         } else emptyList()
-        val markedCrushes = if ((tick.needsChoices || tick.hasRoster) && playerCrushDao != null) {
+        val markedCrushes = if (tick.hasRoster && playerCrushDao != null) {
             playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
         } else emptySet()
         val existingSpecialRows = if (tick.hasRoster && specialRelationDao != null) {
@@ -567,9 +570,9 @@ class EventIngestionService(
             existing
         }
 
-        // Remove any stale player crush marks once a hero has a blood or active special relation with the player.
-        // TODO(post-#27): Once pre-v1.3 saves are retired, the sweep over legacy marks can be simplified to
-        // event-time clearing when a bond is formed (keep SocialOverviewService.setCrush guard permanently).
+        // F6/R3: Reconcile player crush marks on roster ticks using the shared PlayerCrushPolicy
+        // (special roles + ProposalEligibility kinship) BEFORE monthly choice/rival evaluation.
+        // DELETE confirmed-BLOCKED marks and audit; retain DEFERRED marks without applying them to choices.
         val effectiveCrushes = if (tick.hasRoster && playerCrushDao != null && markedCrushes.isNotEmpty()) {
             val playerSpecialPartners = buildSet {
                 for (rel in workingExisting.values) {
@@ -589,23 +592,37 @@ class EventIngestionService(
                     }
                 }
             }
-            val cleared = markedCrushes.filter { it in playerSpecialPartners }
-            if (cleared.isNotEmpty()) {
-                for (crushId in cleared) {
+            val blocked = mutableListOf<HeroId>()
+            val allowed = linkedSetOf<HeroId>()
+            for (crushId in markedCrushes) {
+                val verdict = PlayerCrushPolicy.evaluate(
+                    playerHeroId = playerHeroId,
+                    targetHeroId = crushId,
+                    hasBlockingSpecialRole = crushId in playerSpecialPartners,
+                    preparedFamily = familyEvidence,
+                    familyEvidenceAvailable = true,
+                )
+                when (verdict) {
+                    PlayerCrushEligibility.ALLOWED -> allowed += crushId
+                    PlayerCrushEligibility.BLOCKED -> blocked += crushId
+                    PlayerCrushEligibility.DEFERRED -> Unit // Retain record, exclude from choices.
+                }
+            }
+            if (blocked.isNotEmpty()) {
+                val sortedBlocked = blocked.sortedBy { it.value }
+                for (crushId in sortedBlocked) {
                     playerCrushDao.delete(key, crushId.value)
                 }
                 audits.add(
                     DiagLog.line(
                         "player_crush_reconcile",
                         "gameDay" to gameDay,
-                        "clearedCount" to cleared.size,
-                        "clearedHeroIds" to cleared.joinToString(",") { it.value },
+                        "clearedCount" to sortedBlocked.size,
+                        "clearedHeroIds" to sortedBlocked.joinToString(",") { it.value },
                     ),
                 )
-                markedCrushes - cleared.toSet()
-            } else {
-                markedCrushes
             }
+            allowed
         } else {
             markedCrushes
         }

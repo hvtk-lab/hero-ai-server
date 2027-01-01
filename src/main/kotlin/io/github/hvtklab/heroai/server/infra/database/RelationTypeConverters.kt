@@ -1,6 +1,7 @@
 package io.github.hvtklab.heroai.server.infra.database
 
 import androidx.room3.ColumnTypeConverter
+import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyCoverageStatus
@@ -100,4 +101,10 @@ internal class RelationTypeConverters {
 
     @ColumnTypeConverter
     fun toOrganizationEdgeRole(raw: String): OrganizationEdgeRole = OrganizationEdgeRole.valueOf(raw)
+
+    @ColumnTypeConverter
+    fun fromLookupPartnerStatus(value: LookupPartnerStatus): String = value.name
+
+    @ColumnTypeConverter
+    fun toLookupPartnerStatus(raw: String): LookupPartnerStatus = LookupPartnerStatus.valueOf(raw)
 }

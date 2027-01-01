@@ -76,7 +76,7 @@ class MajorEventsAndDecisionFlowTest {
 
             val playerId = HeroId("hero_liubei")
             val sync = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Liu Bei", 161),
                     currentDate = GameDate(190, 1, 1),
                     playerHero = HeroRef(playerId, "Liu Bei"),
@@ -157,7 +157,7 @@ class MajorEventsAndDecisionFlowTest {
 
             // Rewind before the seeding day: historicalSeeded resets so next tick re-seeds native relations
             sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = CampaignRef(playerId, ScenarioId("s190"), "Liu Bei", 161),
                     currentDate = GameDate(190, 1, 10),
                     playerHero = HeroRef(playerId, "Liu Bei"),

@@ -592,7 +592,7 @@ class OrganizationEvidenceTest {
             scenario: String = "main",
             playerHeroId: HeroId = HeroId("player"),
         ) = session.syncSession(
-            BridgeSyncSessionRequest(
+            BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                 campaign = CampaignRef(playerHeroId, ScenarioId(scenario), "P", 170),
                 currentDate = day,
                 playerHero = HeroRef(playerHeroId, "P"),

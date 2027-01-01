@@ -105,7 +105,7 @@ class EventToCommandFlowTest {
                 birthYear = 155,
             )
             val sync1 = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = campaignRef,
                     currentDate = GameDate(190, 5, 1),
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -157,7 +157,7 @@ class EventToCommandFlowTest {
 
             // Advance to future date and ingest another battle without acking yet
             sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = campaignRef,
                     currentDate = GameDate(190, 8, 10),
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -179,7 +179,7 @@ class EventToCommandFlowTest {
 
             // Rewind before month 8 -> Chibi memory, social pair, and pending commands are soft-reverted
             val rewind = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = campaignRef,
                     currentDate = GameDate(190, 6, 1),
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -258,7 +258,7 @@ class EventToCommandFlowTest {
         assertTrue(pending.size > 1)
         assertEquals(1, db.pendingCommandDao().markAcked(key, listOf(pending.first().commandId), destination))
         sessions.syncSession(
-            BridgeSyncSessionRequest(
+            BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                 campaign = campaign,
                 currentDate = GameDate(190, 6, 11),
                 playerHero = HeroRef(campaign.playerId, "Cao Cao"),
@@ -319,7 +319,7 @@ class EventToCommandFlowTest {
             )
             val startDate = GameDate(190, 6, 1)
             val sync = sessionService.syncSession(
-                BridgeSyncSessionRequest(
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                     campaign = campaignRef,
                     currentDate = startDate,
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
@@ -397,7 +397,7 @@ class EventToCommandFlowTest {
 
             val campA = CampaignRef(player, ScenarioId("S10102"), "Player", 160, branchId = "A")
             val campB = CampaignRef(player, ScenarioId("S10102"), "Player", 160, branchId = "B")
-            val keyA = sessionService.syncSession(BridgeSyncSessionRequest(campaign = campA, currentDate = day100, playerHero = HeroRef(player, "Player"), sessionEpoch = 1)).campaignKey
+            val keyA = sessionService.syncSession(BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = campA, currentDate = day100, playerHero = HeroRef(player, "Player"), sessionEpoch = 1)).campaignKey
 
             // Seed high mutual points for partner proposal and an existing marriage that must survive every step.
             val partnerPair = HeroPair.of(player, partner)
@@ -548,12 +548,12 @@ class EventToCommandFlowTest {
             )
 
             // Switch to campB (same hero IDs) -> completely isolated and untouched.
-            val keyB = sessionService.syncSession(BridgeSyncSessionRequest(campaign = campB, currentDate = day100, playerHero = HeroRef(player, "Player"), sessionEpoch = 2)).campaignKey
+            val keyB = sessionService.syncSession(BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = campB, currentDate = day100, playerHero = HeroRef(player, "Player"), sessionEpoch = 2)).campaignKey
             assertTrue(db.pendingChoiceDao().findActiveUnresolved(keyB.value).isEmpty())
             assertTrue(db.familyEvidenceDao().findActiveEdgesByCampaign(keyB.value).isEmpty())
 
             // Rewind campA back to day100 -> original open choice and pending command return together; marriage survives.
-            sessionService.syncSession(BridgeSyncSessionRequest(campaign = campA, currentDate = day100, playerHero = HeroRef(player, "Player"), sessionEpoch = 3))
+            sessionService.syncSession(BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = campA, currentDate = day100, playerHero = HeroRef(player, "Player"), sessionEpoch = 3))
             assertEquals(listOf(originalCmdId), db.pendingChoiceDao().findActiveUnresolved(keyA.value).map { it.commandId })
             assertEquals(1, db.pendingCommandDao().findUnacked(keyA.value).count { it.commandId == originalCmdId })
             assertTrue(db.familyEvidenceDao().findEdgesAt(keyA.value, day100.gameDay).none { it.observedDay > day100.gameDay })
@@ -604,7 +604,7 @@ class EventToCommandFlowTest {
                 val day2 = GameDate(195, 6, 2)
                 val camp = CampaignRef(player, ScenarioId("S10102"), "Player", 160)
                 val key = session.syncSession(
-                    BridgeSyncSessionRequest(campaign = camp, currentDate = day1, playerHero = HeroRef(player, "Player"), sessionEpoch = 1),
+                    BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = camp, currentDate = day1, playerHero = HeroRef(player, "Player"), sessionEpoch = 1),
                 ).campaignKey
 
                 val playerNpc = HeroPair.of(player, npc)
@@ -720,7 +720,7 @@ class EventToCommandFlowTest {
             val day2 = GameDate(195, 6, 2)
             val day3 = GameDate(195, 6, 3)
             val camp = CampaignRef(player, ScenarioId("S10102"), "Player", 160)
-            val key = session.syncSession(BridgeSyncSessionRequest(campaign = camp, currentDate = day1, playerHero = HeroRef(player, "Player"), sessionEpoch = 1)).campaignKey
+            val key = session.syncSession(BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = camp, currentDate = day1, playerHero = HeroRef(player, "Player"), sessionEpoch = 1)).campaignKey
 
             // Shared confirmed father with NO direct sibling label; concurrent SWORN_BOND in mutableBonds.
             val swornRoster = listOf(
@@ -795,14 +795,14 @@ class EventToCommandFlowTest {
                     session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
                     specialRelationDao = db.specialRelationDao(), familyEvidenceDao = db.familyEvidenceDao(),
                 )
-                val fromA = overview.journal(key.value, 1L, sibA).relationships.single()
-                val fromB = overview.journal(key.value, 1L, sibB).relationships.single()
-                assertEquals(SpecialRelationType.SISTER, fromA.specialRole)
-                assertEquals(SpecialRelationType.BROTHER, fromB.specialRole)
-                assertEquals(RelationStage.SAME_BLOOD, fromA.relationStage)
-                assertEquals(RelationStage.SAME_BLOOD, fromB.relationStage)
+                val fromA = overview.journal(key.value, 1L, sibA).lookup!!.rows.single()
+                val fromB = overview.journal(key.value, 1L, sibB).lookup!!.rows.single()
+                assertEquals(io.github.hvtklab.heroai.contract.social.lookup.LookupFactCode.SISTER, fromA.facts.single().code)
+                assertEquals(io.github.hvtklab.heroai.contract.social.lookup.LookupFactCode.BROTHER, fromB.facts.single().code)
+                assertEquals(RelationStage.SAME_BLOOD, fromA.score!!.relationStage)
+                assertEquals(RelationStage.SAME_BLOOD, fromB.score!!.relationStage)
                 if (outcome == BondRepairStatus.APPLIED) {
-                    session.syncSession(BridgeSyncSessionRequest(
+                    session.syncSession(BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                         campaign = camp, currentDate = day1, playerHero = HeroRef(player, "Player"), sessionEpoch = 2,
                     ))
                     assertTrue(oathRows().all { it.status == SpecialRelationStatus.ACTIVE && it.endReason == null })

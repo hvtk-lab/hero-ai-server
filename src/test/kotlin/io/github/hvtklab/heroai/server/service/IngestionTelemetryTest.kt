@@ -97,14 +97,14 @@ class IngestionTelemetryTest {
             // Fast sync (total 499ms < 500ms) -> 0 logs
             syncTimestampsNs.addAll(listOf(0L, 100_000_000L, 499_000_000L, 499_000_000L))
             val sync1 = sessionService.syncSession(
-                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 3, 20), playerHero = player),
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = campaign, currentDate = GameDate(190, 3, 20), playerHero = player),
             )
             assertTrue(syncLogs.isEmpty())
 
             // Slow rewind sync (rewind=350ms, upsert=160ms, total=530ms >= 500ms) -> 1 log
             syncTimestampsNs.addAll(listOf(0L, 10_000_000L, 360_000_000L, 365_000_000L, 525_000_000L, 530_000_000L))
             sessionService.syncSession(
-                BridgeSyncSessionRequest(campaign = campaign, currentDate = GameDate(190, 3, 15), playerHero = player),
+                BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = campaign, currentDate = GameDate(190, 3, 15), playerHero = player),
             )
             assertEquals(1, syncLogs.size)
             assertTrue(syncLogs.single().contains("rewind=true"))

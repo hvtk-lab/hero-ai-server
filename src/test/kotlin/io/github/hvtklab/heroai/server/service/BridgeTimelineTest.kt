@@ -212,10 +212,10 @@ class BridgeTimelineTest {
                 assertEquals(battle.description, localizedBattle.fallbackText)
                 val journal = services.overview.journal(key.value, 100, partner)
                 assertEquals(null, overview.relationships.single().specialRole)
-                assertTrue(journal.relationships.isEmpty())
+                assertTrue(journal.lookup!!.rows.isEmpty())
                 assertEquals(overview.recentEvents, journal.recentEvents)
                 val unrelated = services.overview.journal(key.value, 100, HeroId("unrelated"))
-                assertTrue(unrelated.relationships.isEmpty())
+                assertTrue(unrelated.lookup!!.rows.isEmpty())
                 assertTrue(unrelated.recentEvents.isEmpty())
 
                 val outsideCircle = MemoryEntity(
@@ -248,7 +248,7 @@ class BridgeTimelineTest {
                 assertTrue(services.overview.overview().relationships.isEmpty())
                 assertTrue(services.overview.overview().recentEvents.isEmpty())
                 val rewoundJournal = services.overview.journal(key.value, 102, partner)
-                assertTrue(rewoundJournal.relationships.isEmpty())
+                assertTrue(rewoundJournal.lookup!!.rows.isEmpty())
                 assertTrue(rewoundJournal.recentEvents.isEmpty())
                 assertTrue(services.overview.journal(key.value, 102, null, listOf(hero.value, partner.value)).recentEvents.isEmpty())
             }
@@ -637,7 +637,7 @@ class BridgeTimelineTest {
                 val date = GameDate(200, 3, 1)
                 val camp = CampaignRef(HeroId("WJ10001"), ScenarioId("S10102"), "Cao Cao", 155)
                 val key = session.syncSession(
-                    BridgeSyncSessionRequest(campaign = camp, currentDate = date, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"), sessionEpoch = 1),
+                    BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, campaign = camp, currentDate = date, playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"), sessionEpoch = 1),
                 ).campaignKey
                 val profile = CaoTestData.verifiedCaoProfile()
                 // Only live Show heroes enter the playable roster (WJ10816 Cao De & WJ10819 Cao Song are deceased).
@@ -791,7 +791,7 @@ class BridgeTimelineTest {
                     )
                     val date = GameDate(200, 3, 1)
                     val key = session.syncSession(
-                        BridgeSyncSessionRequest(
+                        BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                             campaign = CampaignRef(HeroId(playerId), ScenarioId("S10102"), "Player", 160),
                             currentDate = date,
                             playerHero = HeroRef(HeroId(playerId), "Player"),
@@ -874,7 +874,7 @@ class BridgeTimelineTest {
                 )
                 val date = GameDate(200, 3, 1)
                 val key = session.syncSession(
-                    BridgeSyncSessionRequest(
+                    BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
                         campaign = CampaignRef(HeroId("WJ10001"), ScenarioId("S10102"), "Cao Cao", 155),
                         currentDate = date,
                         playerHero = HeroRef(HeroId("WJ10001"), "Cao Cao"),
@@ -975,7 +975,7 @@ class BridgeTimelineTest {
         }
     }
 
-    private fun sync(epoch: Long, date: GameDate, scenario: String = "first") = BridgeSyncSessionRequest(
+    private fun sync(epoch: Long, date: GameDate, scenario: String = "first") = BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 
         campaign = CampaignRef(hero, ScenarioId(scenario), "Player", 157),
         currentDate = date,
         playerHero = HeroRef(hero, "Player"),

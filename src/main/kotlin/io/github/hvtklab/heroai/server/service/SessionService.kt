@@ -1,6 +1,7 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
+import io.github.hvtklab.heroai.contract.session.ContractProtocol
 import io.github.hvtklab.heroai.contract.session.ServerSyncSessionResponse
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
@@ -12,6 +13,7 @@ import io.github.hvtklab.heroai.server.domain.campaign.CampaignKeyHasher
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
+import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
@@ -52,6 +54,7 @@ class SessionService(
     private val nativeOutgoingBaselineDao: NativeOutgoingBaselineDao? = null,
     private val familyEvidenceDao: FamilyEvidenceDao? = null,
     private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
+    private val heroDirectoryDao: HeroDirectoryDao? = null,
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowSyncThresholdMs: Long = SLOW_SYNC_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
@@ -59,7 +62,7 @@ class SessionService(
     private val onCampaignReset: (String) -> Unit = {},
 ) {
     internal companion object {
-        const val PROTOCOL_VERSION = 1
+        const val PROTOCOL_VERSION = ContractProtocol.VERSION
         const val SLOW_SYNC_THRESHOLD_MS = 500L
         val BUILD_VERSION = SessionService::class.java.`package`.implementationVersion ?: "dev"
         private val logger = LoggerFactory.getLogger(SessionService::class.java)
@@ -164,6 +167,7 @@ class SessionService(
                 specialRelationDao?.reopenEndedAfter(key.value, incomingDay)
                 familyEvidenceDao?.markRevertedAfter(key.value, incomingDay)
                 organizationEvidenceDao?.markRevertedAfter(key.value, incomingDay)
+                heroDirectoryDao?.markRevertedAfter(key.value, incomingDay)
                 nativeOutgoingBaselineDao?.markRevertedAfter(key.value, incomingDay)
                 rewindMs = nanosToMs(nanoTime() - rewindStartNs)
             }
