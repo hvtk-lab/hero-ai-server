@@ -40,6 +40,7 @@ class PlayerDecisionProcessor(
         liveHeroIds: Set<HeroId>? = null,
         familyEvidence: PreparedFamilyEvidence? = null,
         directBloodRelative: Boolean = false,
+        audit: (String) -> Unit = log::info,
     ): PlayerDecisionResult = when (context) {
         is PendingChoiceContext.Proposal -> {
             if (choiceIndex !in 0..1) {
@@ -55,6 +56,7 @@ class PlayerDecisionProcessor(
                     liveHeroIds = liveHeroIds,
                     familyEvidence = familyEvidence,
                     directBloodRelative = directBloodRelative,
+                    audit = audit,
                 )
             }
         }
@@ -72,6 +74,7 @@ class PlayerDecisionProcessor(
                     monthIndex = monthIndex,
                     familyEvidence = familyEvidence,
                     directBloodRelative = directBloodRelative,
+                    audit = audit,
                 )
             }
         }

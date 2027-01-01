@@ -40,6 +40,7 @@ internal class ProposalDecisionHandler(
         liveHeroIds: Set<HeroId>? = null,
         familyEvidence: PreparedFamilyEvidence? = null,
         directBloodRelative: Boolean = false,
+        audit: (String) -> Unit = log::info,
     ): PlayerDecisionResult {
         val pair = HeroPair.of(playerHeroId, context.npcId)
         val existing = relationships[pair] ?: Relationship(pair = pair)
@@ -96,7 +97,7 @@ internal class ProposalDecisionHandler(
                     context.cityId?.let { journalDetail("CITY", it.value) },
                 ),
             )
-            log.info(
+            audit(
                 DiagLog.line(
                     "proposal_decision",
                     "commandId" to context.commandId.value,
@@ -199,7 +200,7 @@ internal class ProposalDecisionHandler(
             ),
         )
 
-        log.info(
+        audit(
             DiagLog.line(
                 "proposal_decision",
                 "commandId" to context.commandId.value,

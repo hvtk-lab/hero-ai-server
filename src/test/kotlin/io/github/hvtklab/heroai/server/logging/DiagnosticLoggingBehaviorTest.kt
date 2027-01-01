@@ -39,6 +39,7 @@ import io.github.hvtklab.heroai.server.service.BridgeSessionConflict
 import io.github.hvtklab.heroai.server.service.CommandQueueService
 import io.github.hvtklab.heroai.server.service.EventIngestionResult
 import io.github.hvtklab.heroai.server.service.GameEventProcessor
+import io.github.hvtklab.heroai.server.service.NativeSocialDiagnostics
 import io.github.hvtklab.heroai.server.service.SessionService
 import java.io.File
 import java.lang.reflect.Proxy
@@ -54,7 +55,7 @@ import org.slf4j.Logger
 class DiagnosticLoggingBehaviorTest {
     private data class LogRecord(val level: String, val message: String)
 
-    private fun recordingLogger(): Pair<Logger, MutableList<LogRecord>> {
+    private fun recordingLogger(debugEnabled: Boolean = true): Pair<Logger, MutableList<LogRecord>> {
         val records = mutableListOf<LogRecord>()
         val logger = Proxy.newProxyInstance(
             Logger::class.java.classLoader,
@@ -62,7 +63,8 @@ class DiagnosticLoggingBehaviorTest {
         ) { _, method, args ->
             when (method.name) {
                 "getName" -> "HVTK-Test"
-                "isTraceEnabled", "isDebugEnabled", "isInfoEnabled", "isWarnEnabled", "isErrorEnabled" -> true
+                "isDebugEnabled" -> debugEnabled
+                "isTraceEnabled", "isInfoEnabled", "isWarnEnabled", "isErrorEnabled" -> true
                 "trace", "debug", "info", "warn", "error" -> {
                     val msg = args?.firstOrNull { it is String } as? String
                     if (msg != null) records += LogRecord(method.name.uppercase(), msg)
@@ -72,6 +74,26 @@ class DiagnosticLoggingBehaviorTest {
             }
         } as Logger
         return logger to records
+    }
+
+    @Test
+    fun nativeObservationAndShadowDiagnosticsOnlyRunAtDebug() {
+        val player = HeroId("player")
+        val officer = HeroSnapshot(
+            HeroId("officer"), "Officer", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot()),
+        )
+        val event = DayTickEvent(GameDate(190, 3, 1), listOf(officer))
+        for (debugEnabled in listOf(false, true)) {
+            val (logger, records) = recordingLogger(debugEnabled)
+            NativeSocialDiagnostics.observe(event, player, logger)
+            NativeSocialDiagnostics.compare(event, player, emptyMap(), false, logger)
+            if (debugEnabled) {
+                assertTrue(records.any { it.level == "DEBUG" && it.message.startsWith("native_social_observations ") })
+                assertTrue(records.any { it.level == "DEBUG" && it.message.startsWith("native_social_diagnostics ") })
+            } else {
+                assertTrue(records.isEmpty())
+            }
+        }
     }
 
     @Test
@@ -236,15 +258,16 @@ class DiagnosticLoggingBehaviorTest {
         )
 
         val infoLines = records.filter { it.level == "INFO" }.map { it.message }
+        val debugLines = records.filter { it.level == "DEBUG" }.map { it.message }
         assertTrue(infoLines.none { "noise_" in it }, "Non-candidate pairs must not emit INFO logs")
         assertTrue(infoLines.all { '\n' !in it && '\r' !in it })
 
-        assertTrue(infoLines.any { it.startsWith("milestone_blocked ") && "reason=cooldown" in it && "cooldownUntilMonthIndex=${monthIndex + 2}" in it })
-        assertTrue(infoLines.any { it.startsWith("milestone_blocked ") && "reason=low_compat" in it && "effPts=1100" in it && "totalCompat=" in it })
-        assertTrue(infoLines.any { it.startsWith("milestone_blocked ") && "reason=underage" in it })
-        assertTrue(infoLines.any { it.startsWith("milestone_blocked ") && "reason=max_sworn" in it })
-        assertTrue(infoLines.any { it.startsWith("milestone_blocked ") && "reason=rival_already_pending" in it })
-        assertTrue(infoLines.any {
+        assertTrue(debugLines.any { it.startsWith("milestone_blocked ") && "reason=cooldown" in it && "cooldownUntilMonthIndex=${monthIndex + 2}" in it })
+        assertTrue(debugLines.any { it.startsWith("milestone_blocked ") && "reason=low_compat" in it && "effPts=1100" in it && "totalCompat=" in it })
+        assertTrue(debugLines.any { it.startsWith("milestone_blocked ") && "reason=underage" in it })
+        assertTrue(debugLines.any { it.startsWith("milestone_blocked ") && "reason=max_sworn" in it })
+        assertTrue(debugLines.any { it.startsWith("milestone_blocked ") && "reason=rival_already_pending" in it })
+        assertTrue(debugLines.any {
             it.startsWith("milestone_missed ") &&
                 "effPts=1200" in it && "totalCompat=" in it && "chance=" in it && "roll=" in it &&
                 "cooldownUntilMonthIndex=${monthIndex + 3}" in it && "involvesPlayer=false" in it

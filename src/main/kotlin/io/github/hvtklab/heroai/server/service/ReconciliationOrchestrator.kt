@@ -10,6 +10,7 @@ import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.server.domain.social.SocialDayTickCoordinator
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaVerificationFailure
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
@@ -64,6 +65,15 @@ internal class ReconciliationOrchestrator(
         effectiveProfile: NativeScenarioProfileSnapshot?,
         audits: MutableList<String>,
     ): Result {
+        val stageTimes = if (log.isDebugEnabled) linkedMapOf<String, Long>() else null
+        var stageStart = if (stageTimes != null) System.nanoTime() else 0L
+        fun markStage(stage: String) {
+            if (stageTimes != null) {
+                val now = System.nanoTime()
+                stageTimes[stage] = (now - stageStart) / 1_000_000
+                stageStart = now
+            }
+        }
         val key = campaign.campaignKey
         val gameDay = rawEvent.date.gameDay
         familyEvidenceDao?.recordFamilyEvidence(key, rawEvent)
@@ -71,27 +81,50 @@ internal class ReconciliationOrchestrator(
         bondEvidenceDao?.recordBondEvidence(key, rawEvent)
         heroDirectoryDao?.let { HeroDirectoryRecorder.record(it, key, rawEvent) }
 
+        markStage("recordObservations")
         val state = loader.dayTick(campaign, playerHeroId, tick, gameDay, effectiveProfile)
         val afterLoadNs = nanoTime()
         val loadedRelationshipCount = state.relationships.size
-        if (log.isDebugEnabled && (state.includesNpcPairs || tick.hasRoster)) {
-            rawEvent.reconcileNativeSocialShadow(
-                playerId = playerHeroId,
-                existing = state.relationships,
-                includesNpcPairs = state.includesNpcPairs,
-                report = { log.debug(it) },
-            )
+        markStage("loadWorld")
+        val verificationFailure = state.family?.verification?.failure
+        if (effectiveProfile != null && verificationFailure != null &&
+            verificationFailure != VanillaVerificationFailure.UNSUPPORTED_SCENARIO &&
+            verificationFailure != VanillaVerificationFailure.NO_CURATED_PACKS
+        ) {
+            log.warn(DiagLog.line(
+                "scenario_proof_rejected",
+                "campaignKey" to key, "gameDay" to gameDay, "reason" to verificationFailure.name,
+            ))
         }
-
+        if (state.includesNpcPairs || tick.hasRoster) {
+            NativeSocialDiagnostics.compare(rawEvent, playerHeroId, state.relationships, state.includesNpcPairs, log)
+        }
+        markStage("nativeDiagnostics")
 
         val stages = TickStages(key, gameDay, playerHeroId, tick, rawEvent, state, audits)
         stages.reconcileBonds()
+        markStage("reconcileBonds")
         stages.reconcileNativeOutgoing()
+        markStage("reconcileNativeOutgoing")
         stages.reconcileCrush()
+        markStage("reconcileCrush")
         stages.seedHistory()
+        markStage("seedHistory")
         val queuedCommands = stages.repairKinship()
+        markStage("repairKinship")
         stages.applyFriendshipCap()
+        markStage("applyFriendshipCap")
         stages.withdrawChoices()
+        markStage("withdrawChoices")
+        if (stageTimes != null) {
+            log.debug(DiagLog.line(
+                "reconciliation_stages",
+                "campaignKey" to key, "gameDay" to gameDay,
+                "stageMs" to stageTimes.entries.joinToString(",") { "${it.key}:${it.value}" },
+                "graphPreparations" to (state.family?.graphPreparationCount ?: 0),
+                "pairVerdicts" to (state.family?.resolvedPairCount ?: 0),
+            ))
+        }
         return Result(state, queuedCommands, afterLoadNs, loadedRelationshipCount)
     }
 
@@ -284,7 +317,13 @@ internal class ReconciliationOrchestrator(
                         cmd.pair.takeIf { next?.bond == prior.bond && next.episodeIds == prior.episodeIds }
                     }.toSet()
                 for ((pair, repair) in kinshipDiff.repairs) {
-                    if (pair !in nativePairs) repair.finish(key, pair, gameDay, socialBondDao, relationshipDao)
+                    if (pair !in nativePairs && repair.finish(key, pair, gameDay, socialBondDao, relationshipDao)) {
+                        audits += DiagLog.line(
+                            "kinship_repair_committed", "gameDay" to gameDay,
+                            "pair" to "${pair.heroA.value}:${pair.heroB.value}",
+                            "bond" to repair.bond.name, "reason" to "confirmed_kinship",
+                        )
+                    }
                 }
                 val local = kinshipDiff.updatedRelationships.filter { it.pair !in nativePairs }
                 val captureId = rawEvent.repairSnapshotId
@@ -294,7 +333,14 @@ internal class ReconciliationOrchestrator(
                 val queued = enqueueRepairs(key, gameDay, authorized, kinshipDiff.repairs)
                 state.pendingRepairs.addAll(authorized.map { it.pair })
                 state.pendingBondPairs.addAll(state.pendingRepairs)
-                audits.addAll(kinshipDiff.auditLines)
+                if (log.isDebugEnabled) kinshipDiff.auditLines.forEach { log.debug(it) }
+                for (command in authorized) {
+                    audits += DiagLog.line(
+                        "kinship_repair_queued", "gameDay" to gameDay, "commandId" to command.commandId.value,
+                        "pair" to "${command.pair.heroA.value}:${command.pair.heroB.value}",
+                        "bond" to command.relation.name, "reason" to "confirmed_kinship",
+                    )
+                }
                 state.relationships = state.relationships + local.associateBy { it.pair }
                 queued
             } else {
@@ -334,6 +380,7 @@ internal class ReconciliationOrchestrator(
                                 "proposal_withdrawn",
                                 "route" to "day_tick",
                                 "commandId" to choice.commandId.value,
+                                "pair" to listOf(a.value, b.value).sorted().joinToString(":"),
                                 "kind" to action.name,
                                 "decision" to check.decision.name,
                                 "reason" to check.reason,

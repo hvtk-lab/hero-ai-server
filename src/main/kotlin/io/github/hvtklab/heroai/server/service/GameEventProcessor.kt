@@ -154,7 +154,7 @@ class GameEventProcessor(
         val result = transactionRunner.inTransaction(afterCommit = {
             batchProofs.lastOrNull()?.let(scenarioProofs::publish)
             for (summary in audits) {
-                log.info("{} sessionEpoch={} batchSequence={}", summary, request.sessionEpoch, request.batchSequence)
+                log.info("$summary sessionEpoch=${request.sessionEpoch} batchSequence=${request.batchSequence}")
             }
         }) {
             val session = request.sessionEpoch?.let {
@@ -236,8 +236,8 @@ class GameEventProcessor(
                         batchProofs += ScenarioProofStore.Observation(
                             campaign.campaignKey, request.sessionEpoch, event.date.gameDay, effectiveProfile,
                         )
-                        val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
-                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, effectiveProfile, audits)
+                        NativeSocialDiagnostics.observe(event, playerHeroId, log)
+                        val outcome = handleDayTick(campaign, playerHeroId, event, effectiveProfile, audits)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -380,7 +380,6 @@ class GameEventProcessor(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: DayTickEvent,
-        rawEvent: DayTickEvent,
         effectiveProfile: NativeScenarioProfileSnapshot?,
         audits: MutableList<String>,
     ): DayTickOutcome {
@@ -389,7 +388,7 @@ class GameEventProcessor(
         val clock = SocialClock(campaign.lastSocialGameDay, campaign.lastDecayMonthIndex, campaign.historicalSeeded)
         val tick = socialDays.plan(event, clock, socialSettingsStore?.current())
         val key = campaign.campaignKey
-        val reconciliation = reconciliationOrchestrator.reconcile(campaign, playerHeroId, tick, rawEvent, effectiveProfile, audits)
+        val reconciliation = reconciliationOrchestrator.reconcile(campaign, playerHeroId, tick, event, effectiveProfile, audits)
         val state = reconciliation.state
         val diff = tick.process(
             player = playerHeroId,
@@ -402,6 +401,7 @@ class GameEventProcessor(
             familyEvidence = state.family,
             alreadySeeded = true,
             pendingRepairs = state.pendingRepairs + state.unverifiedPairs,
+            audit = { audits += it },
         )
         val afterEvalNs = nanoTime()
         val queued = reconciliation.queuedCommands + persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
@@ -668,6 +668,7 @@ class GameEventProcessor(
             liveHeroIds = liveHeroIds,
             familyEvidence = world.family,
             directBloodRelative = false,
+            audit = { audits += it },
         )
         if (!result.resolved) {
             log.warn(

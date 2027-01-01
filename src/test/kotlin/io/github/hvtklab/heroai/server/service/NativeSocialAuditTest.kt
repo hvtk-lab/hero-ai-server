@@ -36,7 +36,7 @@ class NativeSocialAuditTest {
             val observed = NativeSocialSnapshot(playerRelationship = pair, outgoingLevels = emptyMap())
             val input = tick.copy(heroes = listOf(tick.heroes.first(), tick.heroes.last().copy(nativeSocial = observed)))
             val lines = mutableListOf<String>()
-            assertSame(input, input.auditNativeSocial(player) { lines.add(it) })
+            assertSame(input, input.reportNativeSocialObservations(player) { lines.add(it) })
             val fields = lines.single().split(' ')
             assertTrue("playerSwornStages=[${stage.name}:1]" in fields)
             assertTrue("unknownPlayerLevelCodes=[$code:1]" in fields)
@@ -53,7 +53,7 @@ class NativeSocialAuditTest {
         val npcRow = tick.heroes.last().copy(nativeSocial = NativeSocialSnapshot(outgoingLevels = outgoing))
         val input = tick.copy(heroes = listOf(tick.heroes.first(), npcRow))
         val lines = mutableListOf<String>()
-        assertSame(input, input.auditNativeSocial(player) { lines.add(it) })
+        assertSame(input, input.reportNativeSocialObservations(player) { lines.add(it) })
         val fields = lines.single().split(' ')
         val expected = levels.map { it.name }.sorted().joinToString(",") { "$it:1" }
         assertTrue("negativeOutgoingLevels=[$expected]" in fields)
@@ -63,7 +63,7 @@ class NativeSocialAuditTest {
 
     @Test
     fun legacyTicksPassThroughWithoutAudit() {
-        assertSame(tick, tick.auditNativeSocial(player) { error(it) })
+        assertSame(tick, tick.reportNativeSocialObservations(player) { error(it) })
     }
 
     @Test
@@ -87,7 +87,7 @@ class NativeSocialAuditTest {
             referencedHeroNames = mapOf(outside to "Private name"),
         )
         val lines = mutableListOf<String>()
-        assertSame(input, input.auditNativeSocial(player) { lines.add(it) })
+        assertSame(input, input.reportNativeSocialObservations(player) { lines.add(it) })
         val line = lines.single()
         assertFalse("Private" in line)
         for (field in listOf(

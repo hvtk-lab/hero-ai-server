@@ -6,7 +6,7 @@ import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.server.logging.DiagLog
 
 /** Logs structured telemetry for nativeSocial observations without stripping them. */
-internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -> Unit): DayTickEvent {
+internal fun DayTickEvent.reportNativeSocialObservations(playerId: HeroId, report: (String) -> Unit): DayTickEvent {
     if (referencedHeroNames == null && heroes.none { it.nativeSocial != null }) return this
 
     val byId = heroes.associateBy { it.heroId }
@@ -60,7 +60,7 @@ internal fun DayTickEvent.auditNativeSocial(playerId: HeroId, report: (String) -
     }
     report(
         DiagLog.line(
-            "native_social_audit",
+            "native_social_observations",
             "gameDay" to date.gameDay,
             "heroes" to heroes.size,
             "npcRows" to heroes.count { it.heroId != playerId },

@@ -172,7 +172,7 @@ internal class SwornBrotherhoodHandler(
                 cooldownUntilMonthIndex = nextCooldown,
             )
             modifiedPairs += relationship.pair
-            log.info(
+            audit(
                 DiagLog.line(
                     "proposal_prompt_queued",
                     "commandId" to cmdId.value,
@@ -205,7 +205,7 @@ internal class SwornBrotherhoodHandler(
                 cooldownUntilMonthIndex = nextCooldown,
             )
             modifiedPairs += relationship.pair
-            log.info(
+            log.debug(
                 DiagLog.line(
                     "milestone_missed",
                     "milestone" to "SWORN",
@@ -283,7 +283,7 @@ internal class SwornBrotherhoodHandler(
         )
         working[relationship.pair] = updated
         modifiedPairs += relationship.pair
-        log.info(
+        audit(
             DiagLog.line(
                 "milestone_completed",
                 "milestone" to "SWORN",
@@ -311,7 +311,7 @@ internal class SwornBrotherhoodHandler(
         totalCompat: Int,
         vararg extra: Pair<String, Any?>,
     ) {
-        round.log.info(
+        round.log.debug(
             DiagLog.line(
                 "milestone_blocked",
                 "milestone" to "SWORN",

@@ -11,12 +11,35 @@ import io.github.hvtklab.heroai.server.domain.social.model.Relationship
 import io.github.hvtklab.heroai.server.domain.social.seeding.claimsToward
 import io.github.hvtklab.heroai.server.domain.social.seeding.deriveBond
 import io.github.hvtklab.heroai.server.logging.DiagLog
+import org.slf4j.Logger
+
+internal object NativeSocialDiagnostics {
+    fun observe(event: DayTickEvent, playerId: HeroId, log: Logger) {
+        if (event.heroes.firstOrNull { it.heroId == playerId }?.nativeSocial?.playerRelationship != null) {
+            log.warn(DiagLog.line("unexpected_native_observation", "gameDay" to event.date.gameDay, "reason" to "player_self_relationship"))
+        }
+        if (log.isDebugEnabled) event.reportNativeSocialObservations(playerId) { log.debug(it) }
+    }
+
+    fun compare(
+        event: DayTickEvent,
+        playerId: HeroId,
+        relationships: Map<HeroPair, Relationship>,
+        includesNpcPairs: Boolean,
+        log: Logger,
+    ) {
+        if (log.isDebugEnabled) {
+            event.reportNativeSocialDiff(playerId, relationships, includesNpcPairs) { log.debug(it) }
+        }
+    }
+}
+
 
 /**
  * Read-only DEBUG shadow diagnostics comparing [DayTickEvent] native observations
  * against persisted simulation rows without mutating DB state or gameplay (`#81`).
  */
-internal fun DayTickEvent.reconcileNativeSocialShadow(
+internal fun DayTickEvent.reportNativeSocialDiff(
     playerId: HeroId,
     existing: Map<HeroPair, Relationship>,
     includesNpcPairs: Boolean,
@@ -52,7 +75,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
     fun detail(vararg fields: Pair<String, Any?>) {
         if (detailsEmitted >= maxDetails) return
         detailsEmitted++
-        report(DiagLog.line("native_social_shadow_diff", "gameDay" to date.gameDay, *fields))
+        report(DiagLog.line("native_social_diff", "gameDay" to date.gameDay, *fields))
     }
 
     for ((pair, rel) in existing) {
@@ -260,7 +283,7 @@ internal fun DayTickEvent.reconcileNativeSocialShadow(
 
     report(
         DiagLog.line(
-            "native_social_shadow",
+            "native_social_diagnostics",
             "gameDay" to date.gameDay,
             "scope" to if (includesNpcPairs) "all" else "player_only",
             "staleSpouseDead" to staleSpouseDead,

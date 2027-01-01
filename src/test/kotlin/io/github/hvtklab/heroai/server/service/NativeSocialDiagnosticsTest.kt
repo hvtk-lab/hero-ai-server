@@ -20,7 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class NativeSocialShadowReconcilerTest {
+class NativeSocialDiagnosticsTest {
     private val player = HeroId("WJ10028")
     private val wuGuotai = HeroId("WJ10039")
     private val wuYi = HeroId("WJ11001")
@@ -46,7 +46,7 @@ class NativeSocialShadowReconcilerTest {
             HeroPair.of(player, zhouYu) to Relationship(HeroPair.of(player, zhouYu), bond = BondType.SWORN_BOND),
         )
         val lines = mutableListOf<String>()
-        tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = true) { lines.add(it) }
+        tick.reportNativeSocialDiff(player, existing, includesNpcPairs = true) { lines.add(it) }
 
         val summary = lines.last().split(' ')
         assertTrue("scope=all" in summary, lines.joinToString("\n"))
@@ -88,7 +88,7 @@ class NativeSocialShadowReconcilerTest {
             HeroPair.of(sunJianDead, wuYi) to Relationship(HeroPair.of(sunJianDead, wuYi), bond = BondType.SPOUSE),
         )
         val lines = mutableListOf<String>()
-        tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = true) { lines.add(it) }
+        tick.reportNativeSocialDiff(player, existing, includesNpcPairs = true) { lines.add(it) }
 
         val summary = lines.last().split(' ')
         assertTrue("staleSpouseDead=0" in summary, lines.joinToString("\n"))
@@ -156,7 +156,7 @@ class NativeSocialShadowReconcilerTest {
             ),
         )
         val lines = mutableListOf<String>()
-        tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = true) { lines.add(it) }
+        tick.reportNativeSocialDiff(player, existing, includesNpcPairs = true) { lines.add(it) }
 
         val summary = lines.last().split(' ')
         // (wuGuotai, zhouYu) SPOUSE deduplicated once + (player, wuYi) LOVER = 2.
@@ -196,14 +196,14 @@ class NativeSocialShadowReconcilerTest {
             HeroPair.of(npcIds[0], npcIds[1]) to Relationship(HeroPair.of(npcIds[0], npcIds[1]), bond = BondType.SPOUSE),
         )
         val lines = mutableListOf<String>()
-        tick.reconcileNativeSocialShadow(player, existing, includesNpcPairs = false, maxDetails = 5) { lines.add(it) }
+        tick.reportNativeSocialDiff(player, existing, includesNpcPairs = false, maxDetails = 5) { lines.add(it) }
 
         val summary = lines.last().split(' ')
         assertTrue("scope=player_only" in summary)
         assertTrue("staleSpouseAbsent=0" in summary)
         assertTrue("playerMissingInDb=25" in summary)
         assertTrue("detailsEmitted=5" in summary)
-        assertTrue(lines.count { it.startsWith("native_social_shadow_diff ") } == 5)
+        assertTrue(lines.count { it.startsWith("native_social_diff ") } == 5)
     }
 
     @Test
@@ -213,7 +213,7 @@ class NativeSocialShadowReconcilerTest {
             heroes = listOf(HeroSnapshot(player, "Player"), HeroSnapshot(wuGuotai, "Wu Guotai")),
         )
         val lines = mutableListOf<String>()
-        tick.reconcileNativeSocialShadow(player, emptyMap(), includesNpcPairs = true) { lines.add(it) }
+        tick.reportNativeSocialDiff(player, emptyMap(), includesNpcPairs = true) { lines.add(it) }
         assertTrue(lines.isEmpty())
     }
 }
