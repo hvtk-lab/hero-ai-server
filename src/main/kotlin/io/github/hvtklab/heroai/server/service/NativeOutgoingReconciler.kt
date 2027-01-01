@@ -25,6 +25,7 @@ import io.github.hvtklab.heroai.server.logging.DiagLog
 internal data class NativeOutgoingSyncDiff(
     val updatedRelationships: List<Relationship> = emptyList(),
     val updatedBaselines: List<NativeOutgoingBaselineEntity> = emptyList(),
+    val invalidatedBaselines: List<NativeOutgoingBaselineEntity> = emptyList(),
     val memories: List<MajorEventMemory> = emptyList(),
     val legacyNegativeSweeps: Int = 0,
     val legacyPositiveFloors: Int = 0,
@@ -36,7 +37,8 @@ internal data class NativeOutgoingSyncDiff(
     val restoredHostileStances: Int = 0,
 ) {
     val isEmpty: Boolean
-        get() = updatedRelationships.isEmpty() && updatedBaselines.isEmpty() && memories.isEmpty()
+        get() = updatedRelationships.isEmpty() && updatedBaselines.isEmpty() &&
+            invalidatedBaselines.isEmpty() && memories.isEmpty()
 
     fun summaryLine(gameDay: Int): String? {
         if (legacyNegativeSweeps == 0 && legacyPositiveFloors == 0 && revokedGhostBonds == 0 &&
@@ -87,6 +89,7 @@ internal object NativeOutgoingReconciler {
         existingBaselines: List<NativeOutgoingBaselineEntity>,
         protectedBondPairs: Set<HeroPair> = emptySet(),
         endedSwornPairs: Set<HeroPair> = emptySet(),
+        severedSwornPairs: Set<HeroPair> = endedSwornPairs,
     ): NativeOutgoingSyncDiff {
         if (heroes.isEmpty()) return NativeOutgoingSyncDiff()
 
@@ -99,6 +102,10 @@ internal object NativeOutgoingReconciler {
         val working = existingRelationships.toMutableMap()
         val touchedPairs = linkedSetOf<HeroPair>()
         val updatedBaselines = mutableListOf<NativeOutgoingBaselineEntity>()
+        val invalidatedBaselines = mutableListOf<NativeOutgoingBaselineEntity>()
+        val revertedHostileEdges = existingBaselines.asSequence()
+            .filter { it.isReverted && it.lastObservedTier < 0 }
+            .mapTo(hashSetOf()) { HeroId(it.ownerId) to HeroId(it.partnerId) }
         val memories = mutableListOf<MajorEventMemory>()
 
         var legacyNegativeSweeps = 0
@@ -125,6 +132,33 @@ internal object NativeOutgoingReconciler {
             return partnerBonds?.sworn?.contains(owner.heroId) == true ||
                 partnerBonds?.spouse?.contains(owner.heroId) == true ||
                 partnerBonds.observeRomanceToward(owner.heroId).isPresent
+        }
+
+        for (pair in endedSwornPairs) {
+            if (pair in protectedBondPairs || isDeceased(pair.heroA) || isDeceased(pair.heroB)) continue
+            val current = working[pair]
+            if (current?.bond != null) continue
+            if (current != null) {
+                val a = current.aToB
+                val b = current.bToA
+                val released = current.copy(
+                    aToB = if (a.stage.path == RelationPath.SWORN_BROTHERHOOD) a.copy(stage = RelationStage.NONE) else a,
+                    bToA = if (b.stage.path == RelationPath.SWORN_BROTHERHOOD) b.copy(stage = RelationStage.NONE) else b,
+                )
+                if (released != current) {
+                    working[pair] = released
+                    touchedPairs += pair
+                }
+            }
+            for ((owner, partner) in listOf(pair.heroA to pair.heroB, pair.heroB to pair.heroA)) {
+                val level = heroById[owner]?.nativeSocial?.outgoingLevels?.get(partner)?.level
+                val edge = owner to partner
+                val baseline = baselineByEdge[edge] ?: continue
+                if (level == null && baseline.lastObservedTier < 0) {
+                    baselineByEdge.remove(edge)
+                    invalidatedBaselines += baseline
+                }
+            }
         }
 
         for (owner in heroes) {
@@ -180,20 +214,12 @@ internal object NativeOutgoingReconciler {
 
                 if (pair in endedSwornPairs && current.bond == null && tier < 0 && tier == prevBaseline) {
                     // Native bond protection updated the baseline without applying hostility.
-                    // Release the sworn stage and restore the already-observed stance once, at severance.
-                    val released = current.copy(
-                        aToB = current.aToB.let {
-                            if (it.stage.path == RelationPath.SWORN_BROTHERHOOD) it.copy(stage = RelationStage.NONE) else it
-                        },
-                        bToA = current.bToA.let {
-                            if (it.stage.path == RelationPath.SWORN_BROTHERHOOD) it.copy(stage = RelationStage.NONE) else it
-                        },
-                    )
+                    // Restore the already-observed stance once, at severance.
                     val updated = if (!currentStance.isHostile || currentStance.level.tier > tier) {
                         val seeded = NativeSocialRules.seedStanceFromLevel(level, owner, target, null)
                         restoredHostileStances++
-                        applyNegativeStance(released, owner.heroId, seeded, level, otherStance, gameDay)
-                    } else released
+                        applyNegativeStance(current, owner.heroId, seeded, level, otherStance, gameDay)
+                    } else current
                     if (updated != current) {
                         working[pair] = updated
                         touchedPairs += pair
@@ -207,7 +233,9 @@ internal object NativeOutgoingReconciler {
                             // 2.2C / 2.2E: Overwrite stale positive or milder stance on this exact direction.
                             if (!currentStance.isHostile || currentStance.level.tier > tier) {
                                 val next = applyNegativeStance(current, owner.heroId, seeded, level, otherStance, gameDay)
-                                if (isInitialSweep) {
+                                if (edge in revertedHostileEdges && pair in severedSwornPairs) {
+                                    restoredHostileStances++
+                                } else if (isInitialSweep) {
                                     legacyNegativeSweeps++
                                 } else {
                                     liveDrops++
@@ -394,6 +422,7 @@ internal object NativeOutgoingReconciler {
         return NativeOutgoingSyncDiff(
             updatedRelationships = touchedPairs.mapNotNull { working[it] },
             updatedBaselines = updatedBaselines,
+            invalidatedBaselines = invalidatedBaselines,
             memories = memories,
             legacyNegativeSweeps = legacyNegativeSweeps,
             legacyPositiveFloors = legacyPositiveFloors,

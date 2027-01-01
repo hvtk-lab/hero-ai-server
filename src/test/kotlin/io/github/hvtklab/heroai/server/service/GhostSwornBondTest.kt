@@ -18,6 +18,7 @@ import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeRelationLevel
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
@@ -37,7 +38,18 @@ import kotlinx.coroutines.test.runTest
 
 class GhostSwornBondTest {
     @Test
-    fun bilateralAbsenceEndsSwornBondAfterAckDespiteUnchangedBloodFeud() = runTest {
+    fun bilateralAbsenceEndsSwornBondAfterAckDespiteUnchangedBloodFeud() = runTest { verifySeverance(emptySet()) }
+
+    @Test
+    fun severanceWithBothDirectionsUnreadable() = runTest { verifySeverance(setOf(HeroId("a"), HeroId("b"))) }
+
+    @Test
+    fun severanceWithEitherDirectionUnreadable() = runTest {
+        verifySeverance(setOf(HeroId("a")), reverseRoster = true)
+        verifySeverance(setOf(HeroId("b")))
+    }
+
+    private suspend fun verifySeverance(missing: Set<HeroId>, reverseRoster: Boolean = false) {
         val directory = Files.createTempDirectory("ghost-sworn-bond").toFile()
         val db = openHeroAiDatabase(directory.resolve("memory.db").absolutePath)
         try {
@@ -70,21 +82,21 @@ class GhostSwornBondTest {
                     currentDate = date, playerHero = HeroRef(player, "Player"), sessionEpoch = 1,
                 ),
             ).campaignKey
-            fun observation(owner: HeroId, target: HeroId, sworn: Boolean) = HeroSnapshot(
+            fun observation(owner: HeroId, target: HeroId, sworn: Boolean, unreadable: Set<HeroId>) = HeroSnapshot(
                 owner, owner.value, nativeSocial = NativeSocialSnapshot(
-                    outgoingLevels = mapOf(target to NativeRelationLevel(RelationLevel.BLOOD_FEUD)),
+                    outgoingLevels = if (owner in unreadable) null else mapOf(target to NativeRelationLevel(RelationLevel.BLOOD_FEUD)),
                     bonds = NativeBondSnapshot(
                         sworn = if (sworn) setOf(target) else emptySet(),
                         romance = emptyMap(), spouse = emptySet(),
                     ),
                 ),
             )
-            fun batch(day: Int, sworn: Boolean) = BridgeSendEventsRequest(
+            fun batch(day: Int, sworn: Boolean, unreadable: Set<HeroId> = emptySet()) = BridgeSendEventsRequest(
                 campaignKey = key, sessionEpoch = 1, batchSequence = day.toLong(),
                 events = listOf(DayTickEvent(date.copy(day = day), listOf(
-                    HeroSnapshot(player, "Player"), observation(pair.heroA, pair.heroB, sworn),
-                    observation(pair.heroB, pair.heroA, sworn),
-                ))),
+                    HeroSnapshot(player, "Player"), observation(pair.heroA, pair.heroB, sworn, unreadable),
+                    observation(pair.heroB, pair.heroA, sworn, unreadable),
+                ).let { if (reverseRoster) it.reversed() else it })),
             )
             processor.process(batch(1, sworn = true))
             val baseline = db.nativeOutgoingBaselineDao().findActiveByCampaign(key.value)
@@ -102,7 +114,15 @@ class GhostSwornBondTest {
                 appliedGameDay = date.copy(day = 2).gameDay,
             )))
 
-            val finalBatch = batch(3, sworn = false)
+            if (missing.isNotEmpty()) {
+                processor.process(batch(3, sworn = false, unreadable = missing))
+                val row = assertNotNull(db.relationshipDao().findActivePair(key.value, "a", "b"))
+                assertEquals(RelationStage.NONE, row.stageAToB)
+                assertEquals(RelationStage.NONE, row.stageBToA)
+                assertEquals(if (pair.heroA in missing) 1100 else -950, row.favor)
+                assertEquals(if (pair.heroB in missing) 1100 else -950, row.favorBToA)
+            }
+            val finalBatch = batch(if (missing.isEmpty()) 3 else 4, sworn = false)
             val receipt = processor.process(finalBatch)
             assertEquals(EventIngestionResult.Accepted(1, 0), receipt)
             assertEquals(receipt, processor.process(finalBatch))
@@ -125,9 +145,10 @@ class GhostSwornBondTest {
             assertEquals(SocialBondStatus.ENDED, bond.status)
             assertTrue(commandsAfterAck.isEmpty())
             assertTrue(choices.isEmpty())
-            assertEquals(3L, durableReceipt.batchSequence)
+            assertEquals(finalBatch.batchSequence, durableReceipt.batchSequence)
             assertEquals(listOf(ReasonCode("BOND_ENDED")), journal.recentEvents.mapNotNull { it.primaryReason?.code })
             assertEquals(RelationLevel.BLOOD_FEUD, assertNotNull(journal.lookup).rows.single().score?.relationLevel)
+            assertEquals(-950, db.relationshipDao().findActivePair(key.value, "a", "b")?.favorBToA)
         } finally {
             db.close()
             directory.deleteRecursively()

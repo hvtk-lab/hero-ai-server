@@ -231,7 +231,7 @@ internal class WorldContextLoader(
             }
         }
         val existingBaselines = if (tick.hasRoster && nativeOutgoingBaselineDao != null) {
-            nativeOutgoingBaselineDao.findActiveByCampaign(key)
+            nativeOutgoingBaselineDao.findByCampaign(key)
         } else emptyList()
 
         val family = if (families != null && (tick.needsChoices || loadedActiveChoices.isNotEmpty() || tick.hasRoster)) {

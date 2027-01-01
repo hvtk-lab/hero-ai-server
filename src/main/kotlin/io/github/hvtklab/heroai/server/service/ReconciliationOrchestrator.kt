@@ -218,12 +218,20 @@ internal class ReconciliationOrchestrator(
                     existingBaselines = state.outgoingBaselines,
                     protectedBondPairs = state.pendingBondPairs + protectedKinshipPairs,
                     endedSwornPairs = endedSwornPairs,
+                    severedSwornPairs = state.bondEpisodes.asSequence()
+                        .filter { !it.isReverted && it.bondType == BondType.SWORN_BOND && it.endReason == SocialBondEndReason.DIVORCED }
+                        .map { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
+                        .filter { it in state.severedPairs }
+                        .toSet(),
                 )
                 if (outgoingDiff.updatedRelationships.isNotEmpty()) {
                     relationshipDao.upsertAll(outgoingDiff.updatedRelationships.map { it.toEntity(key, gameDay) })
                 }
                 if (outgoingDiff.updatedBaselines.isNotEmpty()) {
                     nativeOutgoingBaselineDao.upsertAll(outgoingDiff.updatedBaselines)
+                }
+                for (baseline in outgoingDiff.invalidatedBaselines) {
+                    nativeOutgoingBaselineDao.invalidate(key, baseline.ownerId, baseline.partnerId)
                 }
                 for (memory in outgoingDiff.memories) recordNativeMemory(key, playerHeroId, gameDay, memory)
                 outgoingDiff.summaryLine(gameDay)?.let { audits.add(it) }
