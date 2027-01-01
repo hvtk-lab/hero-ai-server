@@ -6,6 +6,7 @@ import io.github.hvtklab.heroai.server.logging.GraphPreparationCounts
 import io.github.hvtklab.heroai.server.logging.GraphPreparationDiagnostics
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
@@ -39,4 +40,23 @@ class GraphPreparationDiagnosticsTest {
         assertEquals(listOf(2, 1), first.perSnapshot)
         assertEquals(listOf(1), second.perSnapshot)
     }
+    @Test
+    fun failedScopeDoesNotContributeToRetryCounts() = runTest {
+        val failedAttempt = GraphPreparationCounts()
+        assertFailsWith<IllegalStateException> {
+            GraphPreparationDiagnostics.measure(failedAttempt) {
+                PreparedFamilyEvidence.prepare("campaign", 7, emptyList(), sessionEpoch = 1)
+                error("Injected failure after preparation")
+            }
+        }
+
+        val retry = GraphPreparationCounts()
+        GraphPreparationDiagnostics.measure(retry) {
+            PreparedFamilyEvidence.prepare("campaign", 7, emptyList(), sessionEpoch = 1)
+            PreparedFamilyEvidence.prepare("campaign", 7, emptyList(), sessionEpoch = 2)
+        }
+        assertEquals(listOf(1), failedAttempt.perSnapshot)
+        assertEquals(listOf(1, 1), retry.perSnapshot)
+    }
+
 }

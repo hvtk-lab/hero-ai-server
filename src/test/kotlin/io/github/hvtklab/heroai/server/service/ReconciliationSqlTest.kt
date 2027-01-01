@@ -14,6 +14,7 @@ import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
@@ -30,17 +31,19 @@ class ReconciliationSqlTest {
             for (size in listOf(1, 10, 100)) {
                 val key = "campaign-$size"
                 val pairs = (1..size).map { HeroPair(HeroId("a$it"), HeroId("b$it")) }
-                val simulation = SqlStatementCounts()
-                diagnostics.measure(simulation) {
-                    tx.inTransaction {
-                        val index = SimulationBondIndex(dao.findAllByCampaign(key))
-                        for ((n, pair) in pairs.withIndex()) {
-                            assertTrue(index.record(dao, key, 100, SetRelationCommand(CommandId("sworn-$n"), pair, BondType.SWORN_BOND)))
-                            assertTrue(index.record(dao, key, 101, SetRelationCommand(CommandId("lover-$n"), pair, BondType.LOVER)))
-                            assertFalse(index.record(dao, key, 102, SetRelationCommand(CommandId("lower-$n"), pair, BondType.SWORN_BOND)))
-                        }
+                suspend fun applyCommands(failAfterFirstPair: Boolean = false) = tx.inTransaction {
+                    val index = SimulationBondIndex(dao.findAllByCampaign(key))
+                    for ((n, pair) in pairs.withIndex()) {
+                        assertTrue(index.record(dao, key, 100, SetRelationCommand(CommandId("sworn-$n"), pair, BondType.SWORN_BOND)))
+                        assertTrue(index.record(dao, key, 101, SetRelationCommand(CommandId("lover-$n"), pair, BondType.LOVER)))
+                        assertFalse(index.record(dao, key, 102, SetRelationCommand(CommandId("lower-$n"), pair, BondType.SWORN_BOND)))
+                        check(!failAfterFirstPair) { "Roll back after the first pair's promotion" }
                     }
                 }
+                assertFailsWith<IllegalStateException> { applyCommands(failAfterFirstPair = true) }
+                assertTrue(dao.findAllByCampaign(key).isEmpty())
+                val simulation = SqlStatementCounts()
+                diagnostics.measure(simulation) { applyCommands() }
                 assertEquals(1, simulation.readsFrom("social_bonds"))
                 val active = dao.findActiveByCampaign(key)
                 assertEquals(size, active.size)
