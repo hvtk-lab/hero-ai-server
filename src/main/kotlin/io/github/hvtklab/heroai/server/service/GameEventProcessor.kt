@@ -1,7 +1,6 @@
 package io.github.hvtklab.heroai.server.service
 
 import io.github.hvtklab.heroai.contract.ContractJson
-import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.RevokeRelationCommand
 import io.github.hvtklab.heroai.contract.command.ServerCommand
 import io.github.hvtklab.heroai.contract.command.SetRelationCommand
@@ -14,7 +13,6 @@ import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
-import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.contract.common.i18n.LocalizedText
 import io.github.hvtklab.heroai.contract.common.id.CommandId
@@ -27,7 +25,6 @@ import io.github.hvtklab.heroai.server.domain.social.PlayerDecisionProcessor
 import io.github.hvtklab.heroai.server.domain.social.SocialChange
 import io.github.hvtklab.heroai.server.domain.social.SocialClock
 import io.github.hvtklab.heroai.server.domain.social.SocialDayTickCoordinator
-import io.github.hvtklab.heroai.server.domain.social.compatibility.DynamicCompatibility
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
@@ -35,16 +32,14 @@ import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySo
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyRegistry
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
-import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
-import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
+import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.domain.social.model.Relationship
-import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.domain.social.model.priorityRank
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
@@ -66,7 +61,6 @@ import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryParticipantEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingChoiceEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.PendingCommandEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -136,6 +130,16 @@ class GameEventProcessor(
 
     private val socialDays = SocialDayTickCoordinator(
         historicalRelationSeeder, dailySocialProcessor, monthlyDecayProcessor, monthlyMajorEventsProcessor,
+    )
+
+    private val worldContexts = WorldContextLoader(
+        familyEvidenceDao, organizationEvidenceDao, heroDirectoryDao, relationshipDao,
+        pendingCommandDao, pendingChoiceDao, playerCrushDao, socialBondDao, nativeOutgoingBaselineDao,
+    )
+    private val reconciliationOrchestrator = ReconciliationOrchestrator(
+        worldContexts, relationshipDao, pendingCommandDao, pendingChoiceDao, playerCrushDao, bondEvidenceDao,
+        socialBondDao, nativeOutgoingBaselineDao, familyEvidenceDao, organizationEvidenceDao, heroDirectoryDao,
+        nextCommandId, ::recordNativeMemory, ::enqueueCommands, nanoTime, log,
     )
 
     /**
@@ -387,350 +391,22 @@ class GameEventProcessor(
         val clock = SocialClock(campaign.lastSocialGameDay, campaign.lastDecayMonthIndex, campaign.historicalSeeded)
         val tick = socialDays.plan(event, clock, socialSettingsStore?.current())
         val key = campaign.campaignKey
-        val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && (nativeOutgoingBaselineDao != null || familyEvidenceDao != null))
-        familyEvidenceDao?.recordFamilyEvidence(key, rawEvent)
-        organizationEvidenceDao?.recordOrganizationEvidence(key, playerHeroId.value, rawEvent)
-        bondEvidenceDao?.recordBondEvidence(key, rawEvent)
-        heroDirectoryDao?.let { HeroDirectoryRecorder.record(it, key, rawEvent) }
-        val existingRelationshipsRaw = if (loadAllBonds || tick.hasRoster) {
-            relationshipDao.findActiveByCampaign(key, participant = if (loadAllBonds) null else playerHeroId.value)
-                .associate { entity ->
-                    val pair = HeroPair(HeroId(entity.heroAId), HeroId(entity.heroBId))
-                    pair to entity.toRelationship(pair)
-                }
-        } else emptyMap()
-        val unackedEntities = if (tick.hasRoster || loadAllBonds) {
-            pendingCommandDao.findUnacked(key)
-        } else emptyList()
-        val unackedCommands = unackedEntities.mapNotNull { decodeStoredCommand(it.payloadJson) }
-        val pendingMetricPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
-            (it as? AdjustRelationMetricsCommand)?.pair
-        }
-        val pendingRepairs = unackedCommands.filterIsInstance<RevokeRelationCommand>().mapTo(hashSetOf()) { it.pair }
-        val pendingBondPairs = unackedCommands.mapNotNullTo(hashSetOf()) {
-            when (it) {
-                is SetRelationCommand -> it.pair
-                is RevokeRelationCommand -> it.pair
-                else -> null
-            }
-        }
-        val freshPendingBondPairs = unackedEntities.mapNotNullTo(hashSetOf()) { entity ->
-            if (gameDay - entity.gameDay <= 1) {
-                (decodeStoredCommand(entity.payloadJson) as? SetRelationCommand)?.pair
-            } else {
-                null
-            }
-        }
-        val loadedActiveChoices = if (pendingChoiceDao != null) {
-            pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
-        } else emptyList()
-        val markedCrushes = if (tick.hasRoster && playerCrushDao != null) {
-            playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
-        } else emptySet()
-        val needsBondLifecycle = tick.hasRoster || loadAllBonds
-        val existingBondRows = if (needsBondLifecycle && socialBondDao != null) {
-            socialBondDao.findAllByCampaign(key)
-        } else emptyList()
-        val initialActiveBonds = if (existingBondRows.isEmpty()) emptyMap() else SocialBondReconciler.effectiveActiveBonds(existingBondRows)
-        val existing = if (initialActiveBonds.isEmpty()) {
-            existingRelationshipsRaw
-        } else {
-            existingRelationshipsRaw.mapValues { (pair, rel) ->
-                val bond = initialActiveBonds[pair]
-                if (bond == rel.bond) rel else rel.copy(bond = bond)
-            }
-        }
-        val existingBaselines = if (tick.hasRoster && nativeOutgoingBaselineDao != null) {
-            nativeOutgoingBaselineDao.findActiveByCampaign(key)
-        } else emptyList()
-        val afterLoadNs = nanoTime()
-        if (DiagLog.bridge.isDebugEnabled && (loadAllBonds || tick.hasRoster)) {
-            rawEvent.reconcileNativeSocialShadow(
-                playerId = playerHeroId,
-                existing = existing,
-                includesNpcPairs = loadAllBonds,
-                report = { audits.add(it) },
-            )
-        }
-
-        val familyEvidence = if (familyEvidenceDao != null && (tick.needsChoices || loadedActiveChoices.isNotEmpty() || tick.hasRoster)) {
-            val snap = familyEvidenceDao.snapshotAt(key, gameDay)
-            val orgSnap = organizationEvidenceDao?.snapshotAt(key, gameDay)
-            PreparedFamilyEvidence.prepare(
-                campaignKey = key,
-                cutoffDay = gameDay,
-                edges = snap.edges,
-                coverage = snap.coverage,
-                scenarioId = campaign.scenarioId,
-                organizationEdges = orgSnap?.edges.orEmpty(),
-                organizationCoverage = orgSnap?.coverage.orEmpty(),
-                scenarioProfile = effectiveProfile,
-            )
-        } else {
-            null
-        }
-
-        // Defer disappearance to the current kinship decision, never to the history of a different bond.
-        val protectedKinshipPairs = if (familyEvidence == null) emptySet() else existingBondRows.asSequence()
-            .filter {
-                !it.isReverted &&
-                    it.status == SocialBondStatus.ACTIVE &&
-                    it.bondType != BondType.SPOUSE &&
-                    it.heroAId != playerHeroId.value &&
-                    it.heroBId != playerHeroId.value
-            }
-            .map { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
-            .distinct()
-            .filter { familyEvidence.hasConfirmedKinship(it.heroA.value, it.heroB.value) }
-            .toSet()
-
-        val bondDiff = if (tick.hasRoster && socialBondDao != null) {
-            SocialBondReconciler.reconcile(
-                campaignKey = key,
-                playerHeroId = playerHeroId,
-                gameDay = gameDay,
-                heroes = rawEvent.heroes,
-                existingEpisodes = existingBondRows,
-                pendingBondPairs = pendingBondPairs,
-                deceasedHeroIds = rawEvent.deceasedHeroIds,
-                protectedKinshipPairs = protectedKinshipPairs,
-            ).also { diff ->
-                applySocialBondDiff(diff)
-                audits.addAll(diff.conflictLogs)
-                for (memory in diff.memories) {
-                    insertMemory(
-                        campaignKey = key,
-                        gameDay = gameDay,
-                        source = MemorySource.GAME_NATIVE,
-                        category = memory.category,
-                        cityId = memory.cityId?.value,
-                        content = memory.content,
-                        participantIds = memory.participantIds,
-                        primaryCandidate = playerHeroId,
-                        primaryReasonCode = memory.primaryReasonCode,
-                        reasonDetails = memory.reasonDetails,
-                    )
-                }
-            }
-        } else {
-            SocialBondSyncDiff()
-        }
-        // Reload after applySocialBondDiff so newly inserted rows carry positive SQLite ids.
-        // F6: Keep bond rows loaded on empty-roster monthly decay ticks so protected bonds never decay.
-        val persistedBondRows = if (needsBondLifecycle && socialBondDao != null) {
-            if (bondDiff.isEmpty) existingBondRows else socialBondDao.findAllByCampaign(key)
-        } else {
-            emptyList()
-        }
-        val activeBondsNow = SocialBondReconciler.effectiveActiveBonds(persistedBondRows)
-        val unverifiedBondsNow = SocialBondReconciler.unverifiedBonds(persistedBondRows)
-        val existingHydrated = if (activeBondsNow.isEmpty() && existing.values.none { it.bond != null }) {
-            existing
-        } else {
-            existing.mapValues { (pair, rel) ->
-                val bond = activeBondsNow[pair]
-                if (bond == rel.bond) rel else rel.copy(bond = bond)
-            }
-        }
-        val severedPairs = if (tick.hasRoster && socialBondDao != null) {
-            SocialBondReconciler.severedPairs(existingBondRows, bondDiff)
-        } else {
-            emptySet()
-        }
-
-        val workingExisting = if (tick.hasRoster && nativeOutgoingBaselineDao != null) {
-            val outgoingDiff = NativeOutgoingReconciler.reconcile(
-                campaignKey = key,
-                playerHeroId = playerHeroId,
-                gameDay = gameDay,
-                heroes = rawEvent.heroes,
-                deceasedHeroIds = rawEvent.deceasedHeroIds,
-                existingRelationships = existingHydrated,
-                existingBaselines = existingBaselines,
-                freshPendingBondPairs = freshPendingBondPairs + pendingBondPairs + protectedKinshipPairs,
-            )
-            if (outgoingDiff.updatedRelationships.isNotEmpty()) {
-                relationshipDao.upsertAll(outgoingDiff.updatedRelationships.map { it.toEntity(key, gameDay) })
-            }
-            if (outgoingDiff.updatedBaselines.isNotEmpty()) {
-                nativeOutgoingBaselineDao.upsertAll(outgoingDiff.updatedBaselines)
-            }
-            for (memory in outgoingDiff.memories) {
-                insertMemory(
-                    campaignKey = key,
-                    gameDay = gameDay,
-                    source = MemorySource.GAME_NATIVE,
-                    category = memory.category,
-                    cityId = memory.cityId?.value,
-                    content = memory.content,
-                    participantIds = memory.participantIds,
-                    primaryCandidate = playerHeroId,
-                    primaryReasonCode = memory.primaryReasonCode,
-                    reasonDetails = memory.reasonDetails,
-                )
-            }
-            outgoingDiff.summaryLine(gameDay)?.let { audits.add(it) }
-            if (outgoingDiff.updatedRelationships.isEmpty()) {
-                existingHydrated
-            } else {
-                existingHydrated + outgoingDiff.updatedRelationships.associateBy { it.pair }
-            }
-        } else {
-            existingHydrated
-        }
-
-        // Reconcile player crush marks using unified ACTIVE/UNVERIFIED/ROMANCE_UNCLASSIFIED helper (R1b) + ProposalEligibility kinship.
-        val effectiveCrushes = if (tick.hasRoster && playerCrushDao != null && markedCrushes.isNotEmpty()) {
-            val activeBondEdgesNow = bondEvidenceDao?.findEdgesAt(key, gameDay).orEmpty()
-            val playerBondPartners = SocialBondReconciler.blockingPlayerCrushPartners(
-                playerHeroId = playerHeroId,
-                episodes = persistedBondRows,
-                bondEdges = activeBondEdgesNow,
-            )
-            val blocked = mutableListOf<HeroId>()
-            val allowed = linkedSetOf<HeroId>()
-            for (crushId in markedCrushes) {
-                val verdict = PlayerCrushPolicy.evaluate(
-                    playerHeroId = playerHeroId,
-                    targetHeroId = crushId,
-                    hasBlockingSpecialRole = crushId in playerBondPartners,
-                    preparedFamily = familyEvidence,
-                    familyEvidenceAvailable = true,
-                )
-                when (verdict) {
-                    PlayerCrushEligibility.ALLOWED -> allowed += crushId
-                    PlayerCrushEligibility.BLOCKED -> blocked += crushId
-                    PlayerCrushEligibility.DEFERRED -> Unit
-                }
-            }
-            if (blocked.isNotEmpty()) {
-                val sortedBlocked = blocked.sortedBy { it.value }
-                for (crushId in sortedBlocked) {
-                    playerCrushDao.delete(key, crushId.value)
-                }
-                audits.add(
-                    DiagLog.line(
-                        "player_crush_reconcile",
-                        "gameDay" to gameDay,
-                        "clearedCount" to sortedBlocked.size,
-                        "clearedHeroIds" to sortedBlocked.joinToString(",") { it.value },
-                    ),
-                )
-            }
-            allowed
-        } else {
-            markedCrushes
-        }
-
-        // Run historical seeding before KinshipBondReconciler so seeding cannot reintroduce a repaired bond.
-        val seededRelationships = if (tick.hasRoster) tick.seedIfNeeded(workingExisting) else emptyList()
-        val seededExisting = if (seededRelationships.isEmpty()) {
-            workingExisting
-        } else {
-            relationshipDao.upsertAll(seededRelationships.map { it.toEntity(key, gameDay) })
-            workingExisting + seededRelationships.associateBy { it.pair }
-        }
-
-        // Reconcile legacy NPC-to-NPC bonds against confirmed #66 / verified curated kinship.
-        val kinshipEffectiveBonds = if (tick.hasRoster && familyEvidence != null && socialBondDao != null) {
-            val activeRowsNow = persistedBondRows.filter { !it.isReverted && it.status == SocialBondStatus.ACTIVE }
-            val kinshipDiff = KinshipBondReconciler.reconcile(
-                playerHeroId = playerHeroId,
-                gameDay = gameDay,
-                heroes = rawEvent.heroes,
-                relationships = seededExisting,
-                activeBondEpisodes = activeRowsNow,
-                familyEvidence = familyEvidence,
-                pendingBondPairs = pendingBondPairs,
-                nextCommandId = nextCommandId,
-            )
-            val native = kinshipDiff.commands
-            val nativePairs = native.mapTo(hashSetOf()) { it.pair }
-            val refused = if (native.isEmpty()) emptySet() else pendingCommandDao.refusedRepairs(key)
-                .mapNotNull { row ->
-                    val cmd = decodeStoredCommand(row.payloadJson) as? RevokeRelationCommand ?: return@mapNotNull null
-                    val prior = storedRepair(row.payloadJson) ?: return@mapNotNull null
-                    val next = kinshipDiff.repairs[cmd.pair]
-                    cmd.pair.takeIf { next?.bond == prior.bond && next.episodeIds == prior.episodeIds }
-                }.toSet()
-            for ((pair, repair) in kinshipDiff.repairs) {
-                if (pair !in nativePairs) repair.finish(key, pair, gameDay, socialBondDao, relationshipDao)
-            }
-            val local = kinshipDiff.updatedRelationships.filter { it.pair !in nativePairs }
-            val captureId = rawEvent.repairSnapshotId
-            val authorized = if (captureId.isNullOrBlank()) emptyList() else native
-                .filterNot { it.pair in refused }
-                .map { it.copy(repairSnapshotId = captureId) }
-            val queued = enqueueCommands(key, gameDay, authorized, kinshipDiff.repairs)
-            pendingRepairs.addAll(authorized.map { it.pair })
-            pendingBondPairs.addAll(pendingRepairs)
-            audits.addAll(kinshipDiff.auditLines)
-            Pair(seededExisting + local.associateBy { it.pair }, queued)
-        } else {
-            Pair(seededExisting, 0)
-        }
-        val reconciledBonds = kinshipEffectiveBonds.first.mapValues { (pair, rel) ->
-            if (rel.bond == null && rel.maxPoints >= FriendshipStages.DEEP_BOND_THRESHOLD &&
-                familyEvidence?.hasConfirmedKinship(pair.heroA.value, pair.heroB.value) == true
-            ) {
-                rel.copy(aToB = rel.aToB.copy(capAtBestFriend = true), bToA = rel.bToA.copy(capAtBestFriend = true))
-            } else rel
-        }
-        val kinshipQueuedCommands = kinshipEffectiveBonds.second
-
-        // Withdraw any open proposal or love-rival offer affected by current evidence, even between monthly runs.
-        val activeChoices = if (loadedActiveChoices.isNotEmpty() && pendingChoiceDao != null) {
-            val remaining = mutableListOf<PendingChoiceContext>()
-            for (choice in loadedActiveChoices) {
-                val (a, b, action) = when (choice) {
-                    is PendingChoiceContext.Proposal -> Triple(playerHeroId, choice.npcId, choice.kind)
-                    is PendingChoiceContext.LoveRival -> Triple(
-                        choice.suitorId,
-                        choice.crushId,
-                        if (choice.isMarriage) ProposalKind.MARRY else ProposalKind.CONFESS,
-                    )
-                }
-                val check = ProposalEligibility.checkByIds(a, b, action, directBloodRelative = false, familyEvidence = familyEvidence)
-                if (!check.isAllowed) {
-                    pendingChoiceDao.markResolved(key, choice.commandId.value, gameDay)
-                    pendingCommandDao.markAcked(key, listOf(choice.commandId.value), gameDay)
-                    audits.add(
-                        DiagLog.line(
-                            "proposal_withdrawn",
-                            "route" to "day_tick",
-                            "commandId" to choice.commandId.value,
-                            "kind" to action.name,
-                            "decision" to check.decision.name,
-                            "reason" to check.reason,
-                            "sources" to check.sources.joinToString(",") { it.name },
-                            "gameDay" to gameDay,
-                        ),
-                    )
-                } else {
-                    remaining += choice
-                }
-            }
-            remaining
-        } else {
-            loadedActiveChoices
-        }
-
-        // Prevent conflicting mutations on pairs with UNVERIFIED legacy bond episodes.
-        val effectivePendingBondPairs = pendingBondPairs + unverifiedBondsNow.keys
+        val reconciliation = reconciliationOrchestrator.reconcile(campaign, playerHeroId, tick, rawEvent, effectiveProfile, audits)
+        val state = reconciliation.state
         val diff = tick.process(
             player = playerHeroId,
-            existing = reconciledBonds,
-            pendingMetricPairs = pendingMetricPairs,
-            activeChoices = activeChoices,
-            markedCrushes = effectiveCrushes,
-            pendingBondPairs = effectivePendingBondPairs,
-            severedPairs = severedPairs,
-            familyEvidence = familyEvidence,
+            existing = state.relationships,
+            pendingMetricPairs = state.pendingMetricPairs,
+            activeChoices = state.activeChoices,
+            markedCrushes = state.markedCrushes,
+            pendingBondPairs = state.pendingBondPairs + state.unverifiedPairs,
+            severedPairs = state.severedPairs,
+            familyEvidence = state.family,
             alreadySeeded = true,
-            pendingRepairs = pendingRepairs + unverifiedBondsNow.keys,
+            pendingRepairs = state.pendingRepairs + state.unverifiedPairs,
         )
         val afterEvalNs = nanoTime()
-        val queued = kinshipQueuedCommands + persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
+        val queued = reconciliation.queuedCommands + persistSocialChanges(key, playerHeroId, gameDay, diff.changes)
         val nextSocialGameDay = diff.nextSocialGameDay
         val nextDecayMonthIndex = diff.nextDecayMonthIndex
         val nextHistoricalSeeded = diff.historicalSeeded
@@ -763,11 +439,11 @@ class GameEventProcessor(
                     campaignKey = key,
                     gameDay = gameDay,
                     heroCount = event.heroes.size,
-                    bondCount = existing.size,
+                    bondCount = reconciliation.loadedRelationshipCount,
                     changeCount = diff.changes.size,
                     queuedCommands = queued,
-                    loadMs = nanosToMs(afterLoadNs - tickStartNs),
-                    evalMs = nanosToMs(afterEvalNs - afterLoadNs),
+                    loadMs = nanosToMs(reconciliation.afterLoadNs - tickStartNs),
+                    evalMs = nanosToMs(afterEvalNs - reconciliation.afterLoadNs),
                     persistMs = nanosToMs(endNs - afterEvalNs),
                     totalMs = totalMs,
                 ).formatSlowLog(),
@@ -914,21 +590,8 @@ class GameEventProcessor(
             ?.latestRosterJson)
             ?.let { ContractJson.decodeFromString<Map<String, String>>(it).keys.mapTo(hashSetOf(), ::HeroId) }
 
-        val familyEvidence = if (familyEvidenceDao != null) {
-            val snap = familyEvidenceDao.snapshotAt(campaign.campaignKey, gameDay)
-            val orgSnap = organizationEvidenceDao?.snapshotAt(campaign.campaignKey, gameDay)
-            PreparedFamilyEvidence.prepare(
-                campaignKey = campaign.campaignKey,
-                cutoffDay = gameDay,
-                edges = snap.edges,
-                coverage = snap.coverage,
-                scenarioId = campaign.scenarioId,
-                organizationEdges = orgSnap?.edges.orEmpty(),
-                organizationCoverage = orgSnap?.coverage.orEmpty(),
-                scenarioProfile = scenarioProfile,
-            )
-        } else {
-            null
+        val familyEvidence = if (familyEvidenceDao == null) null else {
+            worldContexts.evidence(campaign.campaignKey, gameDay, campaign.scenarioId, scenarioProfile).family
         }
         val (checkA, checkB) = when (context) {
             is PendingChoiceContext.Proposal -> playerHeroId to context.npcId
@@ -1161,18 +824,19 @@ class GameEventProcessor(
         memoryDao.insertParticipants(participants)
     }
 
-    private suspend fun applySocialBondDiff(diff: SocialBondSyncDiff) {
-        val dao = socialBondDao ?: return
-        if (diff.isEmpty) return
-        for (ending in diff.endings) {
-            dao.markEnded(ending.id, ending.endReason, ending.endedDay)
-        }
-        for (confirmation in diff.confirmations) {
-            dao.markNativeConfirmed(confirmation.id, confirmation.confirmedDay)
-        }
-        if (diff.inserts.isNotEmpty()) {
-            dao.insertAll(diff.inserts)
-        }
+    private suspend fun recordNativeMemory(campaignKey: String, player: HeroId, day: Int, memory: MajorEventMemory) {
+        insertMemory(
+            campaignKey = campaignKey,
+            gameDay = day,
+            source = MemorySource.GAME_NATIVE,
+            category = memory.category,
+            cityId = memory.cityId?.value,
+            content = memory.content,
+            participantIds = memory.participantIds,
+            primaryCandidate = player,
+            primaryReasonCode = memory.primaryReasonCode,
+            reasonDetails = memory.reasonDetails,
+        )
     }
 
     private suspend fun recordSimulationBondsFromCommands(
@@ -1208,7 +872,7 @@ class GameEventProcessor(
                 )
                 continue
             }
-            applySocialBondDiff(diff)
+            dao.applyReconciliation(diff)
             allowed += cmd
         }
         return allowed
@@ -1236,57 +900,4 @@ class GameEventProcessor(
         )
         return commands.size
     }
-
-    private fun RelationshipEntity.toRelationship(pair: HeroPair): Relationship = Relationship(
-        pair = pair,
-        aToB = DirectionalStance(
-            metrics = RelationMetrics(
-                favor = favor,
-                respect = respect,
-                gratitude = gratitude,
-                approval = approval,
-            ),
-            stage = stageAToB,
-        ),
-        bToA = DirectionalStance(
-            metrics = RelationMetrics(
-                favor = favorBToA,
-                respect = respectBToA,
-                gratitude = gratitudeBToA,
-                approval = approvalBToA,
-            ),
-            stage = stageBToA,
-        ),
-        compatibility = DynamicCompatibility(
-            battle = battleCompat,
-            social = socialCompat,
-        ),
-        lastInteractionDay = lastInteractionDay,
-        cooldownUntilMonthIndex = cooldownUntilMonthIndex,
-    )
-
-    private fun Relationship.toEntity(
-        campaignKey: String,
-        gameDay: Int,
-    ): RelationshipEntity = RelationshipEntity(
-        campaignKey = campaignKey,
-        heroAId = pair.heroA.value,
-        heroBId = pair.heroB.value,
-        gameDay = gameDay,
-        favor = aToB.metrics.favor,
-        respect = aToB.metrics.respect,
-        gratitude = aToB.metrics.gratitude,
-        approval = aToB.metrics.approval,
-        favorBToA = bToA.metrics.favor,
-        respectBToA = bToA.metrics.respect,
-        gratitudeBToA = bToA.metrics.gratitude,
-        approvalBToA = bToA.metrics.approval,
-        battleCompat = compatibility.battle,
-        socialCompat = compatibility.social,
-        stageAToB = aToB.stage,
-        stageBToA = bToA.stage,
-        lastInteractionDay = lastInteractionDay,
-        cooldownUntilMonthIndex = cooldownUntilMonthIndex,
-        isReverted = false,
-    )
 }
