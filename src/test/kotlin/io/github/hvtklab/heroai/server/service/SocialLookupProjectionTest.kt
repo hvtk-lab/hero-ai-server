@@ -22,6 +22,7 @@ import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
 import io.github.hvtklab.heroai.contract.social.lookup.LookupSiblingCertainty
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
+import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.SiblingRole
 import io.github.hvtklab.heroai.contract.social.observation.NativeClanSnapshot
@@ -51,6 +52,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
@@ -122,6 +124,104 @@ class SocialLookupProjectionTest {
         assertEquals(LookupPartnerStatus.DECEASED, lookup.rows[1].partnerStatus)
         assertEquals(LookupPartnerStatus.NOT_IN_PLAY, lookup.rows[2].partnerStatus)
         assertEquals(listOf(LookupCoverageNotice.HOUSEHOLD_INCOMPLETE), lookup.coverageNotices)
+    }
+
+    @Test
+    fun measuredNeutralScoresOnlyAppearWithStructuralTiesAndRemainDirected() = runTest {
+        val directory = Files.createTempDirectory("world-lookup-scores").toFile()
+        val db = openHeroAiDatabase(directory.resolve("memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val session = SessionService(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+            )
+            val processor = GameEventProcessor(
+                db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
+                BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
+                bridgeSessionDao = db.bridgeSessionDao(), familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(), heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val overview = SocialOverviewService(
+                session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
+                familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+            )
+            val date = GameDate(190, 3, 1)
+            val key = session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION,
+                    campaign = CampaignRef(playerId, ScenarioId("score-scenario"), "Player", 155),
+                    currentDate = date, playerHero = HeroRef(playerId, "Player"), sessionEpoch = 1L,
+                ),
+            ).campaignKey
+            val scores = listOf(-50, -49, 0, 40, 99, 100, null)
+            val partnersByKind = listOf("family", "clan", "household", "untied").associateWith { kind ->
+                scores.associateWith { HeroId("$kind-$it") }
+            }
+            val family = partnersByKind.getValue("family").values
+            val clan = partnersByKind.getValue("clan").values
+            val retainers = partnersByKind.getValue("household").values.toSet()
+            val roster = partnersByKind.values.flatMap { it.values }.map { partner ->
+                val nativeFamily = if (partner in family) NativeFamilySnapshot(fathers = setOf(playerId)) else null
+                HeroSnapshot(partner, partner.value, nativeSocial = nativeFamily?.let { NativeSocialSnapshot(liveFamily = it) })
+            } + HeroSnapshot(playerId, "Player")
+            processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(DayTickEvent(
+                        date, roster,
+                        liveClans = mapOf(ClanId("clan") to NativeClanSnapshot(playerId, clan.toSet() + playerId)),
+                        playerHousehold = NativeHouseholdSnapshot(playerId, retainerHeroIds = retainers),
+                    )),
+                ),
+            )
+            val measured = partnersByKind.values.flatMap { scoresByHero ->
+                scoresByHero.mapNotNull { (points, id) ->
+                    points?.let {
+                        val pair = HeroPair.of(playerId, id)
+                        RelationshipEntity(
+                            key.value, pair.heroA.value, pair.heroB.value, date.gameDay,
+                            favor = if (playerId == pair.heroA) it else 0,
+                            favorBToA = if (playerId == pair.heroB) it else 0,
+                        )
+                    }
+                }
+            }
+            db.relationshipDao().upsertAll(measured)
+            val rows = assertNotNull(overview.journal(key.value, 1L, playerId).lookup).rows.associateBy { it.partner.heroId }
+            for ((kind, ids) in partnersByKind) {
+                for ((points, id) in ids) {
+                    if (kind == "untied" && points != -50 && points != 100) {
+                        assertNull(rows[id], "Neutral or missing score should not create row for $id")
+                    } else {
+                        val row = assertNotNull(rows[id], "Missing eligible row for $id")
+                        assertEquals(points, row.score?.metrics?.total)
+                    }
+                }
+            }
+
+            val child = partnersByKind.getValue("family").getValue(40)
+            val reverse = assertNotNull(overview.journal(key.value, 1L, child).lookup)
+            assertEquals(0, reverse.rows.single { it.partner.heroId == playerId }.score?.metrics?.total)
+            val loader = WorldContextLoader(db.familyEvidenceDao(), db.organizationEvidenceDao(), db.heroDirectoryDao(), db.relationshipDao())
+            tx.inTransaction {
+                val world = loader.lookup(key.value, date.gameDay, playerId, emptyMap(), "score-scenario", null)
+                val forward = world.relationship(playerId, child)
+                assertSame(forward, world.relationship(playerId, child))
+                val backwards = world.relationship(child, playerId)
+                assertEquals(40, forward.score?.metrics?.total)
+                assertEquals(0, backwards.score?.metrics?.total)
+                assertEquals(playerId.value, backwards.family?.heroBId)
+                assertEquals(1, world.pairHits)
+                assertEquals(2, world.pairMisses)
+                val cold = loader.lookup(key.value, date.gameDay, child, emptyMap(), "score-scenario", null)
+                assertEquals(backwards, cold.relationship(child, playerId))
+            }
+        } finally {
+            db.close()
+            directory.deleteRecursively()
+        }
     }
 
     @Test

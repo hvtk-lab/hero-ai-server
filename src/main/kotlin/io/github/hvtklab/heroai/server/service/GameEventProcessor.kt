@@ -10,7 +10,6 @@ import io.github.hvtklab.heroai.contract.event.DayTickEvent
 import io.github.hvtklab.heroai.contract.event.PlayerDecisionEvent
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
-import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
@@ -34,7 +33,6 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGe
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
-import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
@@ -134,7 +132,7 @@ class GameEventProcessor(
 
     private val worldContexts = WorldContextLoader(
         familyEvidenceDao, organizationEvidenceDao, heroDirectoryDao, relationshipDao,
-        pendingCommandDao, pendingChoiceDao, playerCrushDao, socialBondDao, nativeOutgoingBaselineDao,
+        pendingCommandDao, pendingChoiceDao, playerCrushDao, socialBondDao, nativeOutgoingBaselineDao, bondEvidenceDao, log,
     )
     private val reconciliationOrchestrator = ReconciliationOrchestrator(
         worldContexts, relationshipDao, pendingCommandDao, pendingChoiceDao, playerCrushDao, bondEvidenceDao,
@@ -543,56 +541,13 @@ class GameEventProcessor(
         val gameDay = date.gameDay
         val monthIndex = date.inWholeMonths
 
-        val relationshipsRaw = relationshipDao.findActiveByCampaign(campaign.campaignKey)
-            .associate { row ->
-                val pair = HeroPair(HeroId(row.heroAId), HeroId(row.heroBId))
-                pair to row.toRelationship(pair)
-            }
-        val allBondRows = socialBondDao?.findAllByCampaign(campaign.campaignKey).orEmpty()
-        val activeBonds = if (allBondRows.isEmpty()) emptyMap() else SocialBondReconciler.effectiveActiveBonds(allBondRows)
-        val unverifiedBonds = if (allBondRows.isEmpty()) emptyMap() else SocialBondReconciler.unverifiedBonds(allBondRows)
-        val activeBondEdgesAtCutoff = bondEvidenceDao?.findEdgesAt(campaign.campaignKey, gameDay).orEmpty()
-        val activeUnclassifiedRomancePairs = activeBondEdgesAtCutoff
-            .filter { !it.isReverted && it.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED }
-            .mapTo(hashSetOf()) { HeroPair.of(HeroId(it.ownerId), HeroId(it.targetId)) }
-        val activeRomancePartnersByHero = linkedMapOf<HeroId, MutableSet<HeroId>>().apply {
-            fun link(a: HeroId, b: HeroId) {
-                if (a == b) return
-                getOrPut(a) { linkedSetOf() }.add(b)
-                getOrPut(b) { linkedSetOf() }.add(a)
-            }
-            for ((pair, bond) in activeBonds) {
-                if (bond == BondType.BELOVED || bond == BondType.LOVER || bond == BondType.SPOUSE) {
-                    link(pair.heroA, pair.heroB)
-                }
-            }
-            for (edge in activeBondEdgesAtCutoff) {
-                if (edge.isReverted) continue
-                if (edge.bondType == BondEvidenceType.BELOVED ||
-                    edge.bondType == BondEvidenceType.LOVER ||
-                    edge.bondType == BondEvidenceType.SPOUSE ||
-                    edge.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED
-                ) {
-                    link(HeroId(edge.ownerId), HeroId(edge.targetId))
-                }
-            }
-        }
-        val pendingRepairs = pendingCommandDao.findUnacked(campaign.campaignKey)
-            .mapNotNull { decodeStoredCommand(it.payloadJson) as? RevokeRelationCommand }
-            .mapTo(hashSetOf()) { it.pair }
-        val relationships = if (activeBonds.isEmpty()) relationshipsRaw else relationshipsRaw.mapValues { (pair, rel) ->
-            val bond = activeBonds[pair]
-            if (bond == null) rel else rel.copy(bond = bond)
-        }
+        val world = worldContexts.reply(campaign, gameDay, scenarioProfile)
 
         val liveHeroIds = (latestRosterJson ?: bridgeSessionDao?.active()
             ?.takeIf { it.campaignKey == campaign.campaignKey }
             ?.latestRosterJson)
             ?.let { ContractJson.decodeFromString<Map<String, String>>(it).keys.mapTo(hashSetOf(), ::HeroId) }
 
-        val familyEvidence = if (familyEvidenceDao == null) null else {
-            worldContexts.evidence(campaign.campaignKey, gameDay, campaign.scenarioId, scenarioProfile).family
-        }
         val (checkA, checkB) = when (context) {
             is PendingChoiceContext.Proposal -> playerHeroId to context.npcId
             is PendingChoiceContext.LoveRival -> context.suitorId to context.crushId
@@ -604,11 +559,11 @@ class GameEventProcessor(
         }
         // F5 & R1: Defer conflicting replies against UNVERIFIED, unclassified-romance, or pending-repair episodes
         // (and higher-priority active bonds) without changing bonds, cooldowns, memories, or queueing commands.
-        if (wouldMutateBond && targetPair != null && targetPair in (unverifiedBonds.keys + pendingRepairs)) {
+        if (wouldMutateBond && targetPair != null && (targetPair in world.unverifiedPairs || targetPair in world.pendingRepairs)) {
             audits.add(
                 DiagLog.line(
                     "player_decision_deferred",
-                    "reason" to if (targetPair in unverifiedBonds) "unverified_bond_episode" else "pending_repair",
+                    "reason" to if (targetPair in world.unverifiedPairs) "unverified_bond_episode" else "pending_repair",
                     "campaignKey" to campaign.campaignKey,
                     "commandId" to event.commandId.value,
                     "gameDay" to gameDay,
@@ -616,7 +571,7 @@ class GameEventProcessor(
             )
             return 0
         }
-        if (wouldMutateBond && targetPair != null && targetPair in activeUnclassifiedRomancePairs &&
+        if (wouldMutateBond && targetPair != null && targetPair in world.unclassifiedPairs &&
             (context is PendingChoiceContext.Proposal || context is PendingChoiceContext.LoveRival)
         ) {
             audits.add(
@@ -635,19 +590,17 @@ class GameEventProcessor(
             !wouldMutateBond -> emptySet()
             context is PendingChoiceContext.Proposal &&
                 (context.kind == ProposalKind.CONFESS || context.kind == ProposalKind.MARRY) ->
-                activeRomancePartnersByHero[context.npcId].orEmpty() - playerHeroId
+                world.romancePartners[context.npcId].orEmpty() - playerHeroId
             context is PendingChoiceContext.LoveRival ->
-                (activeRomancePartnersByHero[context.suitorId].orEmpty() - context.crushId) +
-                    (activeRomancePartnersByHero[context.crushId].orEmpty() - context.suitorId)
+                (world.romancePartners[context.suitorId].orEmpty() - context.crushId) +
+                    (world.romancePartners[context.crushId].orEmpty() - context.suitorId)
             else -> emptySet()
         }
         val blockedByThirdPartyRomance = when {
             thirdParties.isEmpty() -> false
             thirdParties.any { it in liveHeroIds.orEmpty() } -> true
             else -> {
-                val deceased = heroDirectoryDao?.findLatestAt(campaign.campaignKey, gameDay).orEmpty()
-                    .filter { it.status == LookupPartnerStatus.DECEASED }
-                    .mapTo(hashSetOf()) { HeroId(it.heroId) }
+                val deceased = worldContexts.confirmedDeceasedAt(campaign.campaignKey, gameDay)
                 thirdParties.any { it !in deceased }
             }
         }
@@ -669,7 +622,7 @@ class GameEventProcessor(
                 ProposalKind.CONFESS -> BondType.BELOVED
                 ProposalKind.MARRY -> BondType.SPOUSE
             }
-            val currentActive = activeBonds[targetPair]
+            val currentActive = world.activeBonds[targetPair]
             if (currentActive != null && currentActive.priorityRank() > proposedBond.priorityRank()) {
                 audits.add(
                     DiagLog.line(
@@ -709,11 +662,11 @@ class GameEventProcessor(
             context = context,
             choiceIndex = event.choiceIndex,
             playerHeroId = playerHeroId,
-            relationships = relationships,
+            relationships = world.relationships,
             gameDay = gameDay,
             monthIndex = monthIndex,
             liveHeroIds = liveHeroIds,
-            familyEvidence = familyEvidence,
+            familyEvidence = world.family,
             directBloodRelative = false,
         )
         if (!result.resolved) {

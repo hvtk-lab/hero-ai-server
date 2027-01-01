@@ -1,5 +1,9 @@
 package io.github.hvtklab.heroai.server.service
 
+import io.github.hvtklab.heroai.contract.social.model.BondType
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MilestoneEligibility
+import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
+import io.github.hvtklab.heroai.server.domain.social.model.isRomantic
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
 import io.github.hvtklab.heroai.contract.command.RevokeRelationCommand
@@ -24,11 +28,16 @@ import io.github.hvtklab.heroai.server.domain.social.OrganizationAffiliationReso
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationAffiliationExplanation
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
+import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
+import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceSnapshot
 import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceSnapshot
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
+import io.github.hvtklab.heroai.server.logging.DiagLog
 import kotlinx.coroutines.CancellationException
+import org.slf4j.Logger
 
 internal class WorldEvidence(
     val campaignKey: String,
@@ -56,6 +65,8 @@ internal class WorldContextLoader(
     private val playerCrushDao: PlayerCrushDao? = null,
     private val socialBondDao: SocialBondDao? = null,
     private val nativeOutgoingBaselineDao: NativeOutgoingBaselineDao? = null,
+    private val bondEvidenceDao: BondEvidenceDao? = null,
+    private val log: Logger = DiagLog.bridge,
 ) {
     suspend fun evidence(
         campaignKey: String,
@@ -95,6 +106,80 @@ internal class WorldContextLoader(
                 put(entry.heroId, HeroDirectoryEntry(entry.heroId, entry.name, entry.status))
             }
         }
+
+    suspend fun lookup(
+        campaignKey: String,
+        cutoffDay: Int,
+        selected: HeroId,
+        roster: Map<String, String>,
+        scenarioId: String?,
+        scenarioProfile: NativeScenarioProfileSnapshot?,
+    ): SnapshotWorldContext {
+        val edges = readBondEdges(campaignKey, cutoffDay)
+        return SnapshotWorldContext(
+            evidence = evidence(campaignKey, cutoffDay, scenarioId, scenarioProfile, tolerateUnreadableFamily = true),
+            directory = directory(campaignKey, cutoffDay, roster),
+            relationships = relationshipDao.findActiveByHero(campaignKey, selected.value, cutoffDay),
+            socialBonds = socialBondDao?.findByHero(campaignKey, selected.value).orEmpty(),
+            observations = edges?.let {
+                BondEvidenceSnapshot(it, bondEvidenceDao?.findLatestCoverageAt(campaignKey, cutoffDay).orEmpty())
+            },
+            bondEvidenceAvailable = edges != null,
+        )
+    }
+
+    suspend fun hasBlockingCrushBond(campaignKey: String, cutoffDay: Int, player: HeroId, target: HeroId): Boolean {
+        val pair = HeroPair.of(player, target)
+        val episodes = socialBondDao?.findByPair(campaignKey, pair.heroA.value, pair.heroB.value).orEmpty()
+        if (target in SocialBondReconciler.blockingPlayerCrushPartners(player, episodes, emptyList())) return true
+        val edges = readBondEdges(campaignKey, cutoffDay) ?: return true
+        return target in SocialBondReconciler.blockingPlayerCrushPartners(player, episodes, edges)
+    }
+
+    private suspend fun readBondEdges(campaignKey: String, cutoffDay: Int): List<BondEvidenceEdgeEntity>? = try {
+        bondEvidenceDao?.findEdgesAt(campaignKey, cutoffDay).orEmpty()
+    } catch (failure: Exception) {
+        if (failure is CancellationException) throw failure
+        log.warn(DiagLog.line("crush_bond_evidence_read_failed", "campaignKey" to campaignKey, "cutoffDay" to cutoffDay), failure)
+        null
+    }
+
+    suspend fun confirmedDeceasedAt(campaignKey: String, cutoffDay: Int): Set<HeroId> =
+        heroes?.findLatestAt(campaignKey, cutoffDay).orEmpty()
+            .filter { it.status == LookupPartnerStatus.DECEASED }
+            .mapTo(hashSetOf()) { HeroId(it.heroId) }
+
+    suspend fun reply(
+        campaign: CampaignEntity,
+        cutoffDay: Int,
+        scenarioProfile: NativeScenarioProfileSnapshot?,
+    ): ReplyWorldState {
+        val key = campaign.campaignKey
+        val episodes = socialBondDao?.findAllByCampaign(key).orEmpty()
+        val active = SocialBondReconciler.effectiveActiveBonds(episodes)
+        val unverified = SocialBondReconciler.unverifiedBonds(episodes).keys
+        val relationships = relationshipDao.findActiveByCampaign(key).associate { row ->
+            val pair = HeroPair(HeroId(row.heroAId), HeroId(row.heroBId))
+            pair to row.toRelationship(pair).copy(bond = active[pair])
+        }
+        val observed = bondEvidenceDao?.findEdgesAt(key, cutoffDay).orEmpty()
+            .filter { !it.isReverted && it.ownerId != it.targetId }
+        val unclassified = observed.filter { it.bondType == BondEvidenceType.ROMANCE_UNCLASSIFIED }
+            .mapTo(hashSetOf()) { HeroPair.of(HeroId(it.ownerId), HeroId(it.targetId)) }
+        val romancePartners = MilestoneEligibility.indexRomancePartners(sequence {
+            for ((pair, bond) in active) {
+                if (bond.isRomantic) yield(pair.heroA to pair.heroB)
+            }
+            for (edge in observed) {
+                if (edge.bondType != BondEvidenceType.SWORN_BOND) yield(HeroId(edge.ownerId) to HeroId(edge.targetId))
+            }
+        })
+        val pendingRepairs = checkNotNull(pendingCommandDao).findUnacked(key)
+            .mapNotNull { decodeStoredCommand(it.payloadJson) as? RevokeRelationCommand }
+            .mapTo(hashSetOf()) { it.pair }
+        val family = if (families == null) null else evidence(key, cutoffDay, campaign.scenarioId, scenarioProfile).family
+        return ReplyWorldState(relationships, active, unverified, unclassified, romancePartners, pendingRepairs, family)
+    }
 
     suspend fun dayTick(
         campaign: CampaignEntity,
@@ -186,3 +271,13 @@ internal class DayTickWorldState(
     var unverifiedPairs: Set<HeroPair> = emptySet()
     var severedPairs: Set<HeroPair> = emptySet()
 }
+
+internal data class ReplyWorldState(
+    val relationships: Map<HeroPair, Relationship>,
+    val activeBonds: Map<HeroPair, BondType>,
+    val unverifiedPairs: Set<HeroPair>,
+    val unclassifiedPairs: Set<HeroPair>,
+    val romancePartners: Map<HeroId, Set<HeroId>>,
+    val pendingRepairs: Set<HeroPair>,
+    val family: PreparedFamilyEvidence?,
+)

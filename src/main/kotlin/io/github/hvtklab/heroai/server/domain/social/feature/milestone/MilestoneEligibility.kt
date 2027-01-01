@@ -61,18 +61,24 @@ internal object MilestoneEligibility {
     fun indexNativeRomancePartners(
         heroes: List<HeroSnapshot>,
         deceasedHeroIds: Set<HeroId> = emptySet(),
-    ): Map<HeroId, Set<HeroId>> {
-        val index = linkedMapOf<HeroId, MutableSet<HeroId>>()
-        fun link(a: HeroId, b: HeroId) {
-            if (a == b || a in deceasedHeroIds || b in deceasedHeroIds) return
-            index.getOrPut(a) { linkedSetOf() }.add(b)
-            index.getOrPut(b) { linkedSetOf() }.add(a)
-        }
+    ): Map<HeroId, Set<HeroId>> = indexRomancePartners(sequence {
         for (hero in heroes) {
             val bonds = hero.nativeSocial?.bonds ?: continue
-            bonds.spouse?.forEach { link(hero.heroId, it) }
-            bonds.romance?.keys?.forEach { link(hero.heroId, it) }
-            bonds.unclassifiedRomance?.forEach { link(hero.heroId, it) }
+            for (partner in bonds.spouse.orEmpty()) yield(hero.heroId to partner)
+            for (partner in bonds.romance.orEmpty().keys) yield(hero.heroId to partner)
+            for (partner in bonds.unclassifiedRomance.orEmpty()) yield(hero.heroId to partner)
+        }
+    }, deceasedHeroIds)
+
+    internal fun indexRomancePartners(
+        pairs: Sequence<Pair<HeroId, HeroId>>,
+        deceasedHeroIds: Set<HeroId> = emptySet(),
+    ): Map<HeroId, Set<HeroId>> {
+        val index = linkedMapOf<HeroId, MutableSet<HeroId>>()
+        for ((a, b) in pairs) {
+            if (a == b || a in deceasedHeroIds || b in deceasedHeroIds) continue
+            index.getOrPut(a) { linkedSetOf() }.add(b)
+            index.getOrPut(b) { linkedSetOf() }.add(a)
         }
         return index
     }

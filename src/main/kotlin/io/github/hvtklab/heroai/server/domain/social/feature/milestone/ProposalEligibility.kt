@@ -77,6 +77,9 @@ class PreparedFamilyEvidence private constructor(
     fun hasConfirmedKinship(heroAId: String, heroBId: String): Boolean =
         prohibitedPaths(heroAId, heroBId).isNotEmpty()
 
+    internal fun hasConfirmedKinship(explanation: FamilyKinshipExplanation): Boolean =
+        explanation.supportedPaths.any(::isProhibitedPath)
+
     /** Checks shared-child evidence across all family evidence edges (including deceased/off-roster/generated). */
     fun sharedChildStatus(heroAId: String, heroBId: String): FamilyKinshipResolver.PreparedFamilyGraph.SharedChildResult =
         graph.sharedChildStatus(heroAId, heroBId)

@@ -13,7 +13,6 @@ import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
 import io.github.hvtklab.heroai.contract.social.journal.SocialJournalDto
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.lookup.LookupFactDto
-import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
@@ -21,11 +20,8 @@ import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfil
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
-import io.github.hvtklab.heroai.server.domain.social.OrganizationAffiliationResolver
-import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
-import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
@@ -57,6 +53,11 @@ class SocialOverviewService(
     private val heroDirectoryDao: HeroDirectoryDao? = null,
     private val bondEvidenceDao: BondEvidenceDao? = null,
 ) {
+    private val worldContexts = WorldContextLoader(
+        familyEvidenceDao, organizationEvidenceDao, heroDirectoryDao, relationshipDao,
+        socialBondDao = socialBondDao, bondEvidenceDao = bondEvidenceDao, log = log,
+    )
+
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
         val status = sessionService.getServerStatus()
         val key = status.activeCampaignKey?.value ?: return@inTransaction SocialOverviewDto(status)
@@ -66,21 +67,11 @@ class SocialOverviewService(
         val activeBondsByPair = socialBondDao?.findActiveByCampaign(key)
             ?.associate { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) to it.bondType }
             .orEmpty()
-        val familySnap = runCatching { familyEvidenceDao?.snapshotAt(key, cutoffDay) }.getOrNull()
-        val orgSnap = organizationEvidenceDao?.snapshotAt(key, cutoffDay)
-        val preparedFamily = familySnap?.let { snap ->
-            PreparedFamilyEvidence.prepare(
-                campaignKey = key,
-                cutoffDay = cutoffDay,
-                edges = snap.edges,
-                coverage = snap.coverage,
-                scenarioId = status.activeCampaign?.scenarioId?.value,
-                organizationEdges = orgSnap?.edges.orEmpty(),
-                organizationCoverage = orgSnap?.coverage.orEmpty(),
-                scenarioProfile = scenarioProfileProvider(key),
-            )
-        }
-        val familyCoverage = familySnap?.coverage.orEmpty()
+        val evidence = worldContexts.evidence(
+            key, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(key),
+            tolerateUnreadableFamily = true,
+        )
+        val preparedFamily = evidence.family
 
         SocialOverviewDto(
             status = status,
@@ -91,7 +82,7 @@ class SocialOverviewService(
                     fromHeroId = rel.heroAId,
                     toHeroId = rel.heroBId,
                     preparedFamily = preparedFamily,
-                    familyCoverage = familyCoverage,
+                    familyCoverage = evidence.familyCoverage,
                 )
                 val capAtBestFriend = preparedFamily != null &&
                     bond == null &&
@@ -127,56 +118,14 @@ class SocialOverviewService(
                 .orEmpty()
             val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
             val playerId = status.activeCampaign?.playerId
-            var preparedFamilyForJournal: PreparedFamilyEvidence? = null
-            var familyAvailableForJournal = true
-            val lookup = if (heroId != null) {
-                val viewerHeroId = playerId?.value ?: heroId.value
-                val directory = linkedMapOf<String, HeroDirectoryEntry>()
-                for ((id, name) in rosterNames) {
-                    directory[id] = HeroDirectoryEntry(id, name, LookupPartnerStatus.ACTIVE)
-                }
-                for (entry in heroDirectoryDao?.findLatestAt(campaignKey, cutoffDay).orEmpty()) {
-                    directory[entry.heroId] = HeroDirectoryEntry(entry.heroId, entry.name, entry.status)
-                }
-
-                val familySnap = runCatching { familyEvidenceDao?.snapshotAt(campaignKey, cutoffDay) }
-                    .onFailure { familyAvailableForJournal = false }
-                    .getOrNull()
-                val orgSnap = organizationEvidenceDao?.snapshotAt(campaignKey, cutoffDay)
-                val preparedFamily = familySnap?.let { snap ->
-                    PreparedFamilyEvidence.prepare(
-                        campaignKey = campaignKey,
-                        cutoffDay = cutoffDay,
-                        edges = snap.edges,
-                        coverage = snap.coverage,
-                        scenarioId = status.activeCampaign?.scenarioId?.value,
-                        organizationEdges = orgSnap?.edges.orEmpty(),
-                        organizationCoverage = orgSnap?.coverage.orEmpty(),
-                        scenarioProfile = scenarioProfileProvider(campaignKey),
-                    )
-                }
-                preparedFamilyForJournal = preparedFamily
-                val organizations = orgSnap?.let { snap ->
-                    OrganizationAffiliationResolver.resolve(
-                        campaignKey = campaignKey,
-                        cutoffDay = cutoffDay,
-                        edges = snap.edges,
-                        coverage = snap.coverage,
-                    )
-                }
-                val relationships = relationshipDao.findActiveByHero(campaignKey, heroId.value)
-                val socialBonds = socialBondDao?.findByHero(campaignKey, heroId.value).orEmpty()
-
-                SocialLookupProjector.project(
-                    selectedHeroId = heroId.value,
-                    viewerHeroId = viewerHeroId,
-                    directory = directory,
-                    relationships = relationships,
-                    socialBonds = socialBonds,
-                    preparedFamily = preparedFamily,
-                    familyCoverage = familySnap?.coverage.orEmpty(),
-                    organizations = organizations,
+            val world = heroId?.let {
+                worldContexts.lookup(
+                    campaignKey, cutoffDay, it, rosterNames, status.activeCampaign?.scenarioId?.value,
+                    scenarioProfileProvider(campaignKey),
                 )
+            }
+            val lookup = if (world != null) {
+                SocialLookupProjector.project(heroId.value, (playerId ?: heroId).value, world)
             } else null
             val effectiveLimit = limit.coerceIn(1, MAX_JOURNAL_LIMIT)
             val events = when {
@@ -204,17 +153,29 @@ class SocialOverviewService(
             }
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             val isCrush = heroId != null && heroId.value in crushHeroIds
-            val canMarkCrush = if (heroId != null && playerId != null && playerId != heroId) {
-                val hasBlockingBond = hasBlockingBondEpisode(campaignKey, playerId, heroId, cutoffDay)
+            val canMarkCrush = if (world != null && playerId != null && playerId != heroId) {
+                val pair = world.relationship(heroId, playerId)
+                val hasBlockingBond = !world.bondEvidenceAvailable ||
+                    heroId in SocialBondReconciler.blockingPlayerCrushPartners(playerId, pair.episodes, pair.nativeBonds)
                 PlayerCrushPolicy.evaluate(
                     playerHeroId = playerId,
                     targetHeroId = heroId,
                     hasBlockingSpecialRole = hasBlockingBond,
-                    preparedFamily = preparedFamilyForJournal,
-                    familyEvidenceAvailable = familyAvailableForJournal,
+                    preparedFamily = world.evidence.family,
+                    familyEvidenceAvailable = world.evidence.familyAvailable,
                 ) == PlayerCrushEligibility.ALLOWED
-            } else {
-                false
+            } else false
+
+            if (world != null && log.isDebugEnabled) {
+                log.debug(
+                    DiagLog.line(
+                        "lookup_world_context",
+                        "campaignKey" to campaignKey,
+                        "graphPreparations" to (world.evidence.family?.graphPreparationCount ?: 0),
+                        "pairHits" to world.pairHits,
+                        "pairMisses" to world.pairMisses,
+                    ),
+                )
             }
 
             SocialJournalDto(
@@ -239,30 +200,17 @@ class SocialOverviewService(
             if (isCrush) {
                 val playerId = status.activeCampaign?.playerId ?: return@inTransaction null
                 val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
-                val hasBlockingBond = hasBlockingBondEpisode(campaignKey, playerId, heroId, cutoffDay)
-                var familyAvailable = true
-                val familySnap = runCatching { familyEvidenceDao?.snapshotAt(campaignKey, cutoffDay) }
-                    .onFailure { familyAvailable = false }
-                    .getOrNull()
-                val orgSnap = organizationEvidenceDao?.snapshotAt(campaignKey, cutoffDay)
-                val preparedFamily = familySnap?.let { snap ->
-                    PreparedFamilyEvidence.prepare(
-                        campaignKey = campaignKey,
-                        cutoffDay = cutoffDay,
-                        edges = snap.edges,
-                        coverage = snap.coverage,
-                        scenarioId = status.activeCampaign?.scenarioId?.value,
-                        organizationEdges = orgSnap?.edges.orEmpty(),
-                        organizationCoverage = orgSnap?.coverage.orEmpty(),
-                        scenarioProfile = scenarioProfileProvider(campaignKey),
-                    )
-                }
+                val hasBlockingBond = worldContexts.hasBlockingCrushBond(campaignKey, cutoffDay, playerId, heroId)
+                val evidence = worldContexts.evidence(
+                    campaignKey, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(campaignKey),
+                    tolerateUnreadableFamily = true,
+                )
                 val eligibility = PlayerCrushPolicy.evaluate(
                     playerHeroId = playerId,
                     targetHeroId = heroId,
                     hasBlockingSpecialRole = hasBlockingBond,
-                    preparedFamily = preparedFamily,
-                    familyEvidenceAvailable = familyAvailable,
+                    preparedFamily = evidence.family,
+                    familyEvidenceAvailable = evidence.familyAvailable,
                 )
                 if (eligibility != PlayerCrushEligibility.ALLOWED) return@inTransaction null
                 playerCrushDao?.upsert(PlayerCrushEntity(campaignKey, heroId.value, System.currentTimeMillis()))
@@ -276,32 +224,6 @@ class SocialOverviewService(
                 crushHeroIds = crushHeroIds.map(::HeroId),
             )
         }
-
-    private suspend fun hasBlockingBondEpisode(
-        campaignKey: String,
-        playerId: HeroId,
-        targetId: HeroId,
-        cutoffDay: Int,
-    ): Boolean {
-        val pair = HeroPair.of(playerId, targetId)
-        val hasLifecycleBond = socialBondDao?.findByPair(campaignKey, pair.heroA.value, pair.heroB.value)?.any { ep ->
-            !ep.isReverted && (ep.status == SocialBondStatus.ACTIVE || ep.status == SocialBondStatus.UNVERIFIED)
-        } == true
-        if (hasLifecycleBond) return true
-        val evidenceDao = bondEvidenceDao ?: return false
-        val edges = runCatching { evidenceDao.findEdgesAt(campaignKey, cutoffDay) }.getOrElse {
-            log.warn(
-                DiagLog.line(
-                    "crush_bond_evidence_read_failed",
-                    "campaignKey" to campaignKey,
-                    "cutoffDay" to cutoffDay,
-                    "error" to (it.message ?: it::class.simpleName),
-                ),
-            )
-            return true
-        }
-        return targetId in SocialBondReconciler.blockingPlayerCrushPartners(playerId, emptyList(), edges)
-    }
 
     private suspend fun requireActiveSession(campaignKey: String, epoch: Long): Pair<BridgeSessionEntity, ServerStatusDto> {
         val session = bridgeSessionDao.requireSession(epoch, campaignKey, log)
