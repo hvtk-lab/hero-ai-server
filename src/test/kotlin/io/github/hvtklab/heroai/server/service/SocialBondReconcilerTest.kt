@@ -68,7 +68,7 @@ class SocialBondReconcilerTest {
                 bondEvidenceDao = db.bondEvidenceDao(),
                 socialBondDao = db.socialBondDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -119,7 +119,7 @@ class SocialBondReconcilerTest {
                 ),
                 deceasedHeroIds = setOf(sunJianDead),
             )
-            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(tick1), sessionEpoch = 1L, batchSequence = 1L))
+            ingestion.process(BridgeSendEventsRequest(campaignKey = key, events = listOf(tick1), sessionEpoch = 1L, batchSequence = 1L))
 
             val pairPlayerWu = HeroPair.of(player, wuGuotai)
             val pairDeadWu = HeroPair.of(sunJianDead, wuGuotai)
@@ -154,9 +154,9 @@ class SocialBondReconcilerTest {
                     )
                 },
             )
-            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(tick2), sessionEpoch = 1L, batchSequence = 2L))
+            ingestion.process(BridgeSendEventsRequest(campaignKey = key, events = listOf(tick2), sessionEpoch = 1L, batchSequence = 2L))
             // Repeat delivery must not duplicate PARTNER_DIED or SPOUSE.
-            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(tick2), sessionEpoch = 1L, batchSequence = 2L))
+            ingestion.process(BridgeSendEventsRequest(campaignKey = key, events = listOf(tick2), sessionEpoch = 1L, batchSequence = 2L))
 
             assertEquals(0, db.socialBondDao().countDuplicateActivePairs(key.value))
             val after150 = db.socialBondDao().findByPair(key.value, pairPlayerWu.heroA.value, pairPlayerWu.heroB.value)

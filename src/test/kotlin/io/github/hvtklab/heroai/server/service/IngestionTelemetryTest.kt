@@ -36,7 +36,7 @@ class IngestionTelemetryTest {
 
     @Test
     fun formattersIncludeStageBreakdownsAndThresholdsDefaultTo500Ms() {
-        assertEquals(500L, EventIngestionService.SLOW_THRESHOLD_MS)
+        assertEquals(500L, GameEventProcessor.SLOW_THRESHOLD_MS)
         assertEquals(500L, SessionService.SLOW_SYNC_THRESHOLD_MS)
 
         val dayTickLine = DayTickLatency(
@@ -113,7 +113,7 @@ class IngestionTelemetryTest {
 
             val ingestTimestampsNs = ArrayDeque<Long>()
             val ingestLogs = mutableListOf<String>()
-            val ingestionService = EventIngestionService(
+            val ingestionService = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -140,7 +140,7 @@ class IngestionTelemetryTest {
                 499_000_000L, // tickEnd (persist=249ms, total=498ms)
                 499_000_000L, // batchEnd (499ms)
             ))
-            val fastResult = ingestionService.ingest(
+            val fastResult = ingestionService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(DayTickEvent(GameDate(190, 3, 15), roster)),
@@ -158,7 +158,7 @@ class IngestionTelemetryTest {
                 550_000_000L, // tickEnd (180ms, total=550ms)
                 560_000_000L, // batchEnd (slow tick already logged)
             ))
-            val slowResult = ingestionService.ingest(
+            val slowResult = ingestionService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(DayTickEvent(GameDate(190, 3, 16), roster)),
@@ -175,7 +175,7 @@ class IngestionTelemetryTest {
             // Slow non-DayTick batch (600ms >= 500ms) -> logs batch summary
             ingestLogs.clear()
             ingestTimestampsNs.addAll(listOf(0L, 600_000_000L))
-            val battleResult = ingestionService.ingest(
+            val battleResult = ingestionService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(

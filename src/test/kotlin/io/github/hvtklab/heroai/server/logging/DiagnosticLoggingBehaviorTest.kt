@@ -38,7 +38,7 @@ import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import io.github.hvtklab.heroai.server.service.BridgeSessionConflict
 import io.github.hvtklab.heroai.server.service.CommandQueueService
 import io.github.hvtklab.heroai.server.service.EventIngestionResult
-import io.github.hvtklab.heroai.server.service.EventIngestionService
+import io.github.hvtklab.heroai.server.service.GameEventProcessor
 import io.github.hvtklab.heroai.server.service.SessionService
 import java.io.File
 import java.lang.reflect.Proxy
@@ -339,7 +339,7 @@ class DiagnosticLoggingBehaviorTest {
                 bridgeSessionDao = db.bridgeSessionDao(),
                 log = sessionLog,
             )
-            val ingestionService = EventIngestionService(
+            val ingestionService = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -377,7 +377,7 @@ class DiagnosticLoggingBehaviorTest {
             bridgeRecords.clear()
             val prov = ProvinceId("prov_1")
             val roster = (1..20).map { HeroSnapshot(HeroId("h_$it"), "Hero $it", provinceId = prov) }
-            ingestionService.ingest(
+            ingestionService.process(
                 BridgeSendEventsRequest(
                     campaignKey = key,
                     events = listOf(DayTickEvent(GameDate(190, 1, 2), roster)),
@@ -389,7 +389,7 @@ class DiagnosticLoggingBehaviorTest {
             assertEquals(0L, db.memoryDao().countActiveByCampaign(key.value))
 
             // Unknown campaign + incomplete command ack + invalid player decision emit WARN
-            val unknownResult = ingestionService.ingest(
+            val unknownResult = ingestionService.process(
                 BridgeSendEventsRequest(
                     campaignKey = CampaignKey("missing_camp"),
                     events = listOf(PlayerDecisionEvent(CommandId("cmd-missing"), 0)),
@@ -414,7 +414,7 @@ class DiagnosticLoggingBehaviorTest {
                     "requested=2" in it.message && "acked=1" in it.message
             })
 
-            ingestionService.ingest(
+            ingestionService.process(
                 BridgeSendEventsRequest(
                     campaignKey = key,
                     events = listOf(PlayerDecisionEvent(CommandId("cmd-unknown"), 0)),

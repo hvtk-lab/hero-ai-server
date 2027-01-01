@@ -180,7 +180,7 @@ class Review81R1ToR4RegressionTest {
                 pendingCommandDao = db.pendingCommandDao(), transactionRunner = tx, pendingChoiceDao = db.pendingChoiceDao(),
                 bridgeSessionDao = db.bridgeSessionDao(), bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                 pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                 dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
@@ -197,7 +197,7 @@ class Review81R1ToR4RegressionTest {
             ).campaignKey
 
             // Record unclassified romance between player and npcA.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -223,7 +223,7 @@ class Review81R1ToR4RegressionTest {
             db.pendingChoiceDao().upsertAll(
                 listOf(PendingChoiceEntity(key.value, "cmd-sworn-u", d1.gameDay, ContractJson.encodeToString<PendingChoiceContext>(choice))),
             )
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(PlayerDecisionEvent(CommandId("cmd-sworn-u"), 0, GameDate(195, 1, 2))),
@@ -253,7 +253,7 @@ class Review81R1ToR4RegressionTest {
                     pendingCommandDao = db.pendingCommandDao(), transactionRunner = tx, bridgeSessionDao = db.bridgeSessionDao(),
                     bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(), familyEvidenceDao = db.familyEvidenceDao(),
                 )
-                val ingestion = EventIngestionService(
+                val ingestion = GameEventProcessor(
                     campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                     pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                     dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
@@ -281,7 +281,7 @@ class Review81R1ToR4RegressionTest {
                 // R2.1: Half-siblings with empty live children both sides + U two-way -> MUST stay ACTIVE, no command, no REVOKED_KINSHIP.
                 val famA = NativeFamilySnapshot(fathers = setOf(father), mothers = emptySet(), children = emptySet(), siblings = emptyMap())
                 val famB = NativeFamilySnapshot(fathers = setOf(father), mothers = emptySet(), children = emptySet(), siblings = emptyMap())
-                ingestion.ingest(
+                ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                         events = listOf(
@@ -309,7 +309,7 @@ class Review81R1ToR4RegressionTest {
                 assertTrue(db.memoryDao().findActiveByCampaign(key.value).isEmpty())
 
                 // R2.2: One-sided U + other EMPTY still defers.
-                ingestion.ingest(
+                ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                         events = listOf(

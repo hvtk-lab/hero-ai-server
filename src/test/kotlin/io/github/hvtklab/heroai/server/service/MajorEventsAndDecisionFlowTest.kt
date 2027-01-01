@@ -55,7 +55,7 @@ class MajorEventsAndDecisionFlowTest {
             )
             var seq = 0
             val nextCmd = { CommandId("cmd-${++seq}") }
-            val eventService = EventIngestionService(
+            val eventService = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -109,7 +109,7 @@ class MajorEventsAndDecisionFlowTest {
             )
 
             // Advance to next month so monthly major events run alongside initial historical seeding
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(DayTickEvent(GameDate(190, 2, 1), listOf(liubei, guanyu, zhaoyun))),
@@ -128,7 +128,7 @@ class MajorEventsAndDecisionFlowTest {
             assertEquals(1, db.pendingChoiceDao().findActiveUnresolved(sync.campaignKey.value).size)
 
             // Out-of-bounds choiceIndex leaves pending choice unresolved
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(PlayerDecisionEvent(commandId = prompt.commandId, choiceIndex = 99)),
@@ -137,7 +137,7 @@ class MajorEventsAndDecisionFlowTest {
             assertEquals(1, db.pendingChoiceDao().findActiveUnresolved(sync.campaignKey.value).size)
 
             // Player accepts Zhao Yun's sworn brotherhood proposal
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(PlayerDecisionEvent(commandId = prompt.commandId, choiceIndex = 0)),
@@ -165,7 +165,7 @@ class MajorEventsAndDecisionFlowTest {
                     playerHero = HeroRef(playerId, "Liu Bei"),
                 ),
             )
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(DayTickEvent(GameDate(190, 1, 11), listOf(liubei, guanyu))),

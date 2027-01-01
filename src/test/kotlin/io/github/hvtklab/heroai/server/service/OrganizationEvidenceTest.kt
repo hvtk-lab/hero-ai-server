@@ -60,9 +60,9 @@ class OrganizationEvidenceTest {
             val services = Services(db)
             val key = services.sync(1, start, playerHeroId = principal)
             val request = batch.copy(campaignKey = key)
-            val accepted = services.ingestion.ingest(request)
+            val accepted = services.ingestion.process(request)
             // Repeat delivery is idempotent across both edges and coverage.
-            assertEquals(accepted, services.ingestion.ingest(request))
+            assertEquals(accepted, services.ingestion.process(request))
 
             val dao = db.organizationEvidenceDao()
             val householdOrg = playerHouseholdOrgId(principal.value)
@@ -177,7 +177,7 @@ class OrganizationEvidenceTest {
 
             // Day 100 (K19 refusal checkpoint + K9 separate Cao rosters + K16-K17 Xu Shu & Xun Yu):
             // Zheng Hun heads GI101415 and refused invitation (absent from playerHousehold, no oath).
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 1,
@@ -222,7 +222,7 @@ class OrganizationEvidenceTest {
             )
 
             // Day 105 (K19 still-available oath prompt checkpoint): still no roster admission or oath.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 2,
@@ -280,11 +280,11 @@ class OrganizationEvidenceTest {
                     ),
                 ),
             )
-            services.ingestion.ingest(day110Batch)
+            services.ingestion.process(day110Batch)
             // Duplicate batch delivery.
-            services.ingestion.ingest(day110Batch)
+            services.ingestion.process(day110Batch)
             // Fresh batch on day 111 with unchanged membership must NOT insert a second admission row.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 day110Batch.copy(
                     batchSequence = 4,
                     events = listOf((day110Batch.events.single() as DayTickEvent).copy(date = day111)),
@@ -309,7 +309,7 @@ class OrganizationEvidenceTest {
             assertEquals(BondType.SWORN_BOND, db.socialBondDao().findByHero(key.value, xunYu.value).single().bondType)
 
             // Day 115 (F2 failed read after confirmed membership): retainer read null -> Zheng Hun retained + UNAVAILABLE coverage.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 5,
@@ -334,7 +334,7 @@ class OrganizationEvidenceTest {
             )
 
             // Day 120: complete GI101415 read omits Zheng Hun (Zheng Mao head) and complete empty scenario GI101415 closes scenario edge.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 6,
@@ -352,7 +352,7 @@ class OrganizationEvidenceTest {
             assertTrue(dao.explainAffiliations(key.value, 120, zhengHun.value).affiliations.none { it.organizationScope == OrganizationScope.CLAN })
 
             // Day 125 (F2 complete empty household list): no active edge for Xun Yu + EMPTY coverage.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 7,
@@ -403,7 +403,7 @@ class OrganizationEvidenceTest {
             val dao = db.organizationEvidenceDao()
 
             // Day 100: valid retainer recorded for expectedPlayer.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 1,
@@ -418,7 +418,7 @@ class OrganizationEvidenceTest {
             )
 
             // Day 101: stale/mismatched principal arrives alongside a valid live clan update.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 2,
@@ -503,7 +503,7 @@ class OrganizationEvidenceTest {
         val key = withDatabase(path) { db ->
             val services = Services(db)
             val key = services.sync(1, start, playerHeroId = player)
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     events = listOf(
@@ -534,7 +534,7 @@ class OrganizationEvidenceTest {
             assertTrue(db.organizationEvidenceDao().explainAffiliations(key.value, 100).affiliations.isEmpty())
             assertEquals(BondType.SWORN_BOND, db.socialBondDao().findByHero(key.value, retainer.value).single().bondType)
 
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     sessionEpoch = 2,
@@ -580,7 +580,7 @@ class OrganizationEvidenceTest {
             familyEvidenceDao = db.familyEvidenceDao(),
             organizationEvidenceDao = db.organizationEvidenceDao(),
         )
-        val ingestion = EventIngestionService(
+        val ingestion = GameEventProcessor(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
             BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
             pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),

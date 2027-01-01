@@ -9,7 +9,7 @@ import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import io.github.hvtklab.heroai.server.service.CommandQueueService
-import io.github.hvtklab.heroai.server.service.EventIngestionService
+import io.github.hvtklab.heroai.server.service.GameEventProcessor
 import io.github.hvtklab.heroai.server.service.SessionService
 import io.github.hvtklab.heroai.server.service.SocialOverviewService
 import io.ktor.server.cio.CIO
@@ -44,7 +44,7 @@ fun main(args: Array<String>) {
         onCampaignReset = { onCampaignReset(it) },
     )
     val socialSettingsStore = SocialSettingsStore()
-    val eventIngestionService = EventIngestionService(
+    val gameEventProcessor = GameEventProcessor(
         campaignDao = database.campaignDao(),
         memoryDao = database.memoryDao(),
         relationshipDao = database.relationshipDao(),
@@ -64,7 +64,7 @@ fun main(args: Array<String>) {
         heroDirectoryDao = database.heroDirectoryDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
     )
-    onCampaignReset = eventIngestionService::invalidateCampaign
+    onCampaignReset = gameEventProcessor::invalidateCampaign
     val commandQueueService = CommandQueueService(
         socialBonds = database.socialBondDao(), relationships = database.relationshipDao(),
         pendingCommandDao = database.pendingCommandDao(),
@@ -75,7 +75,7 @@ fun main(args: Array<String>) {
     val socialOverviewService = SocialOverviewService(
         sessionService, database.bridgeSessionDao(), database.relationshipDao(), database.memoryDao(), transactionRunner,
         database.playerCrushDao(), database.socialBondDao(), database.familyEvidenceDao(),
-        scenarioProfileProvider = eventIngestionService::retainedProfileFor,
+        scenarioProfileProvider = gameEventProcessor::retainedProfileFor,
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
         bondEvidenceDao = database.bondEvidenceDao(),
@@ -83,7 +83,7 @@ fun main(args: Array<String>) {
     val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
         heroAiModule(
             sessionService = sessionService,
-            eventIngestionService = eventIngestionService,
+            gameEventProcessor = gameEventProcessor,
             commandQueueService = commandQueueService,
             socialOverviewService = socialOverviewService,
             dashboardDirectory = dashboardDirectory,

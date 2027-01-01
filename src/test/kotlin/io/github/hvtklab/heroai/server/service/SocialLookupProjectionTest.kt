@@ -60,7 +60,7 @@ class SocialLookupProjectionTest {
     private fun fixtureHarness(
         dbPath: String,
         profileProvider: (String) -> io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot? = { null },
-    ): Triple<SessionService, EventIngestionService, SocialOverviewService> {
+    ): Triple<SessionService, GameEventProcessor, SocialOverviewService> {
         val db = openHeroAiDatabase(dbPath)
         val tx = RoomTransactionRunner(db)
         val session = SessionService(
@@ -77,7 +77,7 @@ class SocialLookupProjectionTest {
             heroDirectoryDao = db.heroDirectoryDao(),
             nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
         )
-        val ingestion = EventIngestionService(
+        val ingestion = GameEventProcessor(
             campaignDao = db.campaignDao(),
             memoryDao = db.memoryDao(),
             relationshipDao = db.relationshipDao(),
@@ -138,7 +138,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -170,7 +170,7 @@ class SocialLookupProjectionTest {
             val mother2 = HeroId("hero_mother_2")
             val unknownParent = HeroId("hero_unknown_parent")
 
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key,
                     sessionEpoch = 1L,
@@ -292,7 +292,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -330,7 +330,7 @@ class SocialLookupProjectionTest {
 
             // Day 1: Xun Shuang heads GI_XUN with Xun Yu; Xiahou Yuan is borrowed retainer of Cao Cao and in GI_XIAHOU;
             // Xun Yu is also Cao Cao's retainer.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key,
                     sessionEpoch = 1L,
@@ -391,7 +391,7 @@ class SocialLookupProjectionTest {
             assertEquals(LookupFactCode.CLAN_MEMBER, xunYuRowFromShuang.facts.single().code)
 
             // Day 2: Household read fails (null) -> retains BORROWED_RETAINER / FELLOW_RETAINER as LAST_KNOWN + HOUSEHOLD_INCOMPLETE
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key,
                     sessionEpoch = 1L,
@@ -415,7 +415,7 @@ class SocialLookupProjectionTest {
             assertEquals(LookupFactStatus.LAST_KNOWN, failedView.rows.first { it.partner.heroId == xiahouYuan }.facts.first().status)
 
             // Day 3: Complete household read omits Xiahou Yuan -> ends Xiahou Yuan's service & fellow retainer link, clan survives
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key,
                     sessionEpoch = 1L,
@@ -580,7 +580,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -612,7 +612,7 @@ class SocialLookupProjectionTest {
             val heroDisputedFather2 = HeroId("hero_f2")
             val clanScenario = ClanId("GI_SCEN")
 
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key,
                     sessionEpoch = 1L,
@@ -687,7 +687,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -732,7 +732,7 @@ class SocialLookupProjectionTest {
                     memberHeroIds = members.toSet(),
                 )
             }
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key,
                     sessionEpoch = 1L,
@@ -784,7 +784,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -814,7 +814,7 @@ class SocialLookupProjectionTest {
             val key = sync.campaignKey
 
             // Day 1: regular = {A}, borrowed = {A}
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -827,7 +827,7 @@ class SocialLookupProjectionTest {
                 ),
             )
             // Day 2: regular = {B}, borrowed = null (A lingers only in unavailable borrowed slot)
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -847,7 +847,7 @@ class SocialLookupProjectionTest {
             assertEquals(LookupFactCode.HOUSEHOLD_PRINCIPAL, viewB.rows.single { it.partner.heroId == p }.facts.single().code)
 
             // Day 3: Adding shared live clan lets A and B see each other via Clan only (no Household fact or filter)
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(
@@ -887,7 +887,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -916,7 +916,7 @@ class SocialLookupProjectionTest {
             val key = sync.campaignKey
 
             // Day 1: regular = {A, B}, borrowed = null -> ACTIVE (borrowed slot unavailable doesn't degrade regular peers)
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -932,7 +932,7 @@ class SocialLookupProjectionTest {
             assertEquals(LookupFactStatus.ACTIVE, d1A.rows.single { it.partner.heroId == b }.facts.single().status)
 
             // Day 2: regular = null -> LAST_KNOWN + HOUSEHOLD_INCOMPLETE
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -949,7 +949,7 @@ class SocialLookupProjectionTest {
             assertTrue(LookupCoverageNotice.HOUSEHOLD_INCOMPLETE in d2A.coverageNotices)
 
             // Day 3: regular = {B} -> link ends
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(
@@ -993,7 +993,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -1022,7 +1022,7 @@ class SocialLookupProjectionTest {
             val key = sync.campaignKey
 
             // Day 1: A and B both declare father F
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -1039,7 +1039,7 @@ class SocialLookupProjectionTest {
                 ),
             )
             // Day 2: A still declares F, B's fathers slot becomes null (UNAVAILABLE)
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -1091,7 +1091,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -1122,7 +1122,7 @@ class SocialLookupProjectionTest {
 
             // Variant 1: Shared father F + shared mother M, then B.FATHERS becomes null -> SIBLING stays ACTIVE via M,
             // but FULL certainty degrades to null + FAMILY_INCOMPLETE because B.FATHERS is unavailable.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -1137,7 +1137,7 @@ class SocialLookupProjectionTest {
                     ),
                 ),
             )
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -1160,7 +1160,7 @@ class SocialLookupProjectionTest {
             assertEquals(listOf(LookupCoverageNotice.FAMILY_INCOMPLETE), v1.coverageNotices)
 
             // Variant 2: B.FATHERS recovers = {F} -> FULL restored, no coverage notice
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(
@@ -1182,7 +1182,7 @@ class SocialLookupProjectionTest {
             assertTrue(v2.coverageNotices.isEmpty())
 
             // Variant 3: B.FATHERS = {} and B.MOTHERS = {} -> sibling tie removed cleanly
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 4L,
                     events = listOf(
@@ -1217,7 +1217,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -1247,7 +1247,7 @@ class SocialLookupProjectionTest {
             val key = sync.campaignKey
 
             // Day 1: A -> mid (FATHER), gp -> mid (CHILD, reverse step owned by gp!)
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -1264,7 +1264,7 @@ class SocialLookupProjectionTest {
                 ),
             )
             // Day 2: Only unrelated's fathers slot is unavailable -> A -> GP stays ACTIVE with NO notice for A!
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -1288,7 +1288,7 @@ class SocialLookupProjectionTest {
             assertTrue(cleanView.coverageNotices.isEmpty())
 
             // Day 3: gp.CHILDREN becomes unavailable (original owner of the reverse edge!) -> A -> GP becomes LAST_KNOWN + FAMILY_INCOMPLETE
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(
@@ -1329,7 +1329,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -1358,7 +1358,7 @@ class SocialLookupProjectionTest {
             )
             val key = sync.campaignKey
 
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -1419,7 +1419,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -1451,7 +1451,7 @@ class SocialLookupProjectionTest {
             )
             val key = sync.campaignKey
 
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -1507,7 +1507,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -1536,7 +1536,7 @@ class SocialLookupProjectionTest {
             val key = sync.campaignKey
 
             // Day 1: A declares father F + explicit BROTHER B; B declares father F
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -1552,7 +1552,7 @@ class SocialLookupProjectionTest {
                 ),
             )
             // Day 2: A's SIBLINGS slot becomes null (stale), but shared father F is still fresh!
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -1593,7 +1593,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -1622,7 +1622,7 @@ class SocialLookupProjectionTest {
             val key = sync.campaignKey
 
             // Day 1: B declares F as father and M as mother; F and M declare B as child.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -1639,7 +1639,7 @@ class SocialLookupProjectionTest {
                 ),
             )
             // Day 2: B.fathers = null and B.mothers = null, while F.children and M.children still have B.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -1671,7 +1671,7 @@ class SocialLookupProjectionTest {
             assertEquals(LookupFactStatus.ACTIVE, factFB.status)
 
             // Day 3: B.fathers and B.mothers read cleanly again -> restore FATHER / MOTHER.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(
@@ -1710,7 +1710,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -1739,7 +1739,7 @@ class SocialLookupProjectionTest {
             val key = sync.campaignKey
 
             // Day 1: B -> F (father), F -> B (child), F -> G (father).
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -1756,7 +1756,7 @@ class SocialLookupProjectionTest {
                 ),
             )
             // Day 2: B.fathers = null, F.children still has B -> B->G is GRANDPARENT ACTIVE with lineage == null.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -1780,7 +1780,7 @@ class SocialLookupProjectionTest {
             assertEquals(listOf(LookupCoverageNotice.FAMILY_INCOMPLETE), viewB2.coverageNotices)
 
             // Day 3: F.children = null as well -> entire B-F link is stale -> B->G becomes LAST_KNOWN.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(
@@ -1820,7 +1820,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -1848,7 +1848,7 @@ class SocialLookupProjectionTest {
             val key = sync.campaignKey
 
             // Day 1: B declares F in both LIVE and SCENARIO fathers; F declares B in LIVE children.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -1870,7 +1870,7 @@ class SocialLookupProjectionTest {
                 ),
             )
             // Day 2: B.liveFamily.fathers = null, but B.scenarioFamily.fathers still confirms F.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -1898,7 +1898,7 @@ class SocialLookupProjectionTest {
             assertEquals(FamilyEvidenceSource.SCENARIO, factBF2.source)
 
             // Day 3: Empty set confirms slot ended (no longer unavailable) -> scenario still keeps FATHER, then rewind to Day 1 restores LIVE.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(
@@ -1970,7 +1970,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -2003,7 +2003,7 @@ class SocialLookupProjectionTest {
             val key = sync.campaignKey
 
             // Day 1: A, B, C share father F; A declares BROTHER B and SISTER C.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -2027,7 +2027,7 @@ class SocialLookupProjectionTest {
             )
 
             // Day 2: A.siblings = null (stale), shared father F still fresh.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -2079,7 +2079,7 @@ class SocialLookupProjectionTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -2110,7 +2110,7 @@ class SocialLookupProjectionTest {
             val key = sync.campaignKey
 
             // Day 1: A & B share father F and mother M, plus explicit BROTHER B.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -2126,7 +2126,7 @@ class SocialLookupProjectionTest {
                 ),
             )
             // Day 2: Stale siblings -> neutral SIBLING FULL.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -2142,7 +2142,7 @@ class SocialLookupProjectionTest {
                 ),
             )
             // Day 3: Re-confirm BROTHER + add real shared LIVE clan -> exactly 2 facts (BROTHER FULL + CLAN_MEMBER).
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(

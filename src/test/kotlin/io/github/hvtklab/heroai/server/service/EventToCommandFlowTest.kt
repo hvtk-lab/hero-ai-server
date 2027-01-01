@@ -77,7 +77,7 @@ class EventToCommandFlowTest {
                 transactionRunner = tx,
             )
             var cmdSeq = 0
-            val eventService = EventIngestionService(
+            val eventService = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -116,7 +116,7 @@ class EventToCommandFlowTest {
 
             // 7 consecutive wins with the same pair -> battleCompat capped at +18 (7 * 3 = 21 -> 18)
             repeat(7) { idx ->
-                val result = eventService.ingest(
+                val result = eventService.process(
                     BridgeSendEventsRequest(
                         campaignKey = sync1.campaignKey,
                         events = listOf(
@@ -165,7 +165,7 @@ class EventToCommandFlowTest {
                     playerHero = HeroRef(HeroId("hero_caocao"), "Cao Cao"),
                 ),
             )
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(
@@ -194,7 +194,7 @@ class EventToCommandFlowTest {
 
             // DayTick +7 days triggers weekly province social interaction
             val prov = ProvinceId("prov_yan")
-            val dayTickAck = eventService.ingest(
+            val dayTickAck = eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(
@@ -228,7 +228,7 @@ class EventToCommandFlowTest {
         assertEquals(listOf(startDate.gameDay + 7, startDate.gameDay + 14), jumpMemories)
 
         // Follow-up +4 days (190-06-22 = +21 from start) triggers the next 7-day step at +21
-        eventService.ingest(
+        eventService.process(
             BridgeSendEventsRequest(
                 campaignKey = sync.campaignKey,
                 events = listOf(DayTickEvent(date = GameDate(190, 6, 22), heroes = heroes)),
@@ -274,7 +274,7 @@ class EventToCommandFlowTest {
     private class Jump(
         val db: HeroAiDatabase,
         val sessions: SessionService,
-        val eventService: EventIngestionService,
+        val eventService: GameEventProcessor,
         val campaign: CampaignRef,
         val sync: ServerSyncSessionResponse,
         val heroes: List<HeroSnapshot>,
@@ -294,7 +294,7 @@ class EventToCommandFlowTest {
                 transactionRunner = tx,
             )
             var cmdSeq = 0
-            val eventService = EventIngestionService(
+            val eventService = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -340,7 +340,7 @@ class EventToCommandFlowTest {
             )
 
             // Jump +17 days (190-06-18): catches up +7 (06-08) and +14 (06-15), keeping phase at +14
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(DayTickEvent(date = GameDate(190, 6, 18), heroes = heroes)),
@@ -373,7 +373,7 @@ class EventToCommandFlowTest {
                 organizationEvidenceDao = db.organizationEvidenceDao(),
             )
             var cmdSeq = 0
-            val eventService = EventIngestionService(
+            val eventService = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -460,7 +460,7 @@ class EventToCommandFlowTest {
             )
 
             // Day 100: issue proposal with choice open.
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = keyA,
                     events = listOf(DayTickEvent(day100, baseHeroes)),
@@ -501,9 +501,9 @@ class EventToCommandFlowTest {
                 sessionEpoch = 1,
                 batchSequence = 2,
             )
-            eventService.ingest(day101Batch)
+            eventService.process(day101Batch)
             // Repeat delivery -> idempotent.
-            eventService.ingest(day101Batch)
+            eventService.process(day101Batch)
 
             assertTrue(db.pendingChoiceDao().findActiveUnresolved(keyA.value).isEmpty())
             assertTrue(db.pendingCommandDao().findUnacked(keyA.value).none { it.commandId == originalCmdId })
@@ -528,7 +528,7 @@ class EventToCommandFlowTest {
                 ),
                 baseHeroes[2],
             )
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = keyA,
                     events = listOf(DayTickEvent(day102, clearedHeroes)),
@@ -537,7 +537,7 @@ class EventToCommandFlowTest {
                 ),
             )
             // Later eligible month may issue a FRESH command ID.
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = keyA,
                     events = listOf(DayTickEvent(laterMonth, clearedHeroes)),
@@ -550,7 +550,7 @@ class EventToCommandFlowTest {
             assertTrue(freshChoices.single().commandId != originalCmdId, "Fresh offer must use a new command ID")
 
             // Old reply cannot accept the new offer.
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = keyA,
                     events = listOf(PlayerDecisionEvent(CommandId(originalCmdId), choiceIndex = 0, date = laterMonth)),
@@ -602,7 +602,7 @@ class EventToCommandFlowTest {
                     familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
                 )
                 var seq = 0
-                val ingestion = EventIngestionService(
+                val ingestion = GameEventProcessor(
                     db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                     BattleBondProcessor(random = Random(3), nextCommandId = { CommandId("c-${++seq}") }),
                     DailySocialProcessor(random = Random(3), nextCommandId = { CommandId("c-${++seq}") }),
@@ -656,19 +656,19 @@ class EventToCommandFlowTest {
                 )
 
                 // Batch 1 establishes the persisted initial roster.
-                ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(DayTickEvent(day1, initialRoster)), sessionEpoch = 1, batchSequence = 1))
+                ingestion.process(BridgeSendEventsRequest(campaignKey = key, events = listOf(DayTickEvent(day1, initialRoster)), sessionEpoch = 1, batchSequence = 1))
 
                 val tickEvent = DayTickEvent(day2, updatedRoster, deceasedHeroIds = if (confirmedDeath) setOf(other) else null)
                 val replyEvent = PlayerDecisionEvent(cmdId, choiceIndex = 0, date = day2)
                 if (sameBatch) {
                     val ordered = if (reverseOrder) listOf(replyEvent, tickEvent) else listOf(tickEvent, replyEvent)
                     val batch = BridgeSendEventsRequest(campaignKey = key, events = ordered, sessionEpoch = 1, batchSequence = 2)
-                    ingestion.ingest(batch)
-                    ingestion.ingest(batch) // duplicate reply is idempotent
+                    ingestion.process(batch)
+                    ingestion.process(batch) // duplicate reply is idempotent
                 } else {
-                    ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(tickEvent), sessionEpoch = 1, batchSequence = 2))
-                    ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(replyEvent), sessionEpoch = 1, batchSequence = 3))
-                    ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(replyEvent), sessionEpoch = 1, batchSequence = 4))
+                    ingestion.process(BridgeSendEventsRequest(campaignKey = key, events = listOf(tickEvent), sessionEpoch = 1, batchSequence = 2))
+                    ingestion.process(BridgeSendEventsRequest(campaignKey = key, events = listOf(replyEvent), sessionEpoch = 1, batchSequence = 3))
+                    ingestion.process(BridgeSendEventsRequest(campaignKey = key, events = listOf(replyEvent), sessionEpoch = 1, batchSequence = 4))
                 }
                 return db.socialBondDao().findByPair(key.value, playerNpc.heroA.value, playerNpc.heroB.value)
                     .firstOrNull { it.status == SocialBondStatus.ACTIVE }?.bondType
@@ -727,7 +727,7 @@ class EventToCommandFlowTest {
                 bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1), nextCommandId = { CommandId("c-${++seq}") }),
                 DailySocialProcessor(random = Random(1), nextCommandId = { CommandId("c-${++seq}") }),
@@ -779,7 +779,7 @@ class EventToCommandFlowTest {
                 hero.copy(nativeSocial = hero.nativeSocial?.copy(bonds = NativeBondSnapshot(emptySet(), emptyMap(), emptySet())))
             }
             suspend fun tick(date: GameDate, batch: Long, roster: List<HeroSnapshot>) {
-                ingestion.ingest(BridgeSendEventsRequest(
+                ingestion.process(BridgeSendEventsRequest(
                     campaignKey = key, events = listOf(DayTickEvent(date, roster, repairSnapshotId = if (legacy) null else "capture-$batch")), sessionEpoch = 1, batchSequence = batch,
                 ))
             }

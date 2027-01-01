@@ -36,7 +36,7 @@ import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import io.github.hvtklab.heroai.server.service.CommandQueueService
-import io.github.hvtklab.heroai.server.service.EventIngestionService
+import io.github.hvtklab.heroai.server.service.GameEventProcessor
 import io.github.hvtklab.heroai.server.service.SessionService
 import io.github.hvtklab.heroai.server.service.SocialOverviewService
 import io.ktor.client.request.get
@@ -73,7 +73,7 @@ class ServerRoutesTest {
                 transactionRunner = tx,
             )
             val settings = SocialSettingsStore()
-            val eventIngestionService = EventIngestionService(
+            val gameEventProcessor = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -89,7 +89,7 @@ class ServerRoutesTest {
                 transactionRunner = tx,
             )
             application {
-                heroAiModule(sessionService, eventIngestionService, commandQueueService, socialSettingsStore = settings)
+                heroAiModule(sessionService, gameEventProcessor, commandQueueService, socialSettingsStore = settings)
             }
 
             val ready = client.get("/ready")
@@ -212,7 +212,7 @@ class ServerRoutesTest {
                 transactionRunner = tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
             )
-            val eventIngestionService = EventIngestionService(
+            val gameEventProcessor = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -241,7 +241,7 @@ class ServerRoutesTest {
             )
             application {
                 heroAiModule(
-                    sessionService, eventIngestionService, commandQueueService,
+                    sessionService, gameEventProcessor, commandQueueService,
                     socialOverviewService = socialOverviewService,
                 )
             }
@@ -316,7 +316,7 @@ class ServerRoutesTest {
                 transactionRunner = tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
             )
-            val eventIngestionService = EventIngestionService(
+            val gameEventProcessor = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -345,7 +345,7 @@ class ServerRoutesTest {
             )
             application {
                 heroAiModule(
-                    sessionService, eventIngestionService, commandQueueService,
+                    sessionService, gameEventProcessor, commandQueueService,
                     socialOverviewService = socialOverviewService,
                 )
             }
@@ -430,7 +430,7 @@ class ServerRoutesTest {
                 bridgeSessionDao = db.bridgeSessionDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val eventIngestionService = EventIngestionService(
+            val gameEventProcessor = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
                 bridgeSessionDao = db.bridgeSessionDao(),
@@ -442,7 +442,7 @@ class ServerRoutesTest {
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
             application {
-                heroAiModule(sessionService, eventIngestionService, commandQueueService, socialOverviewService)
+                heroAiModule(sessionService, gameEventProcessor, commandQueueService, socialOverviewService)
             }
 
             // Omitting schemaVersion in raw JSON decodes as legacy 1 and MUST be rejected without creating a session.

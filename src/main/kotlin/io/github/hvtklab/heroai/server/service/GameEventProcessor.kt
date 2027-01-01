@@ -93,7 +93,7 @@ internal data class DayTickLatency(
 }
 
 @OptIn(ExperimentalUuidApi::class)
-class EventIngestionService(
+class GameEventProcessor(
     private val campaignDao: CampaignDao,
     private val memoryDao: MemoryDao,
     private val relationshipDao: RelationshipDao,
@@ -124,7 +124,7 @@ class EventIngestionService(
 ) {
     internal companion object {
         const val SLOW_THRESHOLD_MS = 500L
-        private val logger = LoggerFactory.getLogger(EventIngestionService::class.java)
+        private val logger = LoggerFactory.getLogger(GameEventProcessor::class.java)
         private fun nanosToMs(nanos: Long): Long = (nanos / 1_000_000L).coerceAtLeast(0L)
     }
 
@@ -160,7 +160,7 @@ class EventIngestionService(
      *
      * Complexity: Sum of event handlers (`O(E_battle * (P + U^2 log R) + E_tick * (R log R + Q * M * T))` across the batch).
      */
-    suspend fun ingest(request: BridgeSendEventsRequest): EventIngestionResult {
+    suspend fun process(request: BridgeSendEventsRequest): EventIngestionResult {
         val batchStartNs = nanoTime()
         var loggedSlowDayTick = false
         var queuedInBatch = 0

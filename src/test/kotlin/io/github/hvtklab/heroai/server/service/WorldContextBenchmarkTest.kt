@@ -50,7 +50,7 @@ class WorldContextBenchmarkTest {
             )
             var commandNumber = 0
             val nextId = { CommandId("benchmark-${++commandNumber}") }
-            val processor = EventIngestionService(
+            val processor = GameEventProcessor(
                 db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                 BattleBondProcessor(Random(1), nextId), DailySocialProcessor(random = Random(1), nextCommandId = nextId),
                 MonthlyDecayProcessor(nextId), tx,
@@ -87,7 +87,7 @@ class WorldContextBenchmarkTest {
             ).campaignKey
             var sequence = 0L
             suspend fun tick(date: GameDate) {
-                val receipt = processor.ingest(
+                val receipt = processor.process(
                     BridgeSendEventsRequest(
                         campaignKey = key, events = listOf(DayTickEvent(date, roster, liveClans = clans)),
                         sessionEpoch = 1L, batchSequence = ++sequence,
