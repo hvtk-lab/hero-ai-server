@@ -1,16 +1,23 @@
 package io.github.hvtklab.heroai.server.service
 
+import io.github.hvtklab.heroai.contract.ContractJson
+import io.github.hvtklab.heroai.contract.command.PromptPlayerChoiceCommand
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.id.ClanId
+import io.github.hvtklab.heroai.contract.common.id.CommandId
+import io.github.hvtklab.heroai.contract.common.id.FactionId
 import io.github.hvtklab.heroai.contract.common.id.HeroId
 import io.github.hvtklab.heroai.contract.common.id.ScenarioId
 import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
 import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroGender
 import io.github.hvtklab.heroai.contract.hero.HeroRef
 import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.hero.HeroStats
 import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.session.ContractProtocol
+import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeClanSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
@@ -19,6 +26,8 @@ import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
+import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationSource
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
@@ -45,6 +54,7 @@ class CrushReconciliationTest {
         val session: SessionService,
         val ingestion: EventIngestionService,
         val overview: SocialOverviewService,
+        val queue: CommandQueueService,
         val audits: MutableList<String>,
     )
 
@@ -80,8 +90,11 @@ class CrushReconciliationTest {
                 else -> null
             }
         } as org.slf4j.Logger
+        var cmdSeq = 0
+        val nextCmd = { CommandId("cmd-${++cmdSeq}") }
         val session = SessionService(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(), tx,
+            pendingChoiceDao = db.pendingChoiceDao(),
             bridgeSessionDao = db.bridgeSessionDao(),
             specialRelationDao = db.specialRelationDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
@@ -91,6 +104,9 @@ class CrushReconciliationTest {
         val ingestion = EventIngestionService(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
             BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
+            monthlyMajorEventsProcessor = MonthlyMajorEventsProcessor(random = Random(0), nextCommandId = nextCmd),
+            pendingChoiceDao = db.pendingChoiceDao(),
+            nextCommandId = nextCmd,
             bridgeSessionDao = db.bridgeSessionDao(),
             specialRelationDao = db.specialRelationDao(),
             playerCrushDao = db.playerCrushDao(),
@@ -107,7 +123,8 @@ class CrushReconciliationTest {
             organizationEvidenceDao = db.organizationEvidenceDao(),
             heroDirectoryDao = db.heroDirectoryDao(),
         )
-        return Harness(db, session, ingestion, overview, audits)
+        val queue = CommandQueueService(db.pendingCommandDao(), tx, db.bridgeSessionDao())
+        return Harness(db, session, ingestion, overview, queue, audits)
     }
 
     private fun syncReq(
@@ -445,8 +462,8 @@ class CrushReconciliationTest {
     }
 
     @Test
-    fun sameTickKinshipPrecedesChoiceAndChoiceOnlyTickDoesNotMutateDb() = runTest {
-        val dir = Files.createTempDirectory("hvtk-69-f6-choice-order").toFile()
+    fun newKinshipSweepsMarkOnRosterTick() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-r3-sweep-roster").toFile()
         val dbFile = File(dir, "memory.db")
         val h = openHarness(dbFile)
         try {
@@ -481,20 +498,306 @@ class CrushReconciliationTest {
                 ),
             )
             assertTrue(h.db.playerCrushDao().findHeroIdsByCampaign(key.value).isEmpty())
-
-            // Re-seed directly to simulate a choice-only tick (empty heroes) with persisted prohibited kinship:
-            // choice-only tick must NOT mutate player_crushes in DB.
-            h.db.playerCrushDao().upsert(PlayerCrushEntity(key.value, a.value, 999L))
-            h.ingestion.ingest(
-                BridgeSendEventsRequest(
-                    campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
-                    events = listOf(DayTickEvent(date = GameDate(190, 3, 4), heroes = emptyList())),
-                ),
-            )
-            assertEquals(listOf(a.value), h.db.playerCrushDao().findHeroIdsByCampaign(key.value))
+            assertEquals(1, h.audits.count { it.contains("player_crush_reconcile") })
         } finally {
             h.db.close()
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun noRosterTickDoesNotMutateCrushes() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-r3-no-roster").toFile()
+        val dbFile = File(dir, "memory.db")
+        val h = openHarness(dbFile)
+        try {
+            val p = HeroId("hero_p")
+            val a = HeroId("hero_a")
+            val f = HeroId("hero_f")
+            val key = h.session.syncSession(syncReq(p, date = GameDate(190, 3, 15))).campaignKey
+
+            // Persist prohibited kinship on day 190-3-16, then re-seed crush directly.
+            h.ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = GameDate(190, 3, 16),
+                            heroes = listOf(
+                                HeroSnapshot(p, "P", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f)))),
+                                HeroSnapshot(a, "A", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f)))),
+                                HeroSnapshot(f, "F"),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            h.db.playerCrushDao().upsert(PlayerCrushEntity(key.value, a.value, 999L))
+
+            // Month rollover (190-4-1) with empty roster must NOT mutate DB or create choices.
+            h.ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
+                    events = listOf(DayTickEvent(date = GameDate(190, 4, 1), heroes = emptyList())),
+                ),
+            )
+            assertEquals(listOf(a.value), h.db.playerCrushDao().findHeroIdsByCampaign(key.value))
+            assertTrue(h.db.pendingChoiceDao().findActiveUnresolved(key.value).isEmpty())
+            assertTrue(h.queue.poll(key, 1L).commands.isEmpty())
+        } finally {
+            h.db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    // ---- R3.1 - R3.6: Monthly Love Rival integration tests ----
+
+    private suspend fun setupMonthlyRivalFixture(
+        h: Harness,
+        seedCrush: Boolean,
+        crushMarkedAt: Long = 7777L,
+    ): io.github.hvtklab.heroai.contract.common.id.CampaignKey {
+        val p = HeroId("hero_p")
+        val a = HeroId("hero_a")
+        val s = HeroId("hero_s")
+        val start = GameDate(190, 3, 15)
+        val key = h.session.syncSession(syncReq(p, date = start)).campaignKey
+        h.db.relationshipDao().upsert(
+            RelationshipEntity(
+                campaignKey = key.value,
+                heroAId = minOf(s.value, a.value),
+                heroBId = maxOf(s.value, a.value),
+                gameDay = start.gameDay,
+                favor = 900,
+                favorBToA = 900,
+                stageAToB = RelationStage.GOOD_FRIEND,
+                stageBToA = RelationStage.GOOD_FRIEND,
+            ),
+        )
+        if (seedCrush) {
+            h.db.playerCrushDao().upsert(PlayerCrushEntity(key.value, a.value, crushMarkedAt))
+        }
+        return key
+    }
+
+    private fun monthlyRivalRoster(
+        playerSocial: NativeSocialSnapshot? = null,
+        crushSocial: NativeSocialSnapshot? = null,
+        extraHeroes: List<HeroSnapshot> = emptyList(),
+    ): List<HeroSnapshot> {
+        val faction = FactionId("han")
+        return listOf(
+            HeroSnapshot(
+                heroId = HeroId("hero_p"), name = "Player", factionId = faction,
+                gender = HeroGender.UNKNOWN, age = 25, stats = HeroStats(valor = 90),
+                isPlayerCrush = false, nativeSocial = playerSocial,
+            ),
+            HeroSnapshot(
+                heroId = HeroId("hero_s"), name = "Suitor", factionId = faction,
+                gender = HeroGender.MALE, age = 28, stats = HeroStats(valor = 100),
+                traits = listOf("LikeWine"), isPlayerCrush = false,
+            ),
+            HeroSnapshot(
+                heroId = HeroId("hero_a"), name = "Crush", factionId = faction,
+                gender = HeroGender.FEMALE, age = 20, isCivil = true,
+                stats = HeroStats(intelligence = 88, charm = 98),
+                traits = listOf("LikeWine"), isPlayerCrush = false, nativeSocial = crushSocial,
+            ),
+        ) + extraHeroes
+    }
+
+    private suspend fun loveRivalChoicesFor(h: Harness, campaignKey: String, suitor: HeroId, crush: HeroId): List<PendingChoiceContext.LoveRival> =
+        h.db.pendingChoiceDao().findActiveUnresolved(campaignKey)
+            .map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
+            .filterIsInstance<PendingChoiceContext.LoveRival>()
+            .filter { it.suitorId == suitor && it.crushId == crush }
+
+    @Test
+    fun r3_1_allowedCrushTriggersLoveRivalOnMonthRollover() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-r3-1-allowed").toFile()
+        val h = openHarness(File(dir, "memory.db"))
+        try {
+            val key = setupMonthlyRivalFixture(h, seedCrush = true, crushMarkedAt = 7777L)
+            h.ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(DayTickEvent(GameDate(190, 4, 1), monthlyRivalRoster())),
+                ),
+            )
+
+            // Crush retained with original timestamp; exactly 1 Love Rival pending choice and matching prompt command.
+            assertEquals(listOf("hero_a"), h.db.playerCrushDao().findHeroIdsByCampaign(key.value))
+            val choices = loveRivalChoicesFor(h, key.value, HeroId("hero_s"), HeroId("hero_a"))
+            assertEquals(1, choices.size)
+            val prompts = h.queue.poll(key, 1L).commands
+                .filterIsInstance<PromptPlayerChoiceCommand>()
+                .filter { it.commandId == choices.single().commandId }
+            assertEquals(1, prompts.size)
+            assertEquals("social.rival.choice.reject", prompts.single().choices[3].templateKey)
+        } finally {
+            h.db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun r3_2_unmarkedCrushDoesNotTriggerLoveRival() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-r3-2-unmarked").toFile()
+        val h = openHarness(File(dir, "memory.db"))
+        try {
+            val key = setupMonthlyRivalFixture(h, seedCrush = false)
+            h.ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(DayTickEvent(GameDate(190, 4, 1), monthlyRivalRoster())),
+                ),
+            )
+
+            assertTrue(h.db.playerCrushDao().findHeroIdsByCampaign(key.value).isEmpty())
+            assertTrue(loveRivalChoicesFor(h, key.value, HeroId("hero_s"), HeroId("hero_a")).isEmpty())
+            val rivalPrompts = h.queue.poll(key, 1L).commands
+                .filterIsInstance<PromptPlayerChoiceCommand>()
+                .filter { it.choices.any { c -> c.templateKey == "social.rival.choice.reject" } }
+            assertTrue(rivalPrompts.isEmpty())
+        } finally {
+            h.db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun r3_3_blockedKinshipSweepsBeforeMonthlyLoveRival() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-r3-3-blocked").toFile()
+        val h = openHarness(File(dir, "memory.db"))
+        try {
+            val f = HeroId("hero_f")
+            val key = setupMonthlyRivalFixture(h, seedCrush = true)
+            val roster = monthlyRivalRoster(
+                playerSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f))),
+                crushSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f))),
+                extraHeroes = listOf(HeroSnapshot(f, "Father")),
+            )
+            h.ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(DayTickEvent(GameDate(190, 4, 1), roster)),
+                ),
+            )
+
+            assertTrue(h.db.playerCrushDao().findHeroIdsByCampaign(key.value).isEmpty())
+            assertEquals(1, h.audits.count { it.contains("player_crush_reconcile") && it.contains("hero_a") })
+            assertTrue(loveRivalChoicesFor(h, key.value, HeroId("hero_s"), HeroId("hero_a")).isEmpty())
+            val rivalPrompts = h.queue.poll(key, 1L).commands
+                .filterIsInstance<PromptPlayerChoiceCommand>()
+                .filter { it.choices.any { c -> c.templateKey == "social.rival.choice.reject" } }
+            assertTrue(rivalPrompts.isEmpty())
+        } finally {
+            h.db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun r3_4_deferredDisputeRetainsCrushButExcludesFromMonthlyLoveRival() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-r3-4-deferred").toFile()
+        val h = openHarness(File(dir, "memory.db"))
+        try {
+            val a = HeroId("hero_a")
+            val key = setupMonthlyRivalFixture(h, seedCrush = true)
+            val roster = monthlyRivalRoster(
+                playerSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(a), mothers = setOf(a))),
+            )
+            h.ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(DayTickEvent(GameDate(190, 4, 1), roster)),
+                ),
+            )
+
+            // DEFERRED: retained in DB, no delete audit, AND excluded from Love Rival!
+            assertEquals(listOf("hero_a"), h.db.playerCrushDao().findHeroIdsByCampaign(key.value))
+            assertEquals(0, h.audits.count { it.contains("player_crush_reconcile") })
+            assertTrue(loveRivalChoicesFor(h, key.value, HeroId("hero_s"), HeroId("hero_a")).isEmpty())
+            val rivalPrompts = h.queue.poll(key, 1L).commands
+                .filterIsInstance<PromptPlayerChoiceCommand>()
+                .filter { it.choices.any { c -> c.templateKey == "social.rival.choice.reject" } }
+            assertTrue(rivalPrompts.isEmpty())
+        } finally {
+            h.db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun r3_5_emptyRosterMonthRolloverRetainsCrushWithoutCreatingChoice() = runTest {
+        val dir = Files.createTempDirectory("hvtk-69-r3-5-empty-roster").toFile()
+        val h = openHarness(File(dir, "memory.db"))
+        try {
+            val key = setupMonthlyRivalFixture(h, seedCrush = true)
+            h.ingestion.ingest(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(DayTickEvent(GameDate(190, 4, 1), emptyList())),
+                ),
+            )
+
+            assertEquals(listOf("hero_a"), h.db.playerCrushDao().findHeroIdsByCampaign(key.value))
+            assertTrue(loveRivalChoicesFor(h, key.value, HeroId("hero_s"), HeroId("hero_a")).isEmpty())
+            assertTrue(h.queue.poll(key, 1L).commands.isEmpty())
+        } finally {
+            h.db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun r3_6_replayMonthRolloverDoesNotDuplicateCommandsOrAudits() = runTest {
+        val dirAllowed = Files.createTempDirectory("hvtk-69-r3-6-allowed").toFile()
+        val hAllowed = openHarness(File(dirAllowed, "memory.db"))
+        try {
+            val key = setupMonthlyRivalFixture(hAllowed, seedCrush = true)
+            val batch = BridgeSendEventsRequest(
+                campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                events = listOf(DayTickEvent(GameDate(190, 4, 1), monthlyRivalRoster())),
+            )
+            hAllowed.ingestion.ingest(batch)
+            val firstChoiceId = loveRivalChoicesFor(hAllowed, key.value, HeroId("hero_s"), HeroId("hero_a")).single().commandId
+            hAllowed.ingestion.ingest(batch)
+            val replayChoices = loveRivalChoicesFor(hAllowed, key.value, HeroId("hero_s"), HeroId("hero_a"))
+            assertEquals(listOf(firstChoiceId), replayChoices.map { it.commandId })
+            val polledIds = hAllowed.queue.poll(key, 1L).commands.filterIsInstance<PromptPlayerChoiceCommand>().map { it.commandId }
+            assertEquals(listOf(firstChoiceId), polledIds)
+        } finally {
+            hAllowed.db.close()
+            dirAllowed.deleteRecursively()
+        }
+
+        val dirBlocked = Files.createTempDirectory("hvtk-69-r3-6-blocked").toFile()
+        val hBlocked = openHarness(File(dirBlocked, "memory.db"))
+        try {
+            val f = HeroId("hero_f")
+            val key = setupMonthlyRivalFixture(hBlocked, seedCrush = true)
+            val batch = BridgeSendEventsRequest(
+                campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                events = listOf(
+                    DayTickEvent(
+                        GameDate(190, 4, 1),
+                        monthlyRivalRoster(
+                            playerSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f))),
+                            crushSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f))),
+                            extraHeroes = listOf(HeroSnapshot(f, "Father")),
+                        ),
+                    ),
+                ),
+            )
+            hBlocked.ingestion.ingest(batch)
+            hBlocked.ingestion.ingest(batch)
+            assertEquals(1, hBlocked.audits.count { it.contains("player_crush_reconcile") })
+            assertTrue(hBlocked.db.playerCrushDao().findHeroIdsByCampaign(key.value).isEmpty())
+            assertTrue(loveRivalChoicesFor(hBlocked, key.value, HeroId("hero_s"), HeroId("hero_a")).isEmpty())
+        } finally {
+            hBlocked.db.close()
+            dirBlocked.deleteRecursively()
         }
     }
 

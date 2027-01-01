@@ -28,10 +28,10 @@ The server opens Room and runs migrations before listening on loopback.
 `GET /ready` returns the running build identity, for example:
 
 ```json
-{"application":"hero-ai-server","version":"0.0.0-ci","protocolVersion":1,"status":"ready"}
+{"application":"hero-ai-server","version":"0.0.0-ci","protocolVersion":2,"status":"ready"}
 ```
 
-Check application, ready status and protocol 1 before sending game data.
+Check application, ready status and protocol 2 before sending game data.
 The release version is diagnostic (`dev` outside the packaged JAR).
 Session sync rejects unsupported schema versions with HTTP 409 (`unsupported_protocol`).
 

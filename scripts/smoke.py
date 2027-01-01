@@ -11,9 +11,16 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+EXPECTED_PROTOCOL_VERSION = 2
 
-def wait_until_ready(server, client, root, version):
-    expected = dict(application="hero-ai-server", version=version, protocolVersion=1, status="ready")
+
+def wait_until_ready(server, client, root, version, expected_protocol=EXPECTED_PROTOCOL_VERSION):
+    expected = dict(
+        application="hero-ai-server",
+        version=version,
+        protocolVersion=expected_protocol,
+        status="ready",
+    )
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if server.poll() is not None:
@@ -32,6 +39,31 @@ def wait_until_ready(server, client, root, version):
             print(f"GET /ready returned {response.status} {body}")
             return
     sys.exit("Server did not become ready within 30 seconds")
+
+
+def build_sync_request(hero_id="a", expected_protocol=EXPECTED_PROTOCOL_VERSION):
+    return dict(
+        schemaVersion=expected_protocol,
+        sessionEpoch=1,
+        campaign=dict(playerId=hero_id, scenarioId="test", playerName="Test", birthYear=155),
+        currentDate=dict(year=190, month=3, day=15),
+        playerHero=dict(heroId=hero_id, name="Test", factionId="wei"),
+    )
+
+
+def verify_hero_journal(journal, expected_hero_id):
+    if not isinstance(journal, dict):
+        sys.exit(f"Unexpected hero journal payload: {journal!r}")
+    lookup = journal.get("lookup")
+    if not isinstance(lookup, dict):
+        sys.exit(f"Hero journal missing lookup payload: {journal!r}")
+    if lookup.get("selectedHeroId") != expected_hero_id or lookup.get("viewerHeroId") != expected_hero_id:
+        sys.exit(
+            f"Hero journal lookup ids mismatch: selectedHeroId={lookup.get('selectedHeroId')!r}, "
+            f"viewerHeroId={lookup.get('viewerHeroId')!r}, expected={expected_hero_id!r}"
+        )
+    if not isinstance(lookup.get("rows"), list):
+        sys.exit(f"Hero journal lookup.rows is not a list: {lookup.get('rows')!r}")
 
 
 def main():
@@ -55,10 +87,8 @@ def main():
             version = launcher.parents[1].name.removeprefix("hero-ai-server-")
             wait_until_ready(server, client, root, version)
             base = root + "/api/v1"
-            request = dict(schemaVersion=1, sessionEpoch=1,
-                           campaign=dict(playerId="a", scenarioId="test", playerName="Test", birthYear=155),
-                           currentDate=dict(year=190, month=3, day=15),
-                           playerHero=dict(heroId="a", name="Test", factionId="wei"))
+            hero_id = "a"
+            request = build_sync_request(hero_id=hero_id)
             sync = Request(base + "/session/sync", json.dumps(request).encode(),
                            {"Content-Type": "application/json"})
             with client.open(sync, timeout=10) as response:
@@ -66,6 +96,9 @@ def main():
             query = f"campaignKey={session['campaignKey']}&sessionEpoch={session['sessionEpoch']}"
             with client.open(base + "/social/journal?" + query, timeout=10) as response:
                 json.load(response)
+            with client.open(base + "/social/journal?" + query + f"&heroId={hero_id}", timeout=10) as response:
+                hero_journal = json.load(response)
+            verify_hero_journal(hero_journal, hero_id)
             if session["serverVersion"] != version:
                 sys.exit("Session version differs from the distribution")
             print("Session sync and journal passed")

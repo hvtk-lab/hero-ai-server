@@ -434,10 +434,10 @@ class EventIngestionService(
         val loadedActiveChoices = if (pendingChoiceDao != null) {
             pendingChoiceDao.findActiveUnresolved(key).map { ContractJson.decodeFromString<PendingChoiceContext>(it.payloadJson) }
         } else emptyList()
-        val markedCrushes = if ((tick.needsChoices || tick.hasRoster) && playerCrushDao != null) {
+        val markedCrushes = if (tick.hasRoster && playerCrushDao != null) {
             playerCrushDao.findHeroIdsByCampaign(key).mapTo(hashSetOf(), ::HeroId)
         } else emptySet()
-        val existingSpecialRows = if ((tick.hasRoster || (tick.needsChoices && markedCrushes.isNotEmpty())) && specialRelationDao != null) {
+        val existingSpecialRows = if (tick.hasRoster && specialRelationDao != null) {
             specialRelationDao.findAllByCampaign(key)
         } else emptyList()
         val existingBaselines = if (tick.hasRoster && nativeOutgoingBaselineDao != null) {
@@ -570,10 +570,10 @@ class EventIngestionService(
             existing
         }
 
-        // F6: Reconcile player crush marks using the shared PlayerCrushPolicy (special roles + ProposalEligibility kinship).
-        // On roster ticks, DELETE confirmed-BLOCKED marks and audit; retain DEFERRED marks without applying them to choices.
-        // On choice-only ticks, filter out BLOCKED and DEFERRED marks without mutating the DB.
-        val effectiveCrushes = if (playerCrushDao != null && markedCrushes.isNotEmpty() && (tick.hasRoster || tick.needsChoices)) {
+        // F6/R3: Reconcile player crush marks on roster ticks using the shared PlayerCrushPolicy
+        // (special roles + ProposalEligibility kinship) BEFORE monthly choice/rival evaluation.
+        // DELETE confirmed-BLOCKED marks and audit; retain DEFERRED marks without applying them to choices.
+        val effectiveCrushes = if (tick.hasRoster && playerCrushDao != null && markedCrushes.isNotEmpty()) {
             val playerSpecialPartners = buildSet {
                 for (rel in workingExisting.values) {
                     if (rel.specialRole != null && (rel.pair.heroA == playerHeroId || rel.pair.heroB == playerHeroId)) {
@@ -608,7 +608,7 @@ class EventIngestionService(
                     PlayerCrushEligibility.DEFERRED -> Unit // Retain record, exclude from choices.
                 }
             }
-            if (tick.hasRoster && blocked.isNotEmpty()) {
+            if (blocked.isNotEmpty()) {
                 val sortedBlocked = blocked.sortedBy { it.value }
                 for (crushId in sortedBlocked) {
                     playerCrushDao.delete(key, crushId.value)
