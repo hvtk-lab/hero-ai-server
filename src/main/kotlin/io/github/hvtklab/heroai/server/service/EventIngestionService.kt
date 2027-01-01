@@ -32,6 +32,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayP
 import io.github.hvtklab.heroai.server.domain.social.feature.friendship.FriendshipStageUpdater
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyRegistry
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
@@ -112,6 +113,7 @@ class EventIngestionService(
     private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
     private val log: Logger = DiagLog.bridge,
+    private val curatedPacks: () -> List<CuratedGenealogyCatalogue> = { CuratedGenealogyRegistry.ALL_PACKS },
 ) {
     internal companion object {
         const val SLOW_THRESHOLD_MS = 500L
@@ -233,10 +235,11 @@ class EventIngestionService(
                         if (event.heroes.isNotEmpty()) {
                             latestRosterJson = ContractJson.encodeToString(event.heroes.associate { it.heroId.value to it.name })
                         }
-                        batchScenarioProfile = event.scenarioProfile
+                        val effectiveProfile = mergeSameTickProfile(event)
+                        batchScenarioProfile = effectiveProfile
                         batchTickDay = event.date.gameDay
                         val legacyTick = event.auditNativeSocial(playerHeroId) { audits.add(it) }
-                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, audits, request.sessionEpoch)
+                        val outcome = handleDayTick(campaign, playerHeroId, legacyTick, event, effectiveProfile, audits, request.sessionEpoch)
                         campaign = outcome.campaign
                         queuedInBatch += outcome.queuedCommands
                         loggedSlowDayTick = loggedSlowDayTick || outcome.loggedSlow
@@ -356,11 +359,35 @@ class EventIngestionService(
      * - Monthly decay due: Time `O(R log R)`, Space `O(R)`.
      * (`R` = relationships in campaign, `N` = heroes, `Q` = social quota, `M` = province peers, `T` = avg traits).
      */
+    /**
+     * Combines an existing [DayTickEvent.scenarioProfile] with complete same-tick `liveFamily` records
+     * so Bridge can omit already-captured living heroes from `anchorFamilies` without losing proof.
+     * Never fabricates a profile when `scenarioProfile` is null, and marks any conflicting duplicate
+     * incomplete so only the affected family pack is rejected.
+     */
+    private fun mergeSameTickProfile(event: DayTickEvent): NativeScenarioProfileSnapshot? {
+        val base = event.scenarioProfile ?: return null
+        val merged = linkedMapOf<HeroId, io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot>()
+        base.anchorFamilies?.let { merged.putAll(it) }
+        for (hero in event.heroes) {
+            val live = hero.nativeSocial?.liveFamily ?: continue
+            if (live.fathers == null || live.mothers == null || live.children == null || live.siblings == null) continue
+            val existing = merged[hero.heroId]
+            if (existing == null) {
+                merged[hero.heroId] = live
+            } else if (existing != live) {
+                merged[hero.heroId] = io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot()
+            }
+        }
+        return base.copy(anchorFamilies = merged.ifEmpty { null })
+    }
+
     private suspend fun handleDayTick(
         campaign: CampaignEntity,
         playerHeroId: HeroId,
         event: DayTickEvent,
         rawEvent: DayTickEvent,
+        effectiveProfile: NativeScenarioProfileSnapshot?,
         audits: MutableList<String>,
         sessionEpoch: Long? = null,
     ): DayTickOutcome {
@@ -434,17 +461,16 @@ class EventIngestionService(
                 scenarioId = campaign.scenarioId,
                 organizationEdges = orgSnap?.edges.orEmpty(),
                 organizationCoverage = orgSnap?.coverage.orEmpty(),
-                scenarioProfile = rawEvent.scenarioProfile,
+                scenarioProfile = effectiveProfile,
             ).also {
-                val incomingProfile = rawEvent.scenarioProfile
-                if (incomingProfile != null) {
-                    retainedProfiles[key] = RetainedScenarioProfile(sessionEpoch, gameDay, incomingProfile)
+                if (effectiveProfile != null) {
+                    retainedProfiles[key] = RetainedScenarioProfile(sessionEpoch, gameDay, effectiveProfile)
                 } else {
                     retainedProfiles.remove(key)
                 }
             }
         } else {
-            if (rawEvent.scenarioProfile == null) {
+            if (effectiveProfile == null) {
                 retainedProfiles.remove(key)
             }
             null
@@ -593,7 +619,7 @@ class EventIngestionService(
             workingExisting + seededRelationships.associateBy { it.pair }
         }
 
-        // Reconcile legacy NPC-to-NPC bonds against confirmed #66 / verified cao-v1 kinship (R1/R4/R5).
+        // Reconcile legacy NPC-to-NPC bonds against confirmed #66 / verified curated kinship (R1/R4/R5).
         val kinshipEffectiveBonds = if (tick.hasRoster && familyEvidence != null && specialRelationDao != null) {
             val activeRowsNow = persistedSpecialRows.filter { !it.isReverted && it.status == SpecialRelationStatus.ACTIVE }
             val kinshipDiff = KinshipBondReconciler.reconcile(
@@ -874,11 +900,10 @@ class EventIngestionService(
             is PendingChoiceContext.Proposal -> playerHeroId to context.npcId
             is PendingChoiceContext.LoveRival -> context.suitorId to context.crushId
         }
-        // R6 (T14): If a reply targets Cao anchors in a vanilla scenario without verified proof (e.g., after
-        // restart or session switch), keep the offer pending until fresh proof arrives rather than granting a bond.
-        val touchesCaoAnchors = checkA.value in CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS &&
-            checkB.value in CuratedGenealogyCatalogue.CAO_ANCHOR_HERO_IDS
-        if (touchesCaoAnchors &&
+        // R6 (T14): If a reply targets two anchors in the same curated pack in a vanilla scenario without
+        // verified proof (e.g., after restart or session switch), keep the offer pending until fresh proof arrives.
+        val sharesCuratedPack = CuratedGenealogyRegistry.sharesPack(checkA.value, checkB.value, curatedPacks())
+        if (sharesCuratedPack &&
             campaign.scenarioId in VanillaCampaignVerifier.VERIFIED_VANILLA_SCENARIO_IDS &&
             scenarioProfile == null &&
             (context is PendingChoiceContext.LoveRival || event.choiceIndex == 0)

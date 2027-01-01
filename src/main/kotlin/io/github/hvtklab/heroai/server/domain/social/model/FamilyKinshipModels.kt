@@ -30,6 +30,8 @@ enum class FamilyKinshipKind {
     PARENT_SIBLING,
     SIBLING_CHILD,
     FIRST_COUSIN,
+    PARENT_FIRST_COUSIN,
+    FIRST_COUSIN_CHILD,
 }
 
 /** Step-level relationship in a derived kinship path. */

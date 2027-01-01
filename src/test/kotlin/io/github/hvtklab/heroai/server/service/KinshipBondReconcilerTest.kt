@@ -16,7 +16,7 @@ import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
-import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaCampaignVerifier
 import io.github.hvtklab.heroai.server.domain.social.model.DirectionalStance
@@ -37,26 +37,14 @@ import kotlin.test.assertTrue
 
 class KinshipBondReconcilerTest {
     private val player = HeroId("player")
-    private val caoCao = HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID)
-    private val caoDe = HeroId(CuratedGenealogyCatalogue.CAO_DE_ID)
-    private val caoRen = HeroId(CuratedGenealogyCatalogue.CAO_REN_ID)
-    private val caoChun = HeroId(CuratedGenealogyCatalogue.CAO_CHUN_ID)
-    private val caoSong = HeroId(CuratedGenealogyCatalogue.CAO_SONG_ID)
+    private val caoCao = HeroId(CaoTestData.CAO_CAO_ID)
+    private val caoDe = HeroId(CaoTestData.CAO_DE_ID)
+    private val caoRen = HeroId(CaoTestData.CAO_REN_ID)
+    private val caoChun = HeroId(CaoTestData.CAO_CHUN_ID)
+    private val caoSong = HeroId(CaoTestData.CAO_SONG_ID)
     private val campaign = "camp-f6"
 
-    private fun verifiedCaoProfile() = NativeScenarioProfileSnapshot(
-        profileId = VanillaCampaignVerifier.VANILLA_PROFILE_ID,
-        heroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_HERO_SHA256,
-        storyHeroCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_STORY_HERO_SHA256,
-        gentryCatalogueSha256 = VanillaCampaignVerifier.EXPECTED_GENTRY_SHA256,
-        anchorFamilies = mapOf(
-            caoCao to NativeFamilySnapshot(setOf(caoSong), emptySet(), emptySet(), mapOf(caoDe to SiblingRole.SIBLING)),
-            caoDe to NativeFamilySnapshot(setOf(caoSong), emptySet(), emptySet(), mapOf(caoCao to SiblingRole.SIBLING)),
-            caoSong to NativeFamilySnapshot(emptySet(), emptySet(), setOf(caoCao, caoDe), emptyMap()),
-            caoRen to NativeFamilySnapshot(emptySet(), emptySet(), emptySet(), mapOf(caoChun to SiblingRole.SIBLING)),
-            caoChun to NativeFamilySnapshot(emptySet(), emptySet(), emptySet(), mapOf(caoRen to SiblingRole.SIBLING)),
-        ),
-    )
+    private fun verifiedCaoProfile() = CaoTestData.verifiedCaoProfile()
 
     private fun caoFamilyEvidence(day: Int = 100): PreparedFamilyEvidence {
         val edges = listOf(

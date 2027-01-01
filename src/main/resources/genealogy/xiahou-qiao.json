@@ -1,0 +1,41 @@
+{
+  "id": "xiahou-qiao",
+  "version": "xiahou-qiao-v1",
+  "familyName": "Xiahou of Qiao",
+  "clanId": "GI103215",
+  "anchors": {
+    "WJ10034": "Xiahou Dun",
+    "WJ10035": "Xiahou Yuan",
+    "WJ10398": "Xiahou Shang",
+    "WJ10392": "Xiahou De",
+    "WJ10427": "Xiahou Mao",
+    "WJ10215": "Xiahou Ba"
+  },
+  "requiredFatherLinks": [
+    { "child": "WJ10427", "father": "WJ10034" },
+    { "child": "WJ10215", "father": "WJ10035" }
+  ],
+  "requiredSiblingPairs": [
+    ["WJ10398", "WJ10392"]
+  ],
+  "noFatherAnchors": [
+    "WJ10034",
+    "WJ10035",
+    "WJ10398",
+    "WJ10392"
+  ],
+  "curatedLinks": [
+    { "child": "placeholder:xiahou-qiao-dun-father", "parent": "placeholder:xiahou-qiao-common-ancestor", "role": "FATHER" },
+    { "child": "WJ10034", "parent": "placeholder:xiahou-qiao-dun-father", "role": "FATHER" },
+    { "child": "placeholder:xiahou-qiao-yuan-father", "parent": "placeholder:xiahou-qiao-common-ancestor", "role": "FATHER" },
+    { "child": "WJ10035", "parent": "placeholder:xiahou-qiao-yuan-father", "role": "FATHER" },
+    { "child": "placeholder:xiahou-qiao-shang-de-grandfather", "parent": "placeholder:xiahou-qiao-common-ancestor", "role": "FATHER" },
+    { "child": "placeholder:xiahou-qiao-shang-de-father", "parent": "placeholder:xiahou-qiao-shang-de-grandfather", "role": "FATHER" },
+    { "child": "WJ10398", "parent": "placeholder:xiahou-qiao-shang-de-father", "role": "FATHER" },
+    { "child": "WJ10392", "parent": "placeholder:xiahou-qiao-shang-de-father", "role": "FATHER" }
+  ],
+  "sourceCitations": [
+    "Records of the Three Kingdoms, vol. 9 (Xiahou Yuan as Xiahou Dun's clan cousin; Xiahou Shang as Xiahou Yuan's nephew-generation clan cousin, 从子)"
+  ],
+  "reviewNotes": "Independent Xiahou biological tree (kept separate from Cao per Sanguozhi vol. 1). Shang and De share an anonymous cousin-father so both Yuan->Shang and Dun->Shang resolve as FIRST_COUSIN_CHILD with no uncle path."
+}

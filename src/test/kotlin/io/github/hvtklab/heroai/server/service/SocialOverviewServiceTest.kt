@@ -40,7 +40,6 @@ import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceS
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
 import io.github.hvtklab.heroai.server.infra.database.entity.OrganizationEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CaoTestData
-import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -805,8 +804,8 @@ class SocialOverviewServiceTest {
                 ),
             )
             val key = sync.campaignKey.value
-            val cao = HeroId(CuratedGenealogyCatalogue.CAO_CAO_ID)
-            val ren = HeroId(CuratedGenealogyCatalogue.CAO_REN_ID)
+            val cao = HeroId(CaoTestData.CAO_CAO_ID)
+            val ren = HeroId(CaoTestData.CAO_REN_ID)
             db.familyEvidenceDao().insertEdges(CaoTestData.vanillaCaoAnchorEdges(key))
             db.relationshipDao().upsertAll(listOf(
                 RelationshipEntity(
@@ -821,7 +820,7 @@ class SocialOverviewServiceTest {
             val dao = db.organizationEvidenceDao()
             val coverage = OrganizationEvidenceCoverageEntity(
                 campaignKey = key, organizationScope = OrganizationScope.CLAN,
-                organizationId = CuratedGenealogyCatalogue.CAO_GENTRY_ID,
+                organizationId = CaoTestData.CAO_GENTRY_ID,
                 source = OrganizationEvidenceSource.SCENARIO, slot = OrganizationEvidenceSlot.CLAN_MEMBERS,
                 status = OrganizationCoverageStatus.EMPTY, observedDay = 1,
             )
