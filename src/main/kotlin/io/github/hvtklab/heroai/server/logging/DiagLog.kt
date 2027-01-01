@@ -11,6 +11,7 @@ internal object DiagLog {
     val social: Logger = LoggerFactory.getLogger("HVTK-Social")
     val bridge: Logger = LoggerFactory.getLogger("HVTK-Bridge")
     val session: Logger = LoggerFactory.getLogger("HVTK-Session")
+    val sql: Logger = LoggerFactory.getLogger("HVTK-SQL")
 
     fun line(event: String, vararg fields: Pair<String, Any?>): String = buildString {
         append(event)

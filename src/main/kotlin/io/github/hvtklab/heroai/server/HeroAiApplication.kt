@@ -7,7 +7,11 @@ import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySo
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.SqlDiagnostics
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
+import io.github.hvtklab.heroai.server.logging.DiagLog
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.SQLiteDriver
 import io.github.hvtklab.heroai.server.service.CommandQueueService
 import io.github.hvtklab.heroai.server.service.GameEventProcessor
 import io.github.hvtklab.heroai.server.service.ScenarioProofStore
@@ -25,8 +29,9 @@ fun main(args: Array<String>) {
     val dbPath = parseArg(args, "--db") ?: defaultDbPath()
     val dashboardDirectory = parseArg(args, "--dashboard-dir")?.let(::File)
 
-    val database = initializeDatabase(dbPath)
-    val transactionRunner = RoomTransactionRunner(database)
+    val diagnostics = if (DiagLog.sql.isDebugEnabled) SqlDiagnostics(BundledSQLiteDriver()) else null
+    val database = initializeDatabase(dbPath, diagnostics ?: BundledSQLiteDriver())
+    val transactionRunner = RoomTransactionRunner(database, diagnostics)
     val scenarioProofs = ScenarioProofStore()
     val sessionService = SessionService(
         campaignDao = database.campaignDao(),
@@ -105,8 +110,8 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun initializeDatabase(dbPath: String): HeroAiDatabase {
-    val database = openHeroAiDatabase(dbPath)
+private fun initializeDatabase(dbPath: String, driver: SQLiteDriver): HeroAiDatabase {
+    val database = openHeroAiDatabase(dbPath, driver)
     Runtime.getRuntime().addShutdownHook(
         Thread {
             database.close()

@@ -1,5 +1,6 @@
 package io.github.hvtklab.heroai.server.service
 
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.common.id.ClanId
@@ -20,6 +21,8 @@ import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayP
 import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MonthlyMajorEventsProcessor
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.SqlDiagnostics
+import io.github.hvtklab.heroai.server.infra.database.SqlStatementCounts
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
@@ -41,7 +44,9 @@ class WorldContextBenchmarkTest {
         val runtime = Runtime.getRuntime()
         assertEquals(128L * 1024 * 1024, runtime.maxMemory())
         val directory = Files.createTempDirectory("world-context-benchmark").toFile()
-        val db = openHeroAiDatabase(directory.resolve("memory.db").absolutePath)
+        val driver = BundledSQLiteDriver()
+        val diagnostics = if (System.getenv("HVTK_WORLD_BENCHMARK_SQL") == "1") SqlDiagnostics(driver) else null
+        val db = openHeroAiDatabase(directory.resolve("memory.db").absolutePath, diagnostics ?: driver)
         try {
             val tx = RoomTransactionRunner(db)
             val session = SessionService(
@@ -99,6 +104,14 @@ class WorldContextBenchmarkTest {
             val monthly = mutableListOf<Long>()
             val regular = mutableListOf<Long>()
             val lookup = mutableListOf<Long>()
+            val sqlByWorkload = linkedMapOf<String, MutableList<SqlStatementCounts>>()
+            suspend fun sample(name: String, measured: Boolean, block: suspend () -> Unit): Long {
+                if (diagnostics == null || !measured) return measureNanoTime { block() }
+                val counts = SqlStatementCounts()
+                val elapsed = measureNanoTime { diagnostics.measure(counts, block) }
+                sqlByWorkload.getOrPut(name) { mutableListOf() } += counts
+                return elapsed
+            }
             val heapPools = ManagementFactory.getMemoryPoolMXBeans().filter { it.type == java.lang.management.MemoryType.HEAP }
             repeat(120) { index ->
                 val month = index + 1
@@ -107,14 +120,23 @@ class WorldContextBenchmarkTest {
                 val previous = GameDate(start.year + index / 12, index % 12 + 1, 31)
                 tick(previous)
                 if (index == 20) heapPools.forEach { it.resetPeakUsage() }
-                val monthlyNs = measureNanoTime { tick(date) }
-                val regularNs = measureNanoTime { tick(date.copy(day = 2)) }
-                val lookupNs = measureNanoTime { assertNotNull(overview.journal(key.value, 1L, player).lookup) }
-                if (index >= 20) {
+                val measured = index >= 20
+                val monthlyNs = sample("monthly", measured) { tick(date) }
+                val regularNs = sample("regular", measured) { tick(date.copy(day = 2)) }
+                val lookupNs = sample("lookup", measured) { assertNotNull(overview.journal(key.value, 1L, player).lookup) }
+                if (measured) {
                     monthly += monthlyNs
                     regular += regularNs
                     lookup += lookupNs
                 }
+            }
+            for ((name, counts) in sqlByWorkload) {
+                fun range(values: List<Int>) = "${values.min()}..${values.max()}"
+                val total = range(counts.map { it.statements })
+                val reads = range(counts.map { it.reads })
+                val repeats = range(counts.map { it.repeatedReads })
+                println("WORLD_BENCHMARK_SQL size=$size $name statements=$total reads=$reads repeatedReads=$repeats")
+                assertEquals(true, counts.all { it.reads > 0 }, "SQL instrumentation lost the transaction context")
             }
             for ((name, times) in listOf("lookup" to lookup, "regular" to regular, "monthly" to monthly)) {
                 val sorted = times.sorted()
