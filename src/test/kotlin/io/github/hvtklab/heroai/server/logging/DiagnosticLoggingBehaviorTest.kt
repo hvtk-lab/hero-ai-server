@@ -411,15 +411,15 @@ class DiagnosticLoggingBehaviorTest {
             assertEquals(0, bridgeRecords.count { it.level == "INFO" || it.level == "WARN" })
             assertEquals(0L, db.memoryDao().countActiveByCampaign(key.value))
 
-            // Unknown campaign + incomplete command ack + invalid player decision emit WARN
-            val unknownResult = ingestionService.process(
+            // An unversioned request during an epoch session emits a warning.
+            val conflict = assertFailsWith<BridgeSessionConflict> { ingestionService.process(
                 BridgeSendEventsRequest(
                     campaignKey = CampaignKey("missing_camp"),
                     events = listOf(PlayerDecisionEvent(CommandId("cmd-missing"), 0)),
                 ),
-            )
-            assertEquals(EventIngestionResult.UnknownCampaign, unknownResult)
-            assertTrue(bridgeRecords.any { it.level == "WARN" && it.message.startsWith("event_batch_rejected ") && "reason=unknown_campaign" in it.message })
+            ) }
+            assertEquals("session_required", conflict.reason)
+            assertTrue(bridgeRecords.any { it.level == "WARN" && it.message.startsWith("event_batch_conflict ") && "reason=session_required" in it.message })
 
             val cmd = AdjustRelationMetricsCommand(CommandId("cmd-real"), HeroPair.of(HeroId("hero_player"), HeroId("h_1")), RelationMetrics(favor = 5))
             queueService.enqueue(key, gameDay = GameDate(190, 1, 2).gameDay, commands = listOf(cmd))

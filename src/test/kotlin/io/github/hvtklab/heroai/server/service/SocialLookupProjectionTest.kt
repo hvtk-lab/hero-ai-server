@@ -108,7 +108,7 @@ class SocialLookupProjectionTest {
             playerCrushDao = db.playerCrushDao(),
             socialBondDao = db.socialBondDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
-            scenarioProfileProvider = profileProvider,
+            scenarioProfileProvider = { key, _, _ -> profileProvider(key) },
             organizationEvidenceDao = db.organizationEvidenceDao(),
             heroDirectoryDao = db.heroDirectoryDao(),
         )
@@ -605,7 +605,7 @@ class SocialLookupProjectionTest {
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
-                scenarioProfileProvider = { profile },
+                scenarioProfileProvider = { _, _, _ -> profile },
             )
             val sync = session.syncSession(
                 BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 

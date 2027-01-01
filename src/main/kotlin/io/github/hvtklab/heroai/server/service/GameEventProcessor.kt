@@ -174,6 +174,16 @@ class GameEventProcessor(
                 )
                 throw BridgeSessionConflict("invalid_batch_sequence")
             }
+            if (session == null) {
+                val active = bridgeSessionDao?.active()
+                if (active != null) {
+                    log.warn(DiagLog.line(
+                        "event_batch_conflict", "reason" to "session_required",
+                        "campaignKey" to request.campaignKey.value, "activeEpoch" to active.epoch,
+                    ))
+                    throw BridgeSessionConflict("session_required", active.epoch)
+                }
+            }
             if (session != null) {
                 if (sequence != null && sequence == session.batchSequence && sequence > 0) {
                     log.info(
@@ -218,8 +228,6 @@ class GameEventProcessor(
 
             val playerHeroId = HeroId(campaign.playerId)
             var latestRosterJson = session?.latestRosterJson
-            val previousProof = scenarioProofs.forCampaign(campaign.campaignKey)
-                ?.takeIf { it.sessionEpoch == request.sessionEpoch }
 
             for (event in request.events) {
                 when (event) {
@@ -246,10 +254,12 @@ class GameEventProcessor(
                     is PlayerDecisionEvent -> {
                         event.date?.let { campaign = advanceTimeline(campaign, it) }
                         val replyDate = event.date ?: GameDate(campaign.lastSeenYear, campaign.lastSeenMonth, campaign.lastSeenDay)
-                        val proofForReply = batchProofs.lastOrNull { it.gameDay <= replyDate.gameDay }
-                            ?: previousProof?.takeIf { it.gameDay <= replyDate.gameDay }
+                        val batchProof = batchProofs.lastOrNull { it.gameDay <= replyDate.gameDay }
+                        val profile = if (batchProof != null) batchProof.profile else {
+                            scenarioProofs.profileFor(campaign.campaignKey, request.sessionEpoch, replyDate.gameDay)
+                        }
                         queuedInBatch += handlePlayerDecision(
-                            campaign, playerHeroId, event, proofForReply?.profile, latestRosterJson, audits,
+                            campaign, playerHeroId, event, profile, latestRosterJson, audits,
                         )
                     }
                 }

@@ -25,5 +25,6 @@ class ScenarioProofStore {
     internal fun forCampaign(campaignKey: String): Observation? =
         committed.get()?.takeIf { it.campaignKey == campaignKey }
 
-    internal fun profileFor(campaignKey: String): NativeScenarioProfileSnapshot? = forCampaign(campaignKey)?.profile
+    internal fun profileFor(campaignKey: String, epoch: Long?, cutoffDay: Int): NativeScenarioProfileSnapshot? =
+        forCampaign(campaignKey)?.takeIf { it.sessionEpoch == epoch && it.gameDay <= cutoffDay }?.profile
 }

@@ -866,7 +866,7 @@ class SocialOverviewServiceTest {
                 socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
-                scenarioProfileProvider = { CaoTestData.verifiedCaoProfile() },
+                scenarioProfileProvider = { _, _, _ -> CaoTestData.verifiedCaoProfile() },
             )
             val sync = sessionService.syncSession(
                 BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 

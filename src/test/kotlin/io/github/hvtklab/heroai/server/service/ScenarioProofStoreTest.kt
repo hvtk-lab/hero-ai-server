@@ -71,6 +71,10 @@ class ScenarioProofStoreTest {
             )
             processor.process(first)
             val initial = assertNotNull(proofs.forCampaign(key.value))
+            assertEquals(initial.profile, proofs.profileFor(key.value, 1L, date.gameDay))
+            assertNull(proofs.profileFor(key.value, 2L, date.gameDay))
+            assertNull(proofs.profileFor(key.value, null, date.gameDay))
+            assertNull(proofs.profileFor(key.value, 1L, date.gameDay - 1))
             val second = first.copy(
                 batchSequence = 2L,
                 events = listOf(DayTickEvent(date.copy(day = 2), emptyList())),
@@ -81,12 +85,22 @@ class ScenarioProofStoreTest {
             assertEquals(1L, db.bridgeSessionDao().active()?.batchSequence)
             fail = false
 
+            assertFailsWith<BridgeSessionConflict> {
+                processor.process(second.copy(sessionEpoch = null, batchSequence = null))
+            }
+            assertEquals(initial, proofs.forCampaign(key.value))
+            assertEquals(1L, db.bridgeSessionDao().active()?.batchSequence)
+
             session.syncSession(request)
             processor.process(first)
             assertEquals(initial, proofs.forCampaign(key.value))
             processor.process(second)
             assertNull(proofs.forCampaign(key.value))
             assertEquals(2L, db.bridgeSessionDao().active()?.batchSequence)
+            assertFailsWith<BridgeSessionConflict> {
+                processor.process(first.copy(sessionEpoch = null, batchSequence = null))
+            }
+            assertNull(proofs.forCampaign(key.value))
             processor.process(first.copy(batchSequence = 3L))
             assertNotNull(proofs.forCampaign(key.value))
             session.syncSession(request.copy(sessionEpoch = 2L))

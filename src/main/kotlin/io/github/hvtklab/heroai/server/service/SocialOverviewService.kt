@@ -47,7 +47,7 @@ class SocialOverviewService(
     private val playerCrushDao: PlayerCrushDao? = null,
     private val socialBondDao: SocialBondDao? = null,
     private val familyEvidenceDao: FamilyEvidenceDao? = null,
-    private val scenarioProfileProvider: (String) -> NativeScenarioProfileSnapshot? = { null },
+    private val scenarioProfileProvider: (String, Long?, Int) -> NativeScenarioProfileSnapshot? = { _, _, _ -> null },
     private val log: Logger = DiagLog.session,
     private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
     private val heroDirectoryDao: HeroDirectoryDao? = null,
@@ -61,14 +61,15 @@ class SocialOverviewService(
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
         val status = sessionService.getServerStatus()
         val key = status.activeCampaignKey?.value ?: return@inTransaction SocialOverviewDto(status)
-        val names = bridgeSessionDao.active()?.takeIf { it.campaignKey == key }?.latestRosterJson
+        val session = bridgeSessionDao.active()?.takeIf { it.campaignKey == key }
+        val names = session?.latestRosterJson
             ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }.orEmpty()
         val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
         val activeBondsByPair = socialBondDao?.findActiveByCampaign(key)
             ?.associate { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) to it.bondType }
             .orEmpty()
         val evidence = worldContexts.evidence(
-            key, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(key),
+            key, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(key, session?.epoch, cutoffDay),
             tolerateUnreadableFamily = true,
         )
         val preparedFamily = evidence.family
@@ -121,7 +122,7 @@ class SocialOverviewService(
             val world = heroId?.let {
                 worldContexts.lookup(
                     campaignKey, cutoffDay, it, rosterNames, status.activeCampaign?.scenarioId?.value,
-                    scenarioProfileProvider(campaignKey),
+                    scenarioProfileProvider(campaignKey, epoch, cutoffDay),
                 )
             }
             val lookup = if (world != null) {
@@ -202,7 +203,7 @@ class SocialOverviewService(
                 val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
                 val hasBlockingBond = worldContexts.hasBlockingCrushBond(campaignKey, cutoffDay, playerId, heroId)
                 val evidence = worldContexts.evidence(
-                    campaignKey, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(campaignKey),
+                    campaignKey, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(campaignKey, epoch, cutoffDay),
                     tolerateUnreadableFamily = true,
                 )
                 val eligibility = PlayerCrushPolicy.evaluate(
