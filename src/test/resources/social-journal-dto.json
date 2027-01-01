@@ -1,0 +1,140 @@
+{
+    "lookup": {
+        "selectedHeroId": "hero_principal",
+        "viewerHeroId": "hero_principal",
+        "rows": [
+            {
+                "partner": {
+                    "heroId": "hero_retainer_borrowed",
+                    "name": "Borrowed Retainer"
+                },
+                "partnerStatus": "ACTIVE",
+                "filters": [
+                    "HOUSEHOLD"
+                ],
+                "facts": [
+                    {
+                        "category": "HOUSEHOLD",
+                        "code": "BORROWED_RETAINER",
+                        "source": "LIVE",
+                        "status": "ACTIVE"
+                    },
+                    {
+                        "category": "CLAN",
+                        "code": "CLAN_AFFILIATION",
+                        "source": "LIVE",
+                        "status": "ACTIVE",
+                        "clanId": "GI0002"
+                    }
+                ]
+            },
+            {
+                "partner": {
+                    "heroId": "hero_kin_sworn",
+                    "name": "Kin Sworn Peer"
+                },
+                "partnerStatus": "DECEASED",
+                "score": {
+                    "metrics": {
+                        "favor": 0,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "relationLevel": "UNACQUAINTED"
+                },
+                "filters": [
+                    "BONDS",
+                    "FAMILY",
+                    "CLAN"
+                ],
+                "facts": [
+                    {
+                        "category": "BOND",
+                        "code": "SWORN_BOND",
+                        "status": "ACTIVE"
+                    },
+                    {
+                        "category": "FAMILY",
+                        "code": "SIBLING",
+                        "source": "SCENARIO",
+                        "status": "ACTIVE",
+                        "siblingCertainty": "FULL"
+                    },
+                    {
+                        "category": "FAMILY",
+                        "code": "PARENT_FIRST_COUSIN",
+                        "source": "CURATED_HISTORICAL",
+                        "status": "ACTIVE",
+                        "lineage": "PATERNAL"
+                    },
+                    {
+                        "category": "CLAN",
+                        "code": "CLANMATE",
+                        "source": "SCENARIO",
+                        "status": "AT_SCENARIO_START",
+                        "clanId": "GI0001"
+                    }
+                ]
+            },
+            {
+                "partner": {
+                    "heroId": "hero_last_known_retainer",
+                    "name": "Prior Retainer"
+                },
+                "partnerStatus": "NOT_IN_PLAY",
+                "score": {
+                    "metrics": {
+                        "favor": -210,
+                        "respect": 0,
+                        "gratitude": 0,
+                        "approval": 0
+                    },
+                    "relationLevel": "GRUDGE"
+                },
+                "filters": [
+                    "HOUSEHOLD",
+                    "HOSTILE"
+                ],
+                "facts": [
+                    {
+                        "category": "HOSTILE",
+                        "code": "HOSTILE",
+                        "status": "ACTIVE"
+                    },
+                    {
+                        "category": "HOUSEHOLD",
+                        "code": "HOUSEHOLD_RETAINER",
+                        "source": "LIVE",
+                        "status": "LAST_KNOWN"
+                    }
+                ]
+            }
+        ],
+        "coverageNotices": [
+            "HOUSEHOLD_INCOMPLETE"
+        ]
+    },
+    "recentEvents": [
+        {
+            "id": 101,
+            "date": {
+                "year": 194,
+                "month": 4,
+                "day": 12
+            },
+            "category": "SOCIAL",
+            "description": "Principal and Kin Sworn Peer gathered to strengthen their bond (+20).",
+            "localizedDescription": {
+                "templateKey": "journal.harmony.kinship",
+                "params": {},
+                "fallbackText": "Principal and Kin Sworn Peer gathered to strengthen their bond (+20)."
+            },
+            "reasonDetails": []
+        }
+    ],
+    "isCrush": false,
+    "crushHeroIds": [
+        "hero_crush_candidate"
+    ]
+}

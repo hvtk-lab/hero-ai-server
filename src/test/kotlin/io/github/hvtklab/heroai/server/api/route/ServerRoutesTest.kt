@@ -24,6 +24,7 @@ import io.github.hvtklab.heroai.contract.session.ServerStatusDto
 import io.github.hvtklab.heroai.contract.social.crush.BridgeSetCrushRequest
 import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushStatusDto
 import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushesDto
+import io.github.hvtklab.heroai.contract.social.journal.SocialJournalDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.server.api.config.heroAiModule
 import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
@@ -283,7 +284,7 @@ class ServerRoutesTest {
                 "/api/v1/social/journal?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1&heroId=hero_diaochan",
             )
             assertEquals(HttpStatusCode.OK, lookupMarked.status)
-            assertTrue(ContractJson.decodeFromString<SocialOverviewDto>(lookupMarked.bodyAsText()).isCrush)
+            assertTrue(ContractJson.decodeFromString<SocialJournalDto>(lookupMarked.bodyAsText()).isCrush)
 
             val unmarkCrush = client.put("/api/v1/social/crushes?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1") {
                 contentType(ContentType.Application.Json)
@@ -406,12 +407,10 @@ class ServerRoutesTest {
                 "/api/v1/social/journal?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1&heroId=hero_diaochan",
             )
             assertEquals(HttpStatusCode.OK, response.status)
-            val journal = ContractJson.decodeFromString<SocialOverviewDto>(response.bodyAsText())
+            val journal = ContractJson.decodeFromString<SocialJournalDto>(response.bodyAsText())
             assertEquals(
                 listOf("hero_lubu", "hero_guanyu", "hero_caocao"),
-                journal.relationships.map {
-                    if (it.heroA.heroId.value == "hero_diaochan") it.heroB.heroId.value else it.heroA.heroId.value
-                },
+                journal.lookup!!.rows.map { it.partner.heroId.value },
             )
         } finally {
             db.close()

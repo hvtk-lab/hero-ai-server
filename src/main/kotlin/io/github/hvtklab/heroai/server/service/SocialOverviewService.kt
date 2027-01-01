@@ -12,17 +12,21 @@ import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushStatusDto
 import io.github.hvtklab.heroai.contract.social.crush.PlayerCrushesDto
 import io.github.hvtklab.heroai.contract.social.journal.ReasonCode
 import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
+import io.github.hvtklab.heroai.contract.social.journal.SocialJournalDto
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
+import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.social.OrganizationAffiliationResolver
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.SpecialRelationStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
+import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
@@ -47,6 +51,7 @@ class SocialOverviewService(
     private val scenarioProfileProvider: (String) -> NativeScenarioProfileSnapshot? = { null },
     private val log: Logger = DiagLog.session,
     private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
+    private val heroDirectoryDao: HeroDirectoryDao? = null,
 ) {
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
         val status = sessionService.getServerStatus()
@@ -73,16 +78,28 @@ class SocialOverviewService(
         participantIds: List<String>? = null,
         limit: Int = DEFAULT_JOURNAL_LIMIT,
         category: MemoryCategory? = null,
-    ): SocialOverviewDto =
+    ): SocialJournalDto =
         transactionRunner.inTransaction {
             val (session, status) = requireActiveSession(campaignKey, epoch)
-            val names = session.latestRosterJson?.let { ContractJson.decodeFromString<Map<String, String>>(it) }.orEmpty()
-            val relationships = if (heroId != null) {
-                val directedRoles = resolveDirectedRoles(campaignKey, heroId.value)
-                val familyEvidence = familyEvidenceDao?.let { dao ->
-                    val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
-                    val snap = dao.snapshotAt(campaignKey, cutoffDay)
-                    val orgSnap = organizationEvidenceDao?.snapshotAt(campaignKey, cutoffDay)
+            val rosterNames = session.latestRosterJson
+                ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }
+                .orEmpty()
+            val lookup = if (heroId != null) {
+                val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
+                val viewerHeroId = status.activeCampaign?.playerId?.value ?: heroId.value
+                val directory = linkedMapOf<String, HeroDirectoryEntry>()
+                // Seed from latestRosterJson as ACTIVE, then overlay persisted world-truth hero_directory.
+                for ((id, name) in rosterNames) {
+                    directory[id] = HeroDirectoryEntry(id, name, LookupPartnerStatus.ACTIVE)
+                }
+                for (entry in heroDirectoryDao?.findLatestAt(campaignKey, cutoffDay).orEmpty()) {
+                    directory[entry.heroId] = HeroDirectoryEntry(entry.heroId, entry.name, entry.status)
+                }
+
+                // One atomic cutoff snapshot per evidence source inside this transaction.
+                val familySnap = familyEvidenceDao?.snapshotAt(campaignKey, cutoffDay)
+                val orgSnap = organizationEvidenceDao?.snapshotAt(campaignKey, cutoffDay)
+                val preparedFamily = familySnap?.let { snap ->
                     PreparedFamilyEvidence.prepare(
                         campaignKey = campaignKey,
                         cutoffDay = cutoffDay,
@@ -94,21 +111,28 @@ class SocialOverviewService(
                         scenarioProfile = scenarioProfileProvider(campaignKey),
                     )
                 }
-                relationshipDao.findActiveByHero(campaignKey, heroId.value)
-                    .sortedWith(lookupOrder(heroId))
-                    .map {
-                        val capAtBestFriend = familyEvidence != null &&
-                            it.specialRole == null &&
-                            directedRoles[if (heroId.value == it.heroBId) it.heroAId else it.heroBId] == null &&
-                            familyEvidence.hasConfirmedKinship(it.heroAId, it.heroBId)
-                        it.toDto(
-                            names,
-                            viewerHeroId = heroId.value,
-                            directedRoles = directedRoles,
-                            capAtBestFriend = capAtBestFriend,
-                        )
-                    }
-            } else emptyList()
+                val organizations = orgSnap?.let { snap ->
+                    OrganizationAffiliationResolver.resolve(
+                        campaignKey = campaignKey,
+                        cutoffDay = cutoffDay,
+                        edges = snap.edges,
+                        coverage = snap.coverage,
+                    )
+                }
+                val relationships = relationshipDao.findActiveByHero(campaignKey, heroId.value)
+                val specialRelations = specialRelationDao?.findByOwner(campaignKey, heroId.value).orEmpty()
+
+                SocialLookupProjector.project(
+                    selectedHeroId = heroId.value,
+                    viewerHeroId = viewerHeroId,
+                    directory = directory,
+                    relationships = relationships,
+                    specialRelations = specialRelations,
+                    preparedFamily = preparedFamily,
+                    familyCoverage = familySnap?.coverage.orEmpty(),
+                    organizations = organizations,
+                )
+            } else null
             val effectiveLimit = limit.coerceIn(1, MAX_JOURNAL_LIMIT)
             val events = when {
                 participantIds != null -> if (participantIds.isEmpty()) emptyList()
@@ -136,9 +160,8 @@ class SocialOverviewService(
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             val isCrush = heroId != null && heroId.value in crushHeroIds
 
-            SocialOverviewDto(
-                status = status,
-                relationships = relationships,
+            SocialJournalDto(
+                lookup = lookup,
                 recentEvents = events.map { it.toDto() },
                 isCrush = isCrush,
                 crushHeroIds = crushHeroIds.map(::HeroId),

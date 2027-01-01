@@ -11,6 +11,7 @@ import androidx.sqlite.execSQL
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
+import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
@@ -23,6 +24,7 @@ import io.github.hvtklab.heroai.server.infra.database.dao.SpecialRelationDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceEdgeEntity
+import io.github.hvtklab.heroai.server.infra.database.entity.HeroDirectoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.BridgeSessionEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.MemoryFtsEntity
@@ -55,8 +57,9 @@ import kotlinx.coroutines.Dispatchers
         NativeOutgoingBaselineEntity::class,
         OrganizationEvidenceEdgeEntity::class,
         OrganizationEvidenceCoverageEntity::class,
+        HeroDirectoryEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 4, to = 5),
@@ -65,6 +68,7 @@ import kotlinx.coroutines.Dispatchers
         AutoMigration(from = 8, to = 9),
         AutoMigration(from = 9, to = 10),
         AutoMigration(from = 10, to = 11),
+        AutoMigration(from = 11, to = 12),
     ],
 )
 @ColumnTypeConverters(RelationTypeConverters::class)
@@ -72,6 +76,7 @@ abstract class HeroAiDatabase : RoomDatabase() {
     abstract fun campaignDao(): CampaignDao
     abstract fun familyEvidenceDao(): FamilyEvidenceDao
     abstract fun organizationEvidenceDao(): OrganizationEvidenceDao
+    abstract fun heroDirectoryDao(): HeroDirectoryDao
     abstract fun memoryDao(): MemoryDao
     abstract fun relationshipDao(): RelationshipDao
     abstract fun pendingCommandDao(): PendingCommandDao

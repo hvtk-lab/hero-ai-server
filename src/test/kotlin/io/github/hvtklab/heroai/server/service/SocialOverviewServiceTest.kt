@@ -5,6 +5,7 @@ import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
 import io.github.hvtklab.heroai.contract.common.CampaignRef
 import io.github.hvtklab.heroai.contract.common.GameDate
 import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.social.lookup.LookupFactCode
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.contract.social.model.SpecialRelationType
@@ -142,8 +143,8 @@ class SocialOverviewServiceTest {
             val journal = overviewService.journal(key, 1L, targetId)
             assertTrue(journal.isCrush)
             assertEquals(listOf(targetId), journal.crushHeroIds)
-            assertEquals(listOf("hero_lubu", "hero_wangyun"), journal.relationships.map { it.heroB.heroId.value })
-            assertEquals(listOf("Lu Bu", "Wang Yun"), journal.relationships.map { it.heroB.name })
+            assertEquals(listOf("hero_lubu", "hero_wangyun"), journal.lookup!!.rows.map { it.partner.heroId.value })
+            assertEquals(listOf("Lu Bu", "Wang Yun"), journal.lookup!!.rows.map { it.partner.name })
 
             // Deep negative feud (-950) must rank ahead of 0-point blood relatives in Lookup ordering.
             db.relationshipDao().upsertAll(
@@ -169,12 +170,12 @@ class SocialOverviewServiceTest {
                     ),
                 ),
             )
-            val orderedIds = overviewService.journal(key, 1L, targetId).relationships.map { it.heroB.heroId.value }
+            val orderedIds = overviewService.journal(key, 1L, targetId).lookup!!.rows.map { it.partner.heroId.value }
             assertEquals(
                 listOf("hero_blood_feud", "hero_lubu", "hero_wangyun", "hero_sibling_zero"),
                 orderedIds,
             )
-            assertTrue(overviewService.journal(key, 1L, null).relationships.isEmpty())
+            assertEquals(null, overviewService.journal(key, 1L, null).lookup)
         } finally {
             db.close()
             tempDir.deleteRecursively()
@@ -308,14 +309,12 @@ class SocialOverviewServiceTest {
             )
 
             val journal = overviewService.journal(key, 1L, targetId)
-            val partners = journal.relationships.map {
-                if (it.heroA.heroId == targetId) it.heroB.heroId.value else it.heroA.heroId.value
-            }
+            val partners = journal.lookup!!.rows.map { it.partner.heroId.value }
             assertEquals(
                 listOf(
                     "npc_spouse",
-                    "npc_sibling",
                     "npc_hostile",
+                    "npc_sibling",
                     "npc_close",
                     "npc_friend",
                     playerId.value,
@@ -324,10 +323,10 @@ class SocialOverviewServiceTest {
                 ),
                 partners,
             )
-            val hostileDto = journal.relationships.first { it.heroB.heroId.value == "npc_hostile" }
-            assertEquals(null, hostileDto.specialRole)
-            assertEquals(-193, hostileDto.metrics.total)
-            assertEquals(RelationLevel.GRUDGE, hostileDto.relationLevel)
+            val hostileRow = journal.lookup!!.rows.first { it.partner.heroId.value == "npc_hostile" }
+            assertEquals(listOf(LookupFactCode.HOSTILE), hostileRow.facts.map { it.code })
+            assertEquals(-193, hostileRow.score!!.metrics.total)
+            assertEquals(RelationLevel.GRUDGE, hostileRow.score!!.relationLevel)
 
             // Promoting Player <-> Target to SWORN_BOND moves Player into Tier 0 ordered by |score| alongside NPC bonds
             db.relationshipDao().upsert(
@@ -343,15 +342,13 @@ class SocialOverviewServiceTest {
                     stageBToA = RelationStage.BROTHER,
                 ),
             )
-            val promotedPartners = overviewService.journal(key, 1L, targetId).relationships.map {
-                if (it.heroA.heroId == targetId) it.heroB.heroId.value else it.heroA.heroId.value
-            }
+            val promotedPartners = overviewService.journal(key, 1L, targetId).lookup!!.rows.map { it.partner.heroId.value }
             assertEquals(
                 listOf(
                     playerId.value,
                     "npc_spouse",
-                    "npc_sibling",
                     "npc_hostile",
+                    "npc_sibling",
                     "npc_close",
                     "npc_friend",
                     "npc_rival_a",
@@ -389,9 +386,7 @@ class SocialOverviewServiceTest {
             val selfJournal = overviewService.journal(key, 1L, playerId)
             assertEquals(
                 listOf(targetId.value, "npc_spouse", "npc_close"),
-                selfJournal.relationships.map {
-                    if (it.heroA.heroId == playerId) it.heroB.heroId.value else it.heroA.heroId.value
-                },
+                selfJournal.lookup!!.rows.map { it.partner.heroId.value },
             )
         } finally {
             db.close()
@@ -557,19 +552,17 @@ class SocialOverviewServiceTest {
                 ),
             )
 
-            val sunCeView = overviewService.journal(key, 1L, sunCe).relationships.associate {
-                val partner = if (it.heroA.heroId == sunCe) it.heroB.heroId else it.heroA.heroId
-                partner to it.specialRole
+            val sunCeView = overviewService.journal(key, 1L, sunCe).lookup!!.rows.associate {
+                it.partner.heroId to it.facts.first().code
             }
-            assertEquals(SpecialRelationType.FATHER, sunCeView[sunJian])
-            assertEquals(SpecialRelationType.MOTHER, sunCeView[wuYi])
-            assertEquals(SpecialRelationType.CHILD, sunCeView[sunShi])
+            assertEquals(LookupFactCode.FATHER, sunCeView[sunJian])
+            assertEquals(LookupFactCode.MOTHER, sunCeView[wuYi])
+            assertEquals(LookupFactCode.CHILD, sunCeView[sunShi])
 
-            val wuYiView = overviewService.journal(key, 1L, wuYi).relationships.associate {
-                val partner = if (it.heroA.heroId == wuYi) it.heroB.heroId else it.heroA.heroId
-                partner to it.specialRole
+            val wuYiView = overviewService.journal(key, 1L, wuYi).lookup!!.rows.associate {
+                it.partner.heroId to it.facts.first().code
             }
-            assertEquals(SpecialRelationType.CHILD, wuYiView[sunCe])
+            assertEquals(LookupFactCode.CHILD, wuYiView[sunCe])
         } finally {
             db.close()
             tempDir.deleteRecursively()
@@ -759,11 +752,11 @@ class SocialOverviewServiceTest {
                     RelationshipEntity(campaignKey = key, heroAId = heroA.value, heroBId = unrelated.value, gameDay = 10, favor = 1500, favorBToA = 1500, stageAToB = RelationStage.BEST_FRIEND, stageBToA = RelationStage.BEST_FRIEND),
                 ),
             )
-            val byPartner = overviewService.journal(key, 1L, heroA).relationships.associateBy {
-                if (it.heroA.heroId == heroA) it.heroB.heroId else it.heroA.heroId
+            val byPartner = overviewService.journal(key, 1L, heroA).lookup!!.rows.associateBy {
+                it.partner.heroId
             }
-            assertEquals(RelationLevel.BEST_FRIEND, byPartner.getValue(cousin).relationLevel)
-            assertEquals(RelationLevel.BONDED, byPartner.getValue(unrelated).relationLevel)
+            assertEquals(RelationLevel.BEST_FRIEND, byPartner.getValue(cousin).score!!.relationLevel)
+            assertEquals(RelationLevel.BONDED, byPartner.getValue(unrelated).score!!.relationLevel)
         } finally {
             db.close()
             tempDir.deleteRecursively()
@@ -814,7 +807,8 @@ class SocialOverviewServiceTest {
                     stageAToB = RelationStage.BEST_FRIEND, stageBToA = RelationStage.BEST_FRIEND,
                 ),
             ))
-            suspend fun level() = overviewService.journal(key, 1L, cao).relationships.single().relationLevel
+            suspend fun level() = overviewService.journal(key, 1L, cao).lookup!!.rows
+                .first { it.partner.heroId == ren }.score!!.relationLevel
             assertEquals(RelationLevel.BEST_FRIEND, level())
 
             val dao = db.organizationEvidenceDao()

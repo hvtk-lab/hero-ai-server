@@ -212,10 +212,10 @@ class BridgeTimelineTest {
                 assertEquals(battle.description, localizedBattle.fallbackText)
                 val journal = services.overview.journal(key.value, 100, partner)
                 assertEquals(null, overview.relationships.single().specialRole)
-                assertTrue(journal.relationships.isEmpty())
+                assertTrue(journal.lookup!!.rows.isEmpty())
                 assertEquals(overview.recentEvents, journal.recentEvents)
                 val unrelated = services.overview.journal(key.value, 100, HeroId("unrelated"))
-                assertTrue(unrelated.relationships.isEmpty())
+                assertTrue(unrelated.lookup!!.rows.isEmpty())
                 assertTrue(unrelated.recentEvents.isEmpty())
 
                 val outsideCircle = MemoryEntity(
@@ -248,7 +248,7 @@ class BridgeTimelineTest {
                 assertTrue(services.overview.overview().relationships.isEmpty())
                 assertTrue(services.overview.overview().recentEvents.isEmpty())
                 val rewoundJournal = services.overview.journal(key.value, 102, partner)
-                assertTrue(rewoundJournal.relationships.isEmpty())
+                assertTrue(rewoundJournal.lookup!!.rows.isEmpty())
                 assertTrue(rewoundJournal.recentEvents.isEmpty())
                 assertTrue(services.overview.journal(key.value, 102, null, listOf(hero.value, partner.value)).recentEvents.isEmpty())
             }

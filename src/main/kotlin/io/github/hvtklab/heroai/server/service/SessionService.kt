@@ -12,6 +12,7 @@ import io.github.hvtklab.heroai.server.domain.campaign.CampaignKeyHasher
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
+import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
@@ -52,6 +53,7 @@ class SessionService(
     private val nativeOutgoingBaselineDao: NativeOutgoingBaselineDao? = null,
     private val familyEvidenceDao: FamilyEvidenceDao? = null,
     private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
+    private val heroDirectoryDao: HeroDirectoryDao? = null,
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowSyncThresholdMs: Long = SLOW_SYNC_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
@@ -164,6 +166,7 @@ class SessionService(
                 specialRelationDao?.reopenEndedAfter(key.value, incomingDay)
                 familyEvidenceDao?.markRevertedAfter(key.value, incomingDay)
                 organizationEvidenceDao?.markRevertedAfter(key.value, incomingDay)
+                heroDirectoryDao?.markRevertedAfter(key.value, incomingDay)
                 nativeOutgoingBaselineDao?.markRevertedAfter(key.value, incomingDay)
                 rewindMs = nanosToMs(nanoTime() - rewindStartNs)
             }

@@ -38,6 +38,7 @@ fun main(args: Array<String>) {
         specialRelationDao = database.specialRelationDao(),
         familyEvidenceDao = database.familyEvidenceDao(),
         organizationEvidenceDao = database.organizationEvidenceDao(),
+        heroDirectoryDao = database.heroDirectoryDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
         onCampaignReset = { onCampaignReset(it) },
     )
@@ -58,6 +59,7 @@ fun main(args: Array<String>) {
         specialRelationDao = database.specialRelationDao(),
         familyEvidenceDao = database.familyEvidenceDao(),
         organizationEvidenceDao = database.organizationEvidenceDao(),
+        heroDirectoryDao = database.heroDirectoryDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
     )
     onCampaignReset = eventIngestionService::invalidateCampaign
@@ -73,6 +75,7 @@ fun main(args: Array<String>) {
         database.playerCrushDao(), database.specialRelationDao(), database.familyEvidenceDao(),
         scenarioProfileProvider = eventIngestionService::retainedProfileFor,
         organizationEvidenceDao = database.organizationEvidenceDao(),
+        heroDirectoryDao = database.heroDirectoryDao(),
     )
     val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
         heroAiModule(

@@ -795,12 +795,12 @@ class EventToCommandFlowTest {
                     session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,
                     specialRelationDao = db.specialRelationDao(), familyEvidenceDao = db.familyEvidenceDao(),
                 )
-                val fromA = overview.journal(key.value, 1L, sibA).relationships.single()
-                val fromB = overview.journal(key.value, 1L, sibB).relationships.single()
-                assertEquals(SpecialRelationType.SISTER, fromA.specialRole)
-                assertEquals(SpecialRelationType.BROTHER, fromB.specialRole)
-                assertEquals(RelationStage.SAME_BLOOD, fromA.relationStage)
-                assertEquals(RelationStage.SAME_BLOOD, fromB.relationStage)
+                val fromA = overview.journal(key.value, 1L, sibA).lookup!!.rows.single()
+                val fromB = overview.journal(key.value, 1L, sibB).lookup!!.rows.single()
+                assertEquals(io.github.hvtklab.heroai.contract.social.lookup.LookupFactCode.SISTER, fromA.facts.single().code)
+                assertEquals(io.github.hvtklab.heroai.contract.social.lookup.LookupFactCode.BROTHER, fromB.facts.single().code)
+                assertEquals(RelationStage.SAME_BLOOD, fromA.score!!.relationStage)
+                assertEquals(RelationStage.SAME_BLOOD, fromB.score!!.relationStage)
                 if (outcome == BondRepairStatus.APPLIED) {
                     session.syncSession(BridgeSyncSessionRequest(
                         campaign = camp, currentDate = day1, playerHero = HeroRef(player, "Player"), sessionEpoch = 2,
