@@ -14,6 +14,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
+import io.github.hvtklab.heroai.server.domain.social.model.SocialBondEndReason
 import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
@@ -104,6 +105,7 @@ internal class ReconciliationOrchestrator(
         val audits: MutableList<String>,
     ) {
         private val familyEvidence = state.family
+        private var endedSwornPairs: Set<HeroPair> = emptySet()
         private val protectedKinshipPairs: Set<HeroPair> by lazy(LazyThreadSafetyMode.NONE) {
             if (familyEvidence == null) emptySet() else state.previousBondEpisodes.asSequence()
             .filter {
@@ -160,6 +162,15 @@ internal class ReconciliationOrchestrator(
             } else {
                 emptySet()
             }
+            if (bondDiff.endings.isNotEmpty()) {
+                val divorcedIds = bondDiff.endings.filter { it.endReason == SocialBondEndReason.DIVORCED }
+                    .mapTo(hashSetOf()) { it.id }
+                endedSwornPairs = state.previousBondEpisodes.asSequence()
+                    .filter { it.bondType == BondType.SWORN_BOND && it.id in divorcedIds }
+                    .map { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
+                    .filter { it in state.severedPairs }
+                    .toSet()
+            }
         }
 
         suspend fun reconcileNativeOutgoing() {
@@ -173,6 +184,7 @@ internal class ReconciliationOrchestrator(
                     existingRelationships = state.relationships,
                     existingBaselines = state.outgoingBaselines,
                     freshPendingBondPairs = state.freshPendingBondPairs + state.pendingBondPairs + protectedKinshipPairs,
+                    endedSwornPairs = endedSwornPairs,
                 )
                 if (outgoingDiff.updatedRelationships.isNotEmpty()) {
                     relationshipDao.upsertAll(outgoingDiff.updatedRelationships.map { it.toEntity(key, gameDay) })

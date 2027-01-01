@@ -6,6 +6,7 @@ import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
+import io.github.hvtklab.heroai.contract.social.model.RelationPath
 import io.github.hvtklab.heroai.contract.social.model.RelationStage
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
 import io.github.hvtklab.heroai.server.domain.memory.MemoryReasonCode
@@ -32,13 +33,14 @@ internal data class NativeOutgoingSyncDiff(
     val liveRises: Int = 0,
     val keptNativeBonds: Int = 0,
     val normalizedUnmarriedLovers: Int = 0,
+    val restoredHostileStances: Int = 0,
 ) {
     val isEmpty: Boolean
         get() = updatedRelationships.isEmpty() && updatedBaselines.isEmpty() && memories.isEmpty()
 
     fun summaryLine(gameDay: Int): String? {
         if (legacyNegativeSweeps == 0 && legacyPositiveFloors == 0 && revokedGhostBonds == 0 &&
-            liveDrops == 0 && liveRises == 0 && normalizedUnmarriedLovers == 0
+            liveDrops == 0 && liveRises == 0 && normalizedUnmarriedLovers == 0 && restoredHostileStances == 0
         ) {
             return null
         }
@@ -48,6 +50,7 @@ internal data class NativeOutgoingSyncDiff(
             "legacyNegativeSweeps" to legacyNegativeSweeps,
             "legacyPositiveFloors" to legacyPositiveFloors,
             "revokedGhostBonds" to revokedGhostBonds,
+            "restoredHostileStances" to restoredHostileStances,
             "liveDrops" to liveDrops,
             "liveRises" to liveRises,
             "keptNativeBonds" to keptNativeBonds,
@@ -83,6 +86,7 @@ internal object NativeOutgoingReconciler {
         existingRelationships: Map<HeroPair, Relationship>,
         existingBaselines: List<NativeOutgoingBaselineEntity>,
         freshPendingBondPairs: Set<HeroPair> = emptySet(),
+        endedSwornPairs: Set<HeroPair> = emptySet(),
     ): NativeOutgoingSyncDiff {
         if (heroes.isEmpty()) return NativeOutgoingSyncDiff()
 
@@ -104,6 +108,7 @@ internal object NativeOutgoingReconciler {
         var liveRises = 0
         var keptNativeBonds = 0
         var normalizedUnmarriedLovers = 0
+        var restoredHostileStances = 0
 
         fun isDeceased(heroId: HeroId): Boolean =
             deceasedHeroIds != null && heroId in deceasedHeroIds
@@ -174,6 +179,28 @@ internal object NativeOutgoingReconciler {
                 val otherId = if (owner.heroId == pair.heroA) pair.heroB else pair.heroA
                 val otherStance = current.stanceOf(otherId)
 
+                if (pair in endedSwornPairs && current.bond == null && tier < 0 && tier == prevBaseline) {
+                    // Native bond protection updated the baseline without applying hostility.
+                    // Release the sworn stage and restore the already-observed stance once, at severance.
+                    val released = current.copy(
+                        aToB = current.aToB.let {
+                            if (it.stage.path == RelationPath.SWORN_BROTHERHOOD) it.copy(stage = RelationStage.NONE) else it
+                        },
+                        bToA = current.bToA.let {
+                            if (it.stage.path == RelationPath.SWORN_BROTHERHOOD) it.copy(stage = RelationStage.NONE) else it
+                        },
+                    )
+                    val updated = if (!currentStance.isHostile || currentStance.level.tier > tier) {
+                        val seeded = NativeSocialRules.seedStanceFromLevel(level, owner, target, null)
+                        restoredHostileStances++
+                        applyNegativeStance(released, owner.heroId, seeded, level, otherStance, gameDay)
+                    } else released
+                    if (updated != current) {
+                        working[pair] = updated
+                        touchedPairs += pair
+                    }
+                    continue
+                }
                 if (prevBaseline == null) {
                     val seeded = NativeSocialRules.seedStanceFromLevel(level, owner, target, current.bond)
                     val updated = when {
@@ -376,6 +403,7 @@ internal object NativeOutgoingReconciler {
             liveRises = liveRises,
             keptNativeBonds = keptNativeBonds,
             normalizedUnmarriedLovers = normalizedUnmarriedLovers,
+            restoredHostileStances = restoredHostileStances,
         )
     }
 
