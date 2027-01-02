@@ -66,7 +66,7 @@ class ExtendedKinRepairRegressionTest {
     private val caoRen = HeroId(CaoTestData.CAO_REN_ID)
     private val caoSong = HeroId(CaoTestData.CAO_SONG_ID)
 
-    private class Env(val dir: File, val db: HeroAiDatabase) : AutoCloseable {
+    private class Env(private val ownedDir: File?, val db: HeroAiDatabase) : AutoCloseable {
         val tx = RoomTransactionRunner(db)
         val proofs = ScenarioProofStore()
         val session = SessionService(
@@ -106,7 +106,7 @@ class ExtendedKinRepairRegressionTest {
         val overview = SocialOverviewService.fromDatabase(db, session, tx, proofs)
         override fun close() {
             db.close()
-            dir.deleteRecursively()
+            ownedDir?.deleteRecursively()
         }
     }
 
@@ -125,7 +125,7 @@ class ExtendedKinRepairRegressionTest {
     }
 
     @Test
-    fun r01_guanduSwornCousinsRepairAckCleanTickAndReloadPreserves1100BestFriendWithoutRepeat() = runBlocking {
+    fun r01_guanduSwornCousinsRepairAckAndCleanTickPreserve1100BestFriendWithoutRepeat() = runBlocking {
         openEnv("f6-r01").use { env ->
             val d1 = GameDate(200, 6, 14)
             val d2 = GameDate(200, 6, 15)
@@ -245,6 +245,109 @@ class ExtendedKinRepairRegressionTest {
             val rowFromB = env.overview.journal(k.value, 1L, caoRen).lookup!!.rows.single { it.partner.heroId == caoCao }
             assertEquals(RelationLevel.BEST_FRIEND, rowFromA.score!!.relationLevel)
             assertEquals(RelationLevel.BEST_FRIEND, rowFromB.score!!.relationLevel)
+        }
+    }
+
+    @Test
+    fun r01_r04_guanduHongRenReloadKeepsRepairAndRewindAllowsOneNewRepair() = runBlocking {
+        val hong = HeroId(CaoTestData.CAO_HONG_ID)
+        val pair = HeroPair.of(hong, caoRen)
+        val day = GameDate(200, 6, 14)
+        val cleanDay = GameDate(200, 6, 15)
+        val session = BridgeSyncSessionRequest(
+            schemaVersion = ContractProtocol.VERSION,
+            campaign = CampaignRef(caoCao, ScenarioId("S10102"), "Cao Cao", 155),
+            currentDate = day, playerHero = HeroRef(caoCao, "Cao Cao"), sessionEpoch = 1L,
+        )
+        fun tick(date: GameDate, sworn: Boolean, snapshot: String): DayTickEvent {
+            fun cousin(id: HeroId, name: String, partner: HeroId) = HeroSnapshot(
+                id, name, gender = HeroGender.MALE,
+                nativeSocial = NativeSocialSnapshot(
+                    bonds = NativeBondSnapshot(sworn = if (sworn) setOf(partner) else emptySet()),
+                ),
+            )
+            return DayTickEvent(
+                date = date,
+                heroes = listOf(
+                    HeroSnapshot(caoCao, "Cao Cao", gender = HeroGender.MALE),
+                    cousin(hong, "Cao Hong", caoRen),
+                    cousin(caoRen, "Cao Ren", hong),
+                ),
+                scenarioProfile = CaoTestData.verifiedCaoProfile(), repairSnapshotId = snapshot,
+            )
+        }
+
+        val dir = Files.createTempDirectory("f6-guandu-reload").toFile()
+        val path = File(dir, "memory.db").absolutePath
+        try {
+            val (key, original) = Env(null, openHeroAiDatabase(path)).use { env ->
+                val db = env.db
+                val k = env.session.syncSession(session).campaignKey
+                db.relationshipDao().upsert(
+                    RelationshipEntity(
+                        campaignKey = k.value, heroAId = hong.value, heroBId = caoRen.value,
+                        gameDay = day.gameDay, favor = 1100, favorBToA = 1100,
+                        stageAToB = RelationStage.BROTHER, stageBToA = RelationStage.BROTHER,
+                        lastInteractionDay = day.gameDay,
+                    ),
+                )
+                env.processor.process(
+                    BridgeSendEventsRequest(campaignKey = k, sessionEpoch = 1L, batchSequence = 1L, events = listOf(tick(day, true, "original"))),
+                )
+                val cmd = env.commands.poll(k, 1L).commands.filterIsInstance<RevokeRelationCommand>().single()
+                assertEquals(pair, cmd.pair)
+                env.commands.ack(
+                    BridgeAckCommandsRequest(
+                        campaignKey = k, sessionEpoch = 1L, commandIds = listOf(cmd.commandId),
+                        appliedGameDay = day.gameDay,
+                        repairResults = listOf(
+                            BondRepairResult(
+                                commandId = cmd.commandId, pair = pair, status = BondRepairStatus.APPLIED,
+                                restoredLevelAToB = RelationLevel.BEST_FRIEND,
+                                restoredLevelBToA = RelationLevel.BEST_FRIEND,
+                            ),
+                        ),
+                    ),
+                )
+                k to cmd.commandId
+            }
+
+            // Fresh Room connection and services. No in-memory proof survives reload.
+            Env(null, openHeroAiDatabase(path)).use { env ->
+                val db = env.db
+                val loaded = env.session.syncSession(session.copy(sessionEpoch = 2L))
+                assertEquals(key, loaded.campaignKey)
+                assertNull(loaded.rewoundFromDay)
+                env.processor.process(
+                    BridgeSendEventsRequest(campaignKey = key, sessionEpoch = 2L, batchSequence = 1L, events = listOf(tick(cleanDay, false, "clean"))),
+                )
+                assertTrue(env.commands.poll(key, 2L).commands.none { it is RevokeRelationCommand })
+                val episodes = db.socialBondDao().findByPair(key.value, hong.value, caoRen.value)
+                assertTrue(episodes.any { !it.isReverted && it.endReason == SocialBondEndReason.REVOKED_KINSHIP })
+                assertTrue(episodes.none { !it.isReverted && it.status == SocialBondStatus.ACTIVE })
+                for ((from, to) in listOf(hong to caoRen, caoRen to hong)) {
+                    val row = env.overview.journal(key.value, 2L, from).lookup!!.rows.single { it.partner.heroId == to }
+                    assertEquals(1100, row.score!!.metrics.total)
+                    assertEquals(RelationLevel.BEST_FRIEND, row.score!!.relationLevel)
+                }
+
+                // Load an older save before the original repair, then observe the oath again.
+                val prior = session.copy(currentDate = GameDate(200, 6, 13), sessionEpoch = 3L)
+                assertEquals(cleanDay.gameDay, env.session.syncSession(prior).rewoundFromDay)
+                assertTrue(env.commands.poll(key, 3L).commands.none { it is RevokeRelationCommand })
+                assertTrue(db.socialBondDao().findByPair(key.value, hong.value, caoRen.value).all { it.isReverted })
+                val replay = BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 3L, batchSequence = 1L,
+                    events = listOf(tick(day, true, "rewound")),
+                )
+                env.processor.process(replay)
+                env.processor.process(replay)
+                val fresh = env.commands.poll(key, 3L).commands.filterIsInstance<RevokeRelationCommand>().single()
+                assertEquals(pair, fresh.pair)
+                assertTrue(fresh.commandId != original)
+            }
+        } finally {
+            dir.deleteRecursively()
         }
     }
 
@@ -410,7 +513,7 @@ class ExtendedKinRepairRegressionTest {
     }
 
     @Test
-    fun r04_directKinSameBloodNonPositiveNullRestoredLevelPendingFenceAndRewind() = runBlocking {
+    fun r04_directKinSameBloodNonPositiveNullRestoredLevelPendingFence() = runBlocking {
         val evidence = caoFamilyEvidence("camp-r04")
         val directPair = HeroPair.of(caoCao, caoDe)
         val extPair = HeroPair.of(caoCao, caoRen)
