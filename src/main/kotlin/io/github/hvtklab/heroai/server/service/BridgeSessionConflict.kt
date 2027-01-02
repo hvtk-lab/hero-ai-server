@@ -41,3 +41,21 @@ internal suspend fun BridgeSessionDao?.requireSession(
     }
     return active
 }
+
+internal suspend fun BridgeSessionDao?.requireNoActiveSession(
+    campaignKey: String,
+    eventName: String,
+    log: Logger = DiagLog.session,
+) {
+    val active = this?.active() ?: return
+    log.warn(
+        DiagLog.line(
+            eventName,
+            "reason" to "session_required",
+            "campaignKey" to campaignKey,
+            "activeCampaignKey" to active.campaignKey,
+            "activeEpoch" to active.epoch,
+        ),
+    )
+    throw BridgeSessionConflict("session_required", active.epoch)
+}

@@ -539,7 +539,7 @@ class ServerRoutesTest {
             assertEquals(contractText, serverText, "Server copy of social-journal-dto.json drifted from hero-ai-contract")
         }
 
-        val journal = ContractJson.decodeFromString<SocialJournalDto>(serverText)
+            val journal = ContractJson.decodeFromString<SocialJournalDto>(serverText)
         val lookup = requireNotNull(journal.lookup)
         val kinSworn = lookup.rows.single { it.partner.heroId == HeroId("hero_kin_sworn") }
         val scenarioClan = kinSworn.facts.single {
@@ -554,5 +554,208 @@ class ServerRoutesTest {
             ),
             kinSworn.filters,
         )
+    }
+
+    @Test
+    fun r1_1_legacySyncMissingEpochIsRejectedAndReplayPreservesSwornBond() = testApplication {
+        val tempDir = Files.createTempDirectory("hero-ai-r1-1-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val proofs = io.github.hvtklab.heroai.server.service.ScenarioProofStore()
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                pendingChoiceDao = db.pendingChoiceDao(),
+                bridgeSessionDao = db.bridgeSessionDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
+                nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+                onCampaignReset = { proofs.clear() },
+            )
+            val gameEventProcessor = GameEventProcessor(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                battleBondProcessor = BattleBondProcessor(random = Random(1)),
+                dailySocialProcessor = DailySocialProcessor(random = Random(1)),
+                monthlyDecayProcessor = MonthlyDecayProcessor(),
+                transactionRunner = tx,
+                pendingChoiceDao = db.pendingChoiceDao(),
+                bridgeSessionDao = db.bridgeSessionDao(),
+                playerCrushDao = db.playerCrushDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
+                nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+                scenarioProofs = proofs,
+            )
+            val commandQueueService = CommandQueueService(
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                campaignDao = db.campaignDao(),
+                socialBonds = db.socialBondDao(),
+                relationships = db.relationshipDao(),
+            )
+            val socialOverviewService = SocialOverviewService.fromDatabase(db, sessionService, tx, proofs)
+            application {
+                heroAiModule(sessionService, gameEventProcessor, commandQueueService, socialOverviewService)
+            }
+
+            val heroA = HeroId("a")
+            val heroB = HeroId("b")
+            val day15 = GameDate(190, 3, 15)
+            val day14 = GameDate(190, 3, 14)
+            val campaignRef = CampaignRef(heroA, ScenarioId("test"), "Player A", 155)
+
+            // 1. POST /api/v1/session/sync with schemaVersion 3, epoch 1, player A, 190-03-15.
+            val sync1 = client.post("/api/v1/session/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(
+                    BridgeSyncSessionRequest(
+                        schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION,
+                        campaign = campaignRef,
+                        currentDate = day15,
+                        playerHero = HeroRef(heroA, "Player A"),
+                        sessionEpoch = 1L,
+                    ),
+                ))
+            }
+            assertEquals(HttpStatusCode.OK, sync1.status)
+            val syncDto = ContractJson.decodeFromString<ServerSyncSessionResponse>(sync1.bodyAsText())
+            val key = syncDto.campaignKey
+            assertEquals(1L, syncDto.sessionEpoch)
+            assertEquals(day15.gameDay, db.campaignDao().findByKey(key.value)?.lastSeenGameDay)
+
+            // 2. POST /api/v1/events/batch epoch 1, seq 1: bilateral SWORN A-B.
+            val batch1 = BridgeSendEventsRequest(
+                campaignKey = key,
+                sessionEpoch = 1L,
+                batchSequence = 1L,
+                events = listOf(
+                    DayTickEvent(
+                        date = day15,
+                        heroes = listOf(
+                            HeroSnapshot(
+                                heroId = heroA,
+                                name = "Player A",
+                                nativeSocial = io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot(
+                                    bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                        sworn = setOf(heroB),
+                                        romance = emptyMap(),
+                                        spouse = emptySet(),
+                                    ),
+                                ),
+                            ),
+                            HeroSnapshot(
+                                heroId = heroB,
+                                name = "Partner B",
+                                nativeSocial = io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot(
+                                    bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                        sworn = setOf(heroA),
+                                        romance = emptyMap(),
+                                        spouse = emptySet(),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val batch1Resp = client.post("/api/v1/events/batch") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(batch1))
+            }
+            assertEquals(HttpStatusCode.Accepted, batch1Resp.status)
+            val ack1 = ContractJson.decodeFromString<ServerEventAckResponse>(batch1Resp.bodyAsText())
+            assertEquals(1, ack1.processedEvents)
+
+            val journalBeforeResp = client.get("/api/v1/social/journal?campaignKey=${key.value}&sessionEpoch=1&heroId=a")
+            assertEquals(HttpStatusCode.OK, journalBeforeResp.status)
+            val journalBefore = ContractJson.decodeFromString<SocialJournalDto>(journalBeforeResp.bodyAsText())
+            val rowBefore = requireNotNull(journalBefore.lookup).rows.single { it.partner.heroId == heroB }
+            assertTrue(rowBefore.facts.any { it.code == io.github.hvtklab.heroai.contract.social.lookup.LookupFactCode.SWORN_BOND })
+
+            val episodesBefore = db.socialBondDao().findAllByCampaign(key.value)
+            val memoriesBefore = db.memoryDao().findActiveByCampaign(key.value)
+            val commandsBefore = db.pendingCommandDao().findUnacked(key.value)
+            val sessionBefore = requireNotNull(db.bridgeSessionDao().active())
+            assertEquals(1L, sessionBefore.batchSequence)
+
+            // Control replay before rogue sync.
+            val controlReplay = client.post("/api/v1/events/batch") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(batch1))
+            }
+            assertEquals(HttpStatusCode.Accepted, controlReplay.status)
+            assertEquals(ack1, ContractJson.decodeFromString<ServerEventAckResponse>(controlReplay.bodyAsText()))
+
+            // 3. Re-send sync same campaign WITHOUT sessionEpoch, date 190-03-14.
+            val rogueSync = client.post("/api/v1/session/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(
+                    BridgeSyncSessionRequest(
+                        schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION,
+                        campaign = campaignRef,
+                        currentDate = day14,
+                        playerHero = HeroRef(heroA, "Player A"),
+                        sessionEpoch = null,
+                    ),
+                ))
+            }
+            assertEquals(HttpStatusCode.Conflict, rogueSync.status, "Legacy sync must be rejected when epoch 1 is active: ${rogueSync.bodyAsText()}")
+            assertTrue(rogueSync.bodyAsText().contains("\"session_required\""), rogueSync.bodyAsText())
+            assertTrue(rogueSync.bodyAsText().contains("\"currentEpoch\":1"), rogueSync.bodyAsText())
+            assertEquals(day15.gameDay, db.campaignDao().findByKey(key.value)?.lastSeenGameDay)
+            assertEquals(sessionBefore, db.bridgeSessionDao().active())
+
+            // 4. Replay batch sequence 1 — must return 202 and preserve B, bond, receipt, counts.
+            val replayAfterRogue = client.post("/api/v1/events/batch") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(batch1))
+            }
+            assertEquals(HttpStatusCode.Accepted, replayAfterRogue.status)
+            assertEquals(ack1, ContractJson.decodeFromString<ServerEventAckResponse>(replayAfterRogue.bodyAsText()))
+
+            val journalAfterResp = client.get("/api/v1/social/journal?campaignKey=${key.value}&sessionEpoch=1&heroId=a")
+            assertEquals(HttpStatusCode.OK, journalAfterResp.status)
+            val journalAfter = ContractJson.decodeFromString<SocialJournalDto>(journalAfterResp.bodyAsText())
+            val rowAfter = requireNotNull(journalAfter.lookup).rows.singleOrNull { it.partner.heroId == heroB }
+            assertNotNull(rowAfter, "Partner B must still be present in Lookup after replay")
+            assertTrue(rowAfter.facts.any { it.code == io.github.hvtklab.heroai.contract.social.lookup.LookupFactCode.SWORN_BOND })
+            assertEquals(episodesBefore, db.socialBondDao().findAllByCampaign(key.value))
+            assertEquals(memoriesBefore, db.memoryDao().findActiveByCampaign(key.value))
+            assertEquals(commandsBefore, db.pendingCommandDao().findUnacked(key.value))
+            assertEquals(sessionBefore, db.bridgeSessionDao().active())
+
+            // 5. Send valid sequence 2 — processed once without needing a new session.
+            val day16 = GameDate(190, 3, 16)
+            val batch2 = batch1.copy(
+                batchSequence = 2L,
+                events = listOf((batch1.events.single() as DayTickEvent).copy(date = day16)),
+            )
+            val batch2Resp = client.post("/api/v1/events/batch") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(batch2))
+            }
+            assertEquals(HttpStatusCode.Accepted, batch2Resp.status)
+            val ack2 = ContractJson.decodeFromString<ServerEventAckResponse>(batch2Resp.bodyAsText())
+            assertEquals(1, ack2.processedEvents)
+            assertEquals(2L, db.bridgeSessionDao().active()?.batchSequence)
+            assertEquals(day16.gameDay, db.campaignDao().findByKey(key.value)?.lastSeenGameDay)
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
     }
 }

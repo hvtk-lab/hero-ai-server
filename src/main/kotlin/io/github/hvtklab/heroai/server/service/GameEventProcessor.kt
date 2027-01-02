@@ -176,14 +176,7 @@ class GameEventProcessor(
                 throw BridgeSessionConflict("invalid_batch_sequence")
             }
             if (session == null) {
-                val active = bridgeSessionDao?.active()
-                if (active != null) {
-                    log.warn(DiagLog.line(
-                        "event_batch_conflict", "reason" to "session_required",
-                        "campaignKey" to request.campaignKey.value, "activeEpoch" to active.epoch,
-                    ))
-                    throw BridgeSessionConflict("session_required", active.epoch)
-                }
+                bridgeSessionDao.requireNoActiveSession(request.campaignKey.value, "event_batch_conflict", log)
             }
             if (session != null) {
                 if (sequence != null && sequence == session.batchSequence && sequence > 0) {

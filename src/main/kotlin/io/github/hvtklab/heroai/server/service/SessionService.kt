@@ -111,7 +111,9 @@ class SessionService(
                 if (isRewind) log.warn(audit) else log.info(audit)
             }
         }) {
-            if (epoch != null) {
+            if (epoch == null) {
+                bridgeSessionDao.requireNoActiveSession(key.value, "session_sync_conflict", log)
+            } else {
                 val active = bridgeSessionDao?.active()
                 if (epoch <= 0) {
                     log.warn(
