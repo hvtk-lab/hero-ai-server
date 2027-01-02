@@ -13,6 +13,7 @@ import io.github.hvtklab.heroai.contract.social.journal.SocialEventDto
 import io.github.hvtklab.heroai.contract.social.journal.SocialJournalDto
 import io.github.hvtklab.heroai.contract.social.journal.SocialReasonDto
 import io.github.hvtklab.heroai.contract.social.lookup.LookupFactDto
+import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
@@ -71,38 +72,73 @@ class SocialOverviewService(
         val names = session?.latestRosterJson
             ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }.orEmpty()
         val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
-        val activeBondsByPair = socialBondDao?.findActiveByCampaign(key)
-            ?.associate { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) to it.bondType }
-            .orEmpty()
-        val activeIds = worldContexts.activeHeroIds(key, cutoffDay, names)
+        val rawDirectory = worldContexts.directory(key, cutoffDay, names)
+        val activeIds = rawDirectory.values.asSequence()
+            .filter { it.status == LookupPartnerStatus.ACTIVE }
+            .mapTo(hashSetOf()) { it.heroId }
         val evidence = worldContexts.evidence(
             key, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(key, session?.epoch, cutoffDay),
             tolerateUnreadableFamily = true, sessionEpoch = session?.epoch,
             activeHeroIds = activeIds,
         )
+        val identities = evidence.identities
+        val mergedDirectory = worldContexts.mergeDirectory(rawDirectory, identities)
+        val activeBondsByPair = socialBondDao?.findActiveByCampaign(key)
+            .orEmpty()
+            .mapNotNull { ep ->
+                val a = identities.canonicalId(ep.heroAId)
+                val b = identities.canonicalId(ep.heroBId)
+                if (a == b) null else HeroPair.of(HeroId(a), HeroId(b)) to ep.bondType
+            }
+            .toMap()
         val preparedFamily = evidence.family
+
+        val visibleRelationships = mutableListOf<SocialRelationshipDto>()
+        val seenPairs = hashSetOf<HeroPair>()
+        for (rel in relationshipDao.findActiveByCampaign(key)) {
+            if (visibleRelationships.size >= 50) break
+            val canonicalA = identities.canonicalId(rel.heroAId)
+            val canonicalB = identities.canonicalId(rel.heroBId)
+            if (canonicalA == canonicalB) continue
+            val entryA = mergedDirectory[canonicalA] ?: continue
+            val entryB = mergedDirectory[canonicalB] ?: continue
+            if (!SocialLookupProjector.isLookupVisibleStatus(entryA.status) ||
+                !SocialLookupProjector.isLookupVisibleStatus(entryB.status)
+            ) {
+                continue
+            }
+            val pair = HeroPair.of(HeroId(canonicalA), HeroId(canonicalB))
+            if (!seenPairs.add(pair)) continue
+            val bond = activeBondsByPair[pair]
+            val familyFacts = SocialLookupProjector.projectFamilyFacts(
+                fromHeroId = canonicalA,
+                toHeroId = canonicalB,
+                preparedFamily = preparedFamily,
+                familyCoverage = evidence.familyCoverage,
+            )
+            val capAtBestFriend = preparedFamily != null &&
+                bond == null &&
+                preparedFamily.hasConfirmedKinship(canonicalA, canonicalB)
+            val selectedMetrics = RelationMetrics(rel.favor, rel.respect, rel.gratitude, rel.approval)
+            visibleRelationships += SocialRelationshipDto(
+                heroA = HeroRef(HeroId(canonicalA), entryA.name.ifBlank { canonicalA }),
+                heroB = HeroRef(HeroId(canonicalB), entryB.name.ifBlank { canonicalB }),
+                metrics = selectedMetrics,
+                bond = bond,
+                familyFacts = familyFacts,
+                relationStage = rel.stageAToB,
+                relationLevel = FriendshipStages.levelForPoints(
+                    points = selectedMetrics.total,
+                    stage = rel.stageAToB,
+                    bond = bond,
+                    capAtBestFriend = capAtBestFriend,
+                ),
+            )
+        }
 
         SocialOverviewDto(
             status = status,
-            relationships = relationshipDao.findActiveByCampaign(key, limit = 50).map { rel ->
-                val pair = HeroPair.of(HeroId(rel.heroAId), HeroId(rel.heroBId))
-                val bond = activeBondsByPair[pair]
-                val familyFacts = SocialLookupProjector.projectFamilyFacts(
-                    fromHeroId = rel.heroAId,
-                    toHeroId = rel.heroBId,
-                    preparedFamily = preparedFamily,
-                    familyCoverage = evidence.familyCoverage,
-                )
-                val capAtBestFriend = preparedFamily != null &&
-                    bond == null &&
-                    preparedFamily.hasConfirmedKinship(rel.heroAId, rel.heroBId)
-                rel.toDto(
-                    names = names,
-                    bond = bond,
-                    familyFacts = familyFacts,
-                    capAtBestFriend = capAtBestFriend,
-                )
-            },
+            relationships = visibleRelationships,
             recentEvents = memoryDao.findRecentSocial(key, limit = 50).map { it.toDto() },
         )
     }
@@ -148,7 +184,7 @@ class SocialOverviewService(
                     scenarioProfileProvider(campaignKey, epoch, cutoffDay), sessionEpoch = epoch,
                 )
             }
-            val selectedVisible = world == null || world.directory.isEmpty() ||
+            val selectedVisible = world == null ||
                 SocialLookupProjector.isLookupVisibleStatus(world.directory[world.identities.canonicalId(heroId.value)]?.status)
             val lookup = if (world != null) {
                 if (selectedVisible) {
@@ -188,9 +224,10 @@ class SocialOverviewService(
             }
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             val identities = world?.identities ?: HeroIdentityResolver.EMPTY
+            val directory = world?.directory ?: worldContexts.directory(campaignKey, cutoffDay, rosterNames, identities)
             val canonicalHeroId = heroId?.let(identities::canonicalId)
             val canonicalPlayerId = playerId?.let(identities::canonicalId)
-            val isCrush = heroId != null && (
+            val isCrush = heroId != null && selectedVisible && (
                 if (identities.isQuarantined(heroId.value)) heroId.value in crushHeroIds
                 else identities.allKnownIds(heroId.value).any { it in crushHeroIds }
             )
@@ -204,13 +241,14 @@ class SocialOverviewService(
                     playerHeroId = playerId,
                     targetHeroId = heroId,
                     identities = identities,
+                    targetStatus = directory[targetCanonical.value]?.status,
                     hasBlockingBond = hasBlockingBond,
                     preparedFamily = world.evidence.family,
                     familyEvidenceAvailable = world.evidence.familyAvailable,
                 ) == PlayerCrushEligibility.ALLOWED
             } else false
 
-            val canonicalCrushIds = crushHeroIds.map { identities.canonicalId(it) }.distinct().map(::HeroId)
+            val visibleCrushes = visibleCrushHeroIds(crushHeroIds, identities, directory)
 
             if (world != null && log.isDebugEnabled) {
                 log.debug(
@@ -228,7 +266,7 @@ class SocialOverviewService(
                 recentEvents = events.map { it.toDto() },
                 isCrush = isCrush,
                 canMarkCrush = canMarkCrush,
-                crushHeroIds = canonicalCrushIds,
+                crushHeroIds = visibleCrushes,
             )
         }
 
@@ -238,10 +276,14 @@ class SocialOverviewService(
         val rosterNames = session.latestRosterJson
             ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }
             .orEmpty()
-        val activeIds = worldContexts.activeHeroIds(campaignKey, cutoffDay, rosterNames)
+        val rawDirectory = worldContexts.directory(campaignKey, cutoffDay, rosterNames)
+        val activeIds = rawDirectory.values.asSequence()
+            .filter { it.status == LookupPartnerStatus.ACTIVE }
+            .mapTo(hashSetOf()) { it.heroId }
         val identities = worldContexts.identities(campaignKey, cutoffDay, activeIds)
+        val mergedDirectory = worldContexts.mergeDirectory(rawDirectory, identities)
         val raw = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
-        PlayerCrushesDto(raw.map { identities.canonicalId(it) }.distinct().map(::HeroId))
+        PlayerCrushesDto(visibleCrushHeroIds(raw, identities, mergedDirectory))
     }
 
     suspend fun setCrush(campaignKey: String, epoch: Long, heroId: HeroId, isCrush: Boolean): PlayerCrushStatusDto? =
@@ -252,9 +294,13 @@ class SocialOverviewService(
             val rosterNames = session.latestRosterJson
                 ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }
                 .orEmpty()
-            val activeIds = worldContexts.activeHeroIds(campaignKey, cutoffDay, rosterNames)
+            val rawDirectory = worldContexts.directory(campaignKey, cutoffDay, rosterNames)
+            val activeIds = rawDirectory.values.asSequence()
+                .filter { it.status == LookupPartnerStatus.ACTIVE }
+                .mapTo(hashSetOf()) { it.heroId }
 
             val identities: HeroIdentityResolver
+            val mergedDirectory: Map<String, HeroDirectoryEntry>
             if (isCrush) {
                 val evidence = worldContexts.evidence(
                     campaignKey, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(campaignKey, epoch, cutoffDay),
@@ -262,7 +308,11 @@ class SocialOverviewService(
                     activeHeroIds = activeIds,
                 )
                 identities = evidence.identities
-                if (identities.canonicalId(playerId) == identities.canonicalId(heroId)) return@inTransaction null
+                mergedDirectory = worldContexts.mergeDirectory(rawDirectory, identities)
+                val canonicalTarget = identities.canonicalId(heroId)
+                if (identities.canonicalId(playerId) == canonicalTarget) return@inTransaction null
+                val targetStatus = mergedDirectory[canonicalTarget.value]?.status
+                if (!SocialLookupProjector.isCrushMarkableStatus(targetStatus)) return@inTransaction null
                 val hasBlockingBond = worldContexts.hasBlockingCrushBond(
                     campaignKey, cutoffDay, playerId, heroId, identities = identities,
                 )
@@ -270,18 +320,19 @@ class SocialOverviewService(
                     playerHeroId = playerId,
                     targetHeroId = heroId,
                     identities = identities,
+                    targetStatus = targetStatus,
                     hasBlockingBond = hasBlockingBond,
                     preparedFamily = evidence.family,
                     familyEvidenceAvailable = evidence.familyAvailable,
                 )
                 if (eligibility != PlayerCrushEligibility.ALLOWED) return@inTransaction null
-                val canonicalTarget = identities.canonicalId(heroId)
                 val existing = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
                 if (identities.allKnownIds(canonicalTarget.value).none { it in existing }) {
                     playerCrushDao?.upsert(PlayerCrushEntity(campaignKey, canonicalTarget.value, System.currentTimeMillis()))
                 }
             } else {
                 identities = worldContexts.identities(campaignKey, cutoffDay, activeIds)
+                mergedDirectory = worldContexts.mergeDirectory(rawDirectory, identities)
                 if (identities.canonicalId(playerId) == identities.canonicalId(heroId)) return@inTransaction null
                 if (identities.isQuarantined(heroId.value)) {
                     // Uncertain/quarantined alias: remove ONLY the exact requested ID without touching others.
@@ -295,7 +346,8 @@ class SocialOverviewService(
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
             val quarantined = identities.isQuarantined(heroId.value)
             val representativeHeroId = if (quarantined) heroId else identities.canonicalId(heroId)
-            val nowCrush = if (quarantined) {
+            val visibleTarget = SocialLookupProjector.isLookupVisibleStatus(mergedDirectory[representativeHeroId.value]?.status)
+            val nowCrush = visibleTarget && if (quarantined) {
                 heroId.value in crushHeroIds
             } else {
                 identities.allKnownIds(heroId.value).any { it in crushHeroIds }
@@ -303,18 +355,33 @@ class SocialOverviewService(
             PlayerCrushStatusDto(
                 heroId = representativeHeroId,
                 isCrush = nowCrush,
-                crushHeroIds = crushHeroIds.map { identities.canonicalId(it) }.distinct().map(::HeroId),
+                crushHeroIds = visibleCrushHeroIds(crushHeroIds, identities, mergedDirectory),
             )
         }
+
+    private fun visibleCrushHeroIds(
+        rawCrushIds: List<String>,
+        identities: HeroIdentityResolver,
+        directory: Map<String, HeroDirectoryEntry>,
+    ): List<HeroId> = rawCrushIds.asSequence()
+        .map { if (identities.isQuarantined(it)) it else identities.canonicalId(it) }
+        .distinct()
+        .filter { SocialLookupProjector.isLookupVisibleStatus(directory[it]?.status) }
+        .map(::HeroId)
+        .toList()
 
     private fun evaluateCrushEligibility(
         playerHeroId: HeroId,
         targetHeroId: HeroId,
         identities: HeroIdentityResolver,
+        targetStatus: LookupPartnerStatus?,
         hasBlockingBond: Boolean,
         preparedFamily: PreparedFamilyEvidence?,
         familyEvidenceAvailable: Boolean,
     ): PlayerCrushEligibility {
+        if (!SocialLookupProjector.isCrushMarkableStatus(targetStatus)) {
+            return PlayerCrushEligibility.BLOCKED
+        }
         if (identities.isQuarantined(playerHeroId.value) || identities.isQuarantined(targetHeroId.value)) {
             return PlayerCrushEligibility.DEFERRED
         }

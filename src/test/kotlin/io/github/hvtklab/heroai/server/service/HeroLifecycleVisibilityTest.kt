@@ -339,4 +339,234 @@ class HeroLifecycleVisibilityTest {
             assertTrue(playerRowsRewound.none { it.partner.heroId == hiddenUnborn })
         }
     }
+
+    private suspend fun Env.lifecycleCase(
+        preTick: Boolean = false,
+        run: suspend (String, HeroId) -> Unit,
+    ) {
+        val p = HeroId("WJ10001")
+        val date = GameDate(200, 6, 14)
+        val key = session.syncSession(
+            BridgeSyncSessionRequest(
+                schemaVersion = ContractProtocol.VERSION,
+                campaign = CampaignRef(p, ScenarioId("S10102"), "Cao Cao", 155),
+                currentDate = date, playerHero = HeroRef(p, "Cao Cao"), sessionEpoch = 1L,
+            ),
+        ).campaignKey
+        if (!preTick) {
+            processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = date,
+                            heroes = listOf(HeroSnapshot(p, "Cao Cao"), HeroSnapshot(HeroId("WJ10020"), "Sun Quan")),
+                            referencedHeroNames = mapOf(
+                                HeroId("WJ10250") to "Sun Hao", HeroId("WJ10494") to "Sun Liang",
+                                HeroId("WJ29003") to "Future Officer",
+                            ),
+                            deceasedHeroIds = emptySet(),
+                        ),
+                    ),
+                ),
+            )
+        }
+        run(key.value, p)
+    }
+
+    @Test
+    fun lr1_hiddenTargetsCannotBeMarked() = runBlocking {
+        openEnv("lr1").use { env ->
+            env.lifecycleCase { key, _ ->
+                val ids = listOf("WJ10250", "WJ10494", "WJ999999").map(::HeroId)
+                val before = env.db.playerCrushDao().findHeroIdsByCampaign(key).toSet()
+                val accepted = ids.filter { id ->
+                    assertFalse(env.overview.journal(key, 1L, id).canMarkCrush)
+                    env.overview.setCrush(key, 1L, id, true) != null
+                }
+                assertTrue(accepted.isEmpty(), "Accepted hidden IDs: $accepted")
+                assertEquals(before, env.db.playerCrushDao().findHeroIdsByCampaign(key).toSet())
+                for (id in ids) {
+                    val after = env.overview.journal(key, 1L, id)
+                    assertFalse(after.isCrush)
+                    assertFalse(id in after.crushHeroIds)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun lr3_preTickLegacyScoreDoesNotRevealUnknown() = runBlocking {
+        openEnv("lr3").use { env ->
+            env.lifecycleCase(preTick = true) { key, p ->
+                val h = HeroId("WJ10250")
+                env.db.relationshipDao().upsert(
+                    RelationshipEntity(
+                        campaignKey = key, heroAId = p.value, heroBId = h.value,
+                        gameDay = GameDate(200, 6, 14).gameDay, favor = 800, favorBToA = 800,
+                    ),
+                )
+                val rows = env.overview.journal(key, 1L, p).lookup!!.rows
+                assertTrue(rows.isEmpty(), "Before first tick: $rows")
+                val direct = env.overview.journal(key, 1L, h)
+                assertTrue(direct.lookup!!.rows.isEmpty())
+                assertFalse(direct.canMarkCrush)
+                assertEquals(1, env.db.relationshipDao().findActiveByCampaign(key).size)
+            }
+        }
+    }
+
+    @Test
+    fun lr2_dashboardMustHideUnknownPartner() = runBlocking {
+        openEnv("lr2").use { env ->
+            env.lifecycleCase { key, p ->
+                val h = HeroId("WJ29003")
+                val day = GameDate(200, 6, 14).gameDay
+                env.db.relationshipDao().upsert(
+                    RelationshipEntity(
+                        campaignKey = key, heroAId = p.value, heroBId = h.value,
+                        gameDay = day, favor = 800, favorBToA = 800,
+                    ),
+                )
+                env.db.socialBondDao().insert(
+                    SocialBondEntity(
+                        campaignKey = key, heroAId = p.value, heroBId = h.value,
+                        bondType = BondType.SWORN_BOND, startedDay = day,
+                    ),
+                )
+                assertTrue(env.overview.journal(key, 1L, p).lookup!!.rows.none { it.partner.heroId == h })
+                val leaked = env.overview.overview().relationships.filter {
+                    it.heroA.heroId == h || it.heroB.heroId == h
+                }
+                assertTrue(leaked.isEmpty(), "Dashboard leaked: $leaked")
+                assertTrue(env.db.relationshipDao().findActiveByCampaign(key).any { it.heroBId == h.value })
+            }
+        }
+    }
+
+    @Test
+    fun lr1_lr3_lr2_positiveControlsDeceasedCrushBlockPostTickPromotionAndDashboardLimit50() = runBlocking {
+        // 1. L-R1 controls: valid ACTIVE mark -> repeat -> unmark; DECEASED non-relative rejected for mark;
+        //    legacy hidden crush hidden from crushes() yet removable via setCrush(false).
+        openEnv("lr-controls").use { env ->
+            val p = HeroId("WJ10001")
+            val activeFriend = HeroId("WJ10020")
+            val deadStranger = HeroId("WJ10888")
+            val unborn = HeroId("WJ10250")
+            val day14 = GameDate(200, 6, 14)
+            val day15 = GameDate(200, 6, 15)
+
+            val k = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(p, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day14, playerHero = HeroRef(p, "Cao Cao"), sessionEpoch = 1L,
+                ),
+            ).campaignKey
+
+            // Pre-tick legacy score for unborn (L-R3): hidden before DayTick (NPC pair activeFriend <-> unborn).
+            env.db.relationshipDao().upsert(
+                RelationshipEntity(
+                    campaignKey = k.value, heroAId = activeFriend.value, heroBId = unborn.value,
+                    gameDay = day14.gameDay, favor = 800, favorBToA = 800,
+                ),
+            )
+            assertTrue(env.overview.journal(k.value, 1L, activeFriend).lookup!!.rows.isEmpty())
+
+            // Day 14: activeFriend ACTIVE, deadStranger DECEASED, unborn still NOT_IN_PLAY.
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day14,
+                            heroes = listOf(HeroSnapshot(p, "Cao Cao"), HeroSnapshot(activeFriend, "Sun Quan")),
+                            referencedHeroNames = mapOf(deadStranger to "Late Hero", unborn to "Sun Hao"),
+                            deceasedHeroIds = setOf(deadStranger),
+                        ),
+                    ),
+                ),
+            )
+
+            // DECEASED non-relative cannot be marked as Crush even though visible in Lookup.
+            assertFalse(env.overview.journal(k.value, 1L, deadStranger).canMarkCrush)
+            assertEquals(null, env.overview.setCrush(k.value, 1L, deadStranger, true))
+
+            // Valid ACTIVE control: mark -> repeat mark -> unmark.
+            assertTrue(env.overview.journal(k.value, 1L, activeFriend).canMarkCrush)
+            val marked = env.overview.setCrush(k.value, 1L, activeFriend, true)!!
+            assertTrue(marked.isCrush)
+            assertEquals(listOf(activeFriend), marked.crushHeroIds)
+            val repeated = env.overview.setCrush(k.value, 1L, activeFriend, true)!!
+            assertEquals(1, env.db.playerCrushDao().findHeroIdsByCampaign(k.value).size)
+            assertEquals(listOf(activeFriend), repeated.crushHeroIds)
+            val unmarked = env.overview.setCrush(k.value, 1L, activeFriend, false)!!
+            assertFalse(unmarked.isCrush)
+            assertTrue(unmarked.crushHeroIds.isEmpty())
+
+            // Legacy crush on hidden unborn: hidden from crushes(), yet removable via setCrush(false).
+            env.db.playerCrushDao().upsert(
+                io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity(k.value, unborn.value, 1L),
+            )
+            assertTrue(env.overview.crushes(k.value, 1L).crushHeroIds.isEmpty())
+            assertFalse(env.overview.journal(k.value, 1L, unborn).isCrush)
+            assertTrue(env.overview.setCrush(k.value, 1L, unborn, false) != null)
+            assertTrue(env.db.playerCrushDao().findHeroIdsByCampaign(k.value).isEmpty())
+
+            // L-R2: Seed 55 high-scoring hidden pairs ahead of valid ACTIVE and DECEASED pairs.
+            val batchRels = buildList {
+                for (i in 1..55) {
+                    add(
+                        RelationshipEntity(
+                            campaignKey = k.value, heroAId = p.value, heroBId = "WJ990${i.toString().padStart(2, '0')}",
+                            gameDay = day14.gameDay, favor = 1900, favorBToA = 1900,
+                        ),
+                    )
+                }
+                add(
+                    RelationshipEntity(
+                        campaignKey = k.value, heroAId = p.value, heroBId = activeFriend.value,
+                        gameDay = day14.gameDay, favor = 200, favorBToA = 200,
+                    ),
+                )
+                add(
+                    RelationshipEntity(
+                        campaignKey = k.value, heroAId = p.value, heroBId = deadStranger.value,
+                        gameDay = day14.gameDay, favor = 150, favorBToA = 150,
+                    ),
+                )
+            }
+            env.db.relationshipDao().upsertAll(batchRels)
+            val dashRels = env.overview.overview().relationships
+            assertEquals(2, dashRels.size, "Dashboard must apply limit 50 AFTER visibility filtering; got $dashRels")
+            assertEquals("Sun Quan", dashRels.first { it.heroB.heroId == activeFriend }.heroB.name)
+            assertEquals("Late Hero", dashRels.first { it.heroB.heroId == deadStranger }.heroB.name)
+
+            // L-R3 promotion + rewind: Day 15 brings unborn into ACTIVE -> appears once with preserved score 800; rewind hides again.
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 2L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day15,
+                            heroes = listOf(HeroSnapshot(p, "Cao Cao"), HeroSnapshot(activeFriend, "Sun Quan"), HeroSnapshot(unborn, "Sun Hao")),
+                            referencedHeroNames = mapOf(deadStranger to "Late Hero"),
+                            deceasedHeroIds = setOf(deadStranger),
+                        ),
+                    ),
+                ),
+            )
+            val rows15 = env.overview.journal(k.value, 1L, activeFriend).lookup!!.rows
+            val promotedRow = rows15.single { it.partner.heroId == unborn }
+            assertEquals(800, promotedRow.score?.metrics?.favor)
+            env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(p, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day14, playerHero = HeroRef(p, "Cao Cao"), sessionEpoch = 2L,
+                ),
+            )
+            assertTrue(env.overview.journal(k.value, 2L, activeFriend).lookup!!.rows.none { it.partner.heroId == unborn })
+        }
+    }
 }

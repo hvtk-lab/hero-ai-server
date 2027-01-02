@@ -61,6 +61,13 @@ internal object SocialLookupProjector {
     internal fun isLookupVisibleStatus(status: LookupPartnerStatus?): Boolean =
         status == LookupPartnerStatus.ACTIVE || status == LookupPartnerStatus.DECEASED
 
+    /**
+     * Only confirmed living (`ACTIVE`) heroes may be newly marked as a player Crush (M2 L-R1).
+     * `DECEASED`, `NOT_IN_PLAY`, and absent (`UNKNOWN`) heroes can never receive a new Crush mark.
+     */
+    internal fun isCrushMarkableStatus(status: LookupPartnerStatus?): Boolean =
+        status == LookupPartnerStatus.ACTIVE
+
     /** Projects directed `fromHeroId -> toHeroId` family facts using Lookup vocabulary (for Overview DTOs). */
     fun projectFamilyFacts(
         fromHeroId: String,
@@ -225,16 +232,11 @@ internal object SocialLookupProjector {
 
         val rowsWithSort = mutableListOf<RowWithSort>()
 
-        val enforceLifecycleVisibility = world.directory.isNotEmpty()
         for (partnerId in normalizedCandidates) {
             if (CuratedGenealogyCatalogue.isPlaceholderId(partnerId)) continue
             val partner = HeroId(partnerId)
             val dirEntry = world.directory[partnerId]
-            if (enforceLifecycleVisibility) {
-                if (!isLookupVisibleStatus(dirEntry?.status)) continue
-            } else if (!world.hasKnownRelationship(selected, partner)) {
-                continue
-            }
+            if (!isLookupVisibleStatus(dirEntry?.status)) continue
             val relationship = world.relationship(selected, partner)
 
             val rowFacts = mutableListOf<LookupFactDto>()

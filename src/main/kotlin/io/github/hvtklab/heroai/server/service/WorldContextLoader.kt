@@ -156,7 +156,7 @@ internal class WorldContextLoader(
         return mergeDirectory(raw, identities)
     }
 
-    private fun mergeDirectory(
+    internal fun mergeDirectory(
         raw: Map<String, HeroDirectoryEntry>,
         identities: HeroIdentityResolver,
     ): Map<String, HeroDirectoryEntry> {

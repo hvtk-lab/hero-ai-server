@@ -433,6 +433,13 @@ class BridgeTimelineTest {
                 val services = Services(db)
                 val crush = HeroId("hero_diaochan")
                 val suitor = HeroId("hero_lubu")
+                db.bridgeSessionDao().upsert(
+                    db.bridgeSessionDao().requireSession(1L, key.value).copy(
+                        latestRosterJson = ContractJson.encodeToString(
+                            mapOf(hero.value to "Player", suitor.value to "Lu Bu", crush.value to "Diao Chan"),
+                        ),
+                    ),
+                )
                 val status = services.overview.setCrush(key.value, 1L, crush, true)
                 assertNotNull(status)
                 assertTrue(status.isCrush)
