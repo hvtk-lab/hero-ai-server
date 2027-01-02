@@ -1043,4 +1043,229 @@ class NativeHeroIdentityResolutionTest {
             )
         }
     }
+
+    @Test
+    fun i11_i12_i17_supersededAckRollbackRetryControlRepairAndMaChaoCampaignSwitch() = runBlocking {
+        // 1. I11 + I17: SUPERSEDED ACK closes pending command without closing ACTIVE bond episode;
+        //    verified APPLIED ACK on control pair Cao Hong (WJ10031) <-> Cao Ren (WJ10036) closes episode cleanly.
+        openEnv("f1-i11-i17").use { env ->
+            val p = HeroId("WJ10001")
+            val a = HeroId("WJ10104")
+            val h = HeroId("WJ10112")
+            val r = HeroId("WJ9")
+            val caoHong = HeroId("WJ10031")
+            val caoRen = HeroId("WJ10036")
+            val day14 = GameDate(200, 6, 14)
+            val k = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(p, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day14,
+                    playerHero = HeroRef(p, "Cao Cao"),
+                    sessionEpoch = 1L,
+                ),
+            ).campaignKey
+
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day14,
+                            heroes = listOf(
+                                HeroSnapshot(p, "Cao Cao"),
+                                HeroSnapshot(
+                                    a, "Cao Pi",
+                                    nativeSocial = NativeSocialSnapshot(
+                                        liveFamily = NativeFamilySnapshot(siblings = mapOf(h to SiblingRole.BROTHER)),
+                                        bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(sworn = setOf(r)),
+                                    ),
+                                ),
+                                HeroSnapshot(
+                                    r, "Cao Zhi",
+                                    nativeSocial = NativeSocialSnapshot(
+                                        bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(sworn = setOf(a)),
+                                    ),
+                                ),
+                                HeroSnapshot(
+                                    caoHong, "Cao Hong",
+                                    nativeSocial = NativeSocialSnapshot(
+                                        liveFamily = NativeFamilySnapshot(siblings = mapOf(caoRen to SiblingRole.BROTHER)),
+                                        bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(sworn = setOf(caoRen)),
+                                    ),
+                                ),
+                                HeroSnapshot(
+                                    caoRen, "Cao Ren",
+                                    nativeSocial = NativeSocialSnapshot(
+                                        bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(sworn = setOf(caoHong)),
+                                    ),
+                                ),
+                            ),
+                            referencedHeroNames = mapOf(h to "Cao Zhi"),
+                            deceasedHeroIds = setOf(h),
+                            heroIdentities = NativeHeroIdentitySnapshot(mapOf(h to r)),
+                            repairSnapshotId = "sess:hash1",
+                        ),
+                    ),
+                ),
+            )
+
+            val pairAR = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(a, r)
+            val pairControl = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(caoHong, caoRen)
+            val commands = CommandQueueService(
+                env.db.pendingCommandDao(), env.tx, env.db.bridgeSessionDao(), env.db.campaignDao(),
+                socialBonds = env.db.socialBondDao(), relationships = env.db.relationshipDao(),
+            )
+            val polled = commands.poll(k, sessionEpoch = 1L).commands
+                .filterIsInstance<io.github.hvtklab.heroai.contract.command.RevokeRelationCommand>()
+            val cmdAR = polled.single { it.pair == pairAR }
+            val cmdControl = polled.single { it.pair == pairControl }
+
+            // Bridge reports SUPERSEDED for A<->R (e.g., identity changed before write) and APPLIED for Cao Hong<->Cao Ren.
+            val acked = commands.ack(
+                io.github.hvtklab.heroai.contract.command.BridgeAckCommandsRequest(
+                    campaignKey = k,
+                    sessionEpoch = 1L,
+                    commandIds = listOf(cmdAR.commandId, cmdControl.commandId),
+                    appliedGameDay = day14.gameDay,
+                    repairResults = listOf(
+                        io.github.hvtklab.heroai.contract.command.BondRepairResult(
+                            commandId = cmdAR.commandId,
+                            pair = pairAR,
+                            status = io.github.hvtklab.heroai.contract.command.BondRepairStatus.SUPERSEDED,
+                            reason = "obsolete_capture",
+                        ),
+                        io.github.hvtklab.heroai.contract.command.BondRepairResult(
+                            commandId = cmdControl.commandId,
+                            pair = pairControl,
+                            status = io.github.hvtklab.heroai.contract.command.BondRepairStatus.APPLIED,
+                            restoredLevelAToB = cmdControl.restoredLevelAToB,
+                            restoredLevelBToA = cmdControl.restoredLevelBToA,
+                        ),
+                    ),
+                ),
+            )
+            assertEquals(2, acked)
+            assertTrue(commands.poll(k, sessionEpoch = 1L).commands.isEmpty())
+            // A<->R episode MUST remain ACTIVE because repair was SUPERSEDED.
+            assertTrue(
+                env.db.socialBondDao().findByPair(k.value, pairAR.heroA.value, pairAR.heroB.value)
+                    .any { !it.isReverted && it.status == io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus.ACTIVE },
+            )
+            // Control pair Cao Hong <-> Cao Ren MUST be ENDED (REVOKED_KINSHIP).
+            assertTrue(
+                env.db.socialBondDao().findByPair(k.value, pairControl.heroA.value, pairControl.heroB.value)
+                    .all { it.status == io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus.ENDED },
+            )
+        }
+
+        // 2. I12: Rollback after alias insert leaves DB clean, retry succeeds once, and A -> B (Ma Chao WJ10015, WJ11049->WJ0) -> A has zero WJ0 leakage.
+        openEnv("f1-i12-rollback-ab").use { env ->
+            val caoCao = HeroId("WJ10001")
+            val maChao = HeroId("WJ10015")
+            val caoBiaoHist = HeroId("WJ10114")
+            val maJiHist = HeroId("WJ11049")
+            val wj0 = HeroId("WJ0")
+            val day14 = GameDate(200, 6, 14)
+
+            val kA = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(caoCao, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day14,
+                    playerHero = HeroRef(caoCao, "Cao Cao"),
+                    sessionEpoch = 1L,
+                ),
+            ).campaignKey
+
+            // Inject failure inside transaction after recordHeroIdentities -> must roll back completely!
+            val failTick = DayTickEvent(
+                date = day14,
+                heroes = listOf(HeroSnapshot(caoCao, "Cao Cao"), HeroSnapshot(wj0, "Cao Biao")),
+                heroIdentities = NativeHeroIdentitySnapshot(mapOf(caoBiaoHist to wj0)),
+            )
+            var threw = false
+            try {
+                env.tx.inTransaction {
+                    env.db.heroIdentityDao().recordHeroIdentities(kA.value, failTick)
+                    throw IllegalStateException("injected_pre_commit_failure")
+                }
+            } catch (_: IllegalStateException) {
+                threw = true
+            }
+            assertTrue(threw)
+            assertTrue(env.db.heroIdentityDao().findAliasesAt(kA.value, day14.gameDay).isEmpty())
+            assertNull(env.db.heroIdentityDao().findLatestCoverageAt(kA.value, day14.gameDay))
+
+            // Retry succeeds once (campaign A: WJ10114 -> WJ0 = Cao Biao).
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = kA, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day14,
+                            heroes = listOf(
+                                HeroSnapshot(
+                                    caoCao, "Cao Cao",
+                                    nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(caoBiaoHist))),
+                                ),
+                                HeroSnapshot(wj0, "Cao Biao"),
+                            ),
+                            referencedHeroNames = mapOf(caoBiaoHist to "Cao Biao"),
+                            deceasedHeroIds = setOf(caoBiaoHist),
+                            heroIdentities = NativeHeroIdentitySnapshot(mapOf(caoBiaoHist to wj0)),
+                        ),
+                    ),
+                ),
+            )
+            assertEquals(1, env.db.heroIdentityDao().findAliasesAt(kA.value, day14.gameDay).size)
+
+            // Switch to campaign B (Ma Chao WJ10015, WJ11049 -> WJ0 = Ma Ji).
+            val kB = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(maChao, ScenarioId("S10102"), "Ma Chao", 176),
+                    currentDate = day14,
+                    playerHero = HeroRef(maChao, "Ma Chao"),
+                    sessionEpoch = 2L,
+                ),
+            ).campaignKey
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = kB, sessionEpoch = 2L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day14,
+                            heroes = listOf(
+                                HeroSnapshot(
+                                    maChao, "Ma Chao",
+                                    nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(maJiHist))),
+                                ),
+                                HeroSnapshot(wj0, "Ma Ji"),
+                            ),
+                            referencedHeroNames = mapOf(maJiHist to "Ma Ji"),
+                            deceasedHeroIds = setOf(maJiHist),
+                            heroIdentities = NativeHeroIdentitySnapshot(mapOf(maJiHist to wj0)),
+                        ),
+                    ),
+                ),
+            )
+            val rowB = env.overview.journal(kB.value, 2L, maChao).lookup!!.rows.single { it.partner.heroId == wj0 }
+            assertEquals("Ma Ji", rowB.partner.name)
+
+            // Switch back to campaign A (epoch 3) -> WJ0 is still Cao Biao, zero leakage from Ma Chao!
+            env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(caoCao, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day14,
+                    playerHero = HeroRef(caoCao, "Cao Cao"),
+                    sessionEpoch = 3L,
+                ),
+            )
+            val rowA = env.overview.journal(kA.value, 3L, caoCao).lookup!!.rows.single { it.partner.heroId == wj0 }
+            assertEquals("Cao Biao", rowA.partner.name)
+            assertEquals(caoBiaoHist.value, env.db.heroIdentityDao().findAliasesAt(kA.value, day14.gameDay).single().historicalId)
+        }
+    }
 }
