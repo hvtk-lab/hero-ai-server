@@ -976,12 +976,20 @@ class NativeHeroIdentityResolutionTest {
                     ),
                 ),
             )
+            // Internal merged directory keeps R as NOT_IN_PLAY (never inheriting DECEASED from H),
+            // and D9-D15 Lookup API hides UNKNOWN/NOT_IN_PLAY rows while showing trulyDead (DECEASED).
+            val loader = WorldContextLoader(
+                env.db.familyEvidenceDao(), env.db.organizationEvidenceDao(), env.db.heroDirectoryDao(),
+                env.db.relationshipDao(), socialBondDao = env.db.socialBondDao(),
+                bondEvidenceDao = env.db.bondEvidenceDao(), heroIdentityDao = env.db.heroIdentityDao(),
+            )
+            val world14 = loader.lookup(k.value, day14.gameDay, p, mapOf(p.value to "Cao Cao"), "S10102", null, 1L)
+            assertEquals(LookupPartnerStatus.NOT_IN_PLAY, world14.directory[r.value]?.status)
+            assertEquals("Cao Zhi", world14.directory[r.value]?.name)
             val rows14 = env.overview.journal(k.value, 1L, p).lookup!!.rows
-            assertEquals(2, rows14.size)
+            assertEquals(1, rows14.size)
             assertTrue(rows14.none { it.partner.heroId == h }, "Historical ID must not appear as a separate row")
-            val rowR14 = rows14.single { it.partner.heroId == r }
-            assertEquals("Cao Zhi", rowR14.partner.name)
-            assertEquals(LookupPartnerStatus.NOT_IN_PLAY, rowR14.partnerStatus)
+            assertTrue(rows14.none { it.partner.heroId == r }, "Absent runtime hero (NOT_IN_PLAY/UNKNOWN) must be hidden from Lookup (D9)")
             val rowDead14 = rows14.single { it.partner.heroId == trulyDead }
             assertEquals(LookupPartnerStatus.DECEASED, rowDead14.partnerStatus)
             // Must NOT fabricate any hero_directory row for R.
@@ -1027,7 +1035,7 @@ class NativeHeroIdentityResolutionTest {
                 env.overview.journal(k.value, 1L, p).lookup!!.rows.single { it.partner.heroId == r }.partnerStatus,
             )
 
-            // Rewind to Day 14 (epoch 2) -> R returns to NOT_IN_PLAY!
+            // Rewind to Day 14 (epoch 2) -> R returns to internal NOT_IN_PLAY and is hidden from Lookup again!
             env.session.syncSession(
                 BridgeSyncSessionRequest(
                     schemaVersion = ContractProtocol.VERSION,
@@ -1037,9 +1045,9 @@ class NativeHeroIdentityResolutionTest {
                     sessionEpoch = 2L,
                 ),
             )
-            assertEquals(
-                LookupPartnerStatus.NOT_IN_PLAY,
-                env.overview.journal(k.value, 2L, p).lookup!!.rows.single { it.partner.heroId == r }.partnerStatus,
+            assertTrue(
+                env.overview.journal(k.value, 2L, p).lookup!!.rows.none { it.partner.heroId == r },
+                "After rewind to Day 14, absent runtime hero R must be hidden again",
             )
         }
     }

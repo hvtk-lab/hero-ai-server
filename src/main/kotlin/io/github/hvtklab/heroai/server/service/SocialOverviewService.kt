@@ -148,8 +148,19 @@ class SocialOverviewService(
                     scenarioProfileProvider(campaignKey, epoch, cutoffDay), sessionEpoch = epoch,
                 )
             }
+            val selectedVisible = world == null || world.directory.isEmpty() ||
+                SocialLookupProjector.isLookupVisibleStatus(world.directory[world.identities.canonicalId(heroId.value)]?.status)
             val lookup = if (world != null) {
-                SocialLookupProjector.project(heroId.value, (playerId ?: heroId).value, world)
+                if (selectedVisible) {
+                    SocialLookupProjector.project(heroId.value, (playerId ?: heroId).value, world)
+                } else {
+                    io.github.hvtklab.heroai.contract.social.lookup.SocialLookupDto(
+                        selectedHeroId = world.identities.canonicalId(heroId),
+                        viewerHeroId = world.identities.canonicalId(playerId ?: heroId),
+                        rows = emptyList(),
+                        coverageNotices = emptyList(),
+                    )
+                }
             } else null
             val effectiveLimit = limit.coerceIn(1, MAX_JOURNAL_LIMIT)
             val events = when {
@@ -183,7 +194,7 @@ class SocialOverviewService(
                 if (identities.isQuarantined(heroId.value)) heroId.value in crushHeroIds
                 else identities.allKnownIds(heroId.value).any { it in crushHeroIds }
             )
-            val canMarkCrush = if (world != null && playerId != null && canonicalPlayerId != canonicalHeroId) {
+            val canMarkCrush = if (world != null && selectedVisible && playerId != null && canonicalPlayerId != canonicalHeroId) {
                 val targetCanonical = canonicalHeroId!!
                 val playerCanonical = canonicalPlayerId!!
                 val pair = world.relationship(targetCanonical, playerCanonical)

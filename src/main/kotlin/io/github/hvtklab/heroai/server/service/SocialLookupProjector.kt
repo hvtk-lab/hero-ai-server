@@ -52,6 +52,15 @@ internal data class HeroDirectoryEntry(
  * instead of scanning whole-campaign pairs.
  */
 internal object SocialLookupProjector {
+    /**
+     * Single Lookup visibility gate (M2 Hero Lifecycle D9–D15): only confirmed `ACTIVE` (ALIVE)
+     * and `DECEASED` heroes appear in Lookup rows, counts, filters, Details, and direct queries.
+     * `NOT_IN_PLAY` / absent (`UNKNOWN`) heroes stay in the internal graph for kinship/eligibility
+     * but are never exposed in Lookup.
+     */
+    internal fun isLookupVisibleStatus(status: LookupPartnerStatus?): Boolean =
+        status == LookupPartnerStatus.ACTIVE || status == LookupPartnerStatus.DECEASED
+
     /** Projects directed `fromHeroId -> toHeroId` family facts using Lookup vocabulary (for Overview DTOs). */
     fun projectFamilyFacts(
         fromHeroId: String,
@@ -216,12 +225,17 @@ internal object SocialLookupProjector {
 
         val rowsWithSort = mutableListOf<RowWithSort>()
 
+        val enforceLifecycleVisibility = world.directory.isNotEmpty()
         for (partnerId in normalizedCandidates) {
             if (CuratedGenealogyCatalogue.isPlaceholderId(partnerId)) continue
             val partner = HeroId(partnerId)
-            if (partnerId !in world.directory && !world.hasKnownRelationship(selected, partner)) continue
+            val dirEntry = world.directory[partnerId]
+            if (enforceLifecycleVisibility) {
+                if (!isLookupVisibleStatus(dirEntry?.status)) continue
+            } else if (!world.hasKnownRelationship(selected, partner)) {
+                continue
+            }
             val relationship = world.relationship(selected, partner)
-            val dirEntry = relationship.partner
 
             val rowFacts = mutableListOf<LookupFactDto>()
             val detailsOnlyFacts = mutableListOf<LookupFactDto>()

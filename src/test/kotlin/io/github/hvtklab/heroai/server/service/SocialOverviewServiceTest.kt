@@ -99,6 +99,8 @@ class SocialOverviewServiceTest {
                             targetId.value to "Diao Chan",
                             "hero_lubu" to "Lu Bu",
                             "hero_wangyun" to "Wang Yun",
+                            "hero_sibling_zero" to "Zero Sibling",
+                            "hero_blood_feud" to "Blood Feud",
                         ),
                     ),
                 ),

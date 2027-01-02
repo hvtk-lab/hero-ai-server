@@ -388,10 +388,13 @@ class SocialLookupProjectionTest {
             assertEquals(LookupFactCode.FATHER, rowFather.facts.single().code)
             assertNull(rowFather.score)
 
-            // Child A -> Mother One: preserved in hero_directory as NOT_IN_PLAY!
-            val rowMother1 = viewA.rows.first { it.partner.heroId == mother1 }
-            assertEquals(LookupPartnerStatus.NOT_IN_PLAY, rowMother1.partnerStatus)
-            assertEquals(LookupFactCode.MOTHER, rowMother1.facts.single().code)
+            // Child A -> Mother One: preserved in hero_directory as NOT_IN_PLAY (for internal graph)
+            // and hidden from Lookup rows under M2 Hero Lifecycle D9-D15.
+            assertEquals(
+                LookupPartnerStatus.NOT_IN_PLAY,
+                db.heroDirectoryDao().findLatestAt(key.value, GameDate(190, 3, 2).gameDay).single { it.heroId == mother1.value }.status,
+            )
+            assertTrue(viewA.rows.none { it.partner.heroId == mother1 })
 
             // Reverse child-only record: Reverse Child viewing Mystery Parent keeps neutral PARENT role
             val viewRev = overview.journal(key.value, 1L, childReverse).lookup!!
