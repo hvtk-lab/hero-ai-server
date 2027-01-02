@@ -118,7 +118,7 @@ internal class WorldContextLoader(
         scenarioProfile: NativeScenarioProfileSnapshot?,
         sessionEpoch: Long? = null,
     ): SnapshotWorldContext {
-        val edges = readBondEdges(campaignKey, cutoffDay)
+        val edges = readBondEdgesByHero(campaignKey, selected.value, cutoffDay)
         return SnapshotWorldContext(
             evidence = evidence(campaignKey, cutoffDay, scenarioId, scenarioProfile, tolerateUnreadableFamily = true, sessionEpoch = sessionEpoch),
             directory = directory(campaignKey, cutoffDay, roster),
@@ -133,12 +133,16 @@ internal class WorldContextLoader(
         val pair = HeroPair.of(player, target)
         val episodes = socialBondDao?.findByPair(campaignKey, pair.heroA.value, pair.heroB.value).orEmpty()
         if (target in SocialBondReconciler.blockingPlayerCrushPartners(player, episodes, emptyList())) return true
-        val edges = readBondEdges(campaignKey, cutoffDay) ?: return true
+        val edges = readBondEdgesByHero(campaignKey, player.value, cutoffDay) ?: return true
         return target in SocialBondReconciler.blockingPlayerCrushPartners(player, episodes, edges)
     }
 
-    private suspend fun readBondEdges(campaignKey: String, cutoffDay: Int): List<BondEvidenceEdgeEntity>? = try {
-        bondEvidenceDao?.findEdgesAt(campaignKey, cutoffDay).orEmpty()
+    private suspend fun readBondEdgesByHero(
+        campaignKey: String,
+        heroId: String,
+        cutoffDay: Int,
+    ): List<BondEvidenceEdgeEntity>? = try {
+        bondEvidenceDao?.findEdgesByHeroAt(campaignKey, heroId, cutoffDay).orEmpty()
     } catch (failure: Exception) {
         if (failure is CancellationException) throw failure
         log.warn(DiagLog.line("crush_bond_evidence_read_failed", "campaignKey" to campaignKey, "cutoffDay" to cutoffDay), failure)

@@ -35,17 +35,7 @@ internal data class PairRelationship(
     val activeBonds: List<BondType>,
     val nativeBonds: List<BondEvidenceEdgeEntity>,
     val score: DirectedRelationshipScore?,
-    val selectedAffiliations: List<DatedOrganizationAffiliation>,
-    val partnerAffiliations: List<DatedOrganizationAffiliation>,
-) {
-    fun sharedClanIds(source: OrganizationEvidenceSource): Set<String> {
-        fun clans(affiliations: List<DatedOrganizationAffiliation>) = affiliations.asSequence()
-            .filter { it.organizationScope == OrganizationScope.CLAN && it.source == source }
-            .map { it.organizationId }
-            .toSet()
-        return clans(selectedAffiliations) intersect clans(partnerAffiliations)
-    }
-}
+)
 
 /** A participant-scoped view over already-loaded rows. Pair results never outlive the read transaction. */
 internal class SnapshotWorldContext(
@@ -56,13 +46,24 @@ internal class SnapshotWorldContext(
     observations: List<BondEvidenceEdgeEntity>,
     val bondEvidenceAvailable: Boolean = true,
 ) : WorldContext {
-    private val relationshipsByPair = relationships.filter { it.heroAId != it.heroBId }
-        .associateBy { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
-    private val bondsByPair = socialBonds.filterNot { it.isReverted }.groupBy { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
-    private val observedByPair = observations.filter { it.ownerId != it.targetId }
-        .groupBy { HeroPair.of(HeroId(it.ownerId), HeroId(it.targetId)) }
-    private val affiliationByHero by lazy(LazyThreadSafetyMode.NONE) {
-        evidence.organizations?.affiliations.orEmpty().groupBy { it.heroId }
+    private val relationshipsByPair = if (relationships.isEmpty()) {
+        emptyMap()
+    } else {
+        relationships.filter { it.heroAId != it.heroBId }
+            .associateBy { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
+    }
+    private val bondsByPair = if (socialBonds.isEmpty()) {
+        emptyMap()
+    } else {
+        socialBonds.filterNot { it.isReverted }.groupBy { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
+    }
+    private val observedByPair by lazy(LazyThreadSafetyMode.NONE) {
+        if (observations.isEmpty()) {
+            emptyMap()
+        } else {
+            observations.filter { it.ownerId != it.targetId }
+                .groupBy { HeroPair.of(HeroId(it.ownerId), HeroId(it.targetId)) }
+        }
     }
     private val memo = hashMapOf<Pair<HeroId, HeroId>, PairRelationship>()
     var pairHits: Int = 0
@@ -125,8 +126,6 @@ internal class SnapshotWorldContext(
             activeBonds = bonds,
             nativeBonds = observedByPair[pair].orEmpty(),
             score = score,
-            selectedAffiliations = affiliationByHero[selected.value].orEmpty(),
-            partnerAffiliations = affiliationByHero[partner.value].orEmpty(),
         )
     }
 

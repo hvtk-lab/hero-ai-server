@@ -273,7 +273,12 @@ internal object SocialLookupProjector {
             }
 
             // 5. Shared live clans (matched strictly by ClanId).
-            val sharedLiveClans = relationship.sharedClanIds(OrganizationEvidenceSource.LIVE).sorted()
+            val partnerLiveClans = liveClansByHero[partnerId].orEmpty()
+            val sharedLiveClans = if (selectedLiveClans.isEmpty() || partnerLiveClans.isEmpty()) {
+                emptyList()
+            } else {
+                selectedLiveClans.filter { it in partnerLiveClans }.sorted()
+            }
             for (clanId in sharedLiveClans) {
                 val rolesSelected = liveClanMembers[clanId]?.get(selectedHeroId).orEmpty()
                 val rolesPartner = liveClanMembers[clanId]?.get(partnerId).orEmpty()
@@ -306,9 +311,12 @@ internal object SocialLookupProjector {
             }
 
             // 6. Details-only clan notes on already-visible connections (D4 + borrowed retainer walkthrough).
-            val sharedScenarioOnlyClans = relationship.sharedClanIds(OrganizationEvidenceSource.SCENARIO)
-                .filterNot { it in sharedLiveClans }
-                .sorted()
+            val partnerScenarioClans = scenarioClansByHero[partnerId].orEmpty()
+            val sharedScenarioOnlyClans = if (selectedScenarioClans.isEmpty() || partnerScenarioClans.isEmpty()) {
+                emptyList()
+            } else {
+                selectedScenarioClans.filter { it in partnerScenarioClans && it !in sharedLiveClans }.sorted()
+            }
             for (clanId in sharedScenarioOnlyClans) {
                 detailsOnlyFacts += LookupFactDto(
                     category = LookupFactCategory.CLAN,
@@ -320,8 +328,6 @@ internal object SocialLookupProjector {
             }
 
             // Partner's separately supported clan membership (when not shared with selectedHeroId).
-            val partnerLiveClans = liveClansByHero[partnerId].orEmpty()
-            val partnerScenarioClans = scenarioClansByHero[partnerId].orEmpty()
             for (clanId in partnerLiveClans.filterNot { it in selectedAllClans }.sorted()) {
                 val incomplete = isClanIncomplete(orgCoverage, clanId)
                 if (incomplete) notices += LookupCoverageNotice.CLAN_INCOMPLETE
