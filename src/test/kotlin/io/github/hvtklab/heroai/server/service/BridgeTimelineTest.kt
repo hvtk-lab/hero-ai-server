@@ -398,12 +398,12 @@ class BridgeTimelineTest {
                 connection.execSQL("PRAGMA user_version = 4")
             }
             withDatabase(path) { db ->
-                val command = Services(db).queue.poll(key).commands.single()
+                val command = Services(db).queue.poll(key, sessionEpoch = 1L).commands.single()
                 assertEquals(CommandId("legacy"), command.commandId)
                 assertEquals(BondType.SWORN_BOND, (command as io.github.hvtklab.heroai.contract.command.SetRelationCommand).relation)
                 db.pendingCommandDao().markAcked(key.value, listOf("legacy"))
             }
-            withDatabase(path) { db -> assertTrue(Services(db).queue.poll(key).commands.isEmpty()) }
+            withDatabase(path) { db -> assertTrue(Services(db).queue.poll(key, sessionEpoch = 1L).commands.isEmpty()) }
         } finally {
             directory.deleteRecursively()
         }
