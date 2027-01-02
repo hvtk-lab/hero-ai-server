@@ -935,4 +935,112 @@ class NativeHeroIdentityResolutionTest {
             assertTrue(env.db.playerCrushDao().findHeroIdsByCampaign(k.value).isEmpty())
         }
     }
+
+    @Test
+    fun reviewR3_missingRuntimeDoesNotInheritDeceasedAndTracksLifecycleAndRewind() = runBlocking {
+        openEnv("f1-r3-absent").use { env ->
+            val p = HeroId("WJ10001")
+            val h = HeroId("WJ10112")
+            val r = HeroId("WJ9")
+            val trulyDead = HeroId("WJ10999")
+            val day14 = GameDate(200, 6, 14)
+            val day15 = GameDate(200, 6, 15)
+            val day16 = GameDate(200, 6, 16)
+            val k = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(p, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day14,
+                    playerHero = HeroRef(p, "Cao Cao"),
+                    sessionEpoch = 1L,
+                ),
+            ).campaignKey
+
+            val pHero = HeroSnapshot(
+                p, "Cao Cao",
+                nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(h, trulyDead))),
+            )
+
+            // Day 14: H is DECEASED with name "Cao Zhi", R is absent from roster/directory, trulyDead is unaliased DECEASED.
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day14,
+                            heroes = listOf(pHero),
+                            referencedHeroNames = mapOf(h to "Cao Zhi", trulyDead to "Cao Ang"),
+                            deceasedHeroIds = setOf(h, trulyDead),
+                            heroIdentities = NativeHeroIdentitySnapshot(mapOf(h to r)),
+                        ),
+                    ),
+                ),
+            )
+            val rows14 = env.overview.journal(k.value, 1L, p).lookup!!.rows
+            assertEquals(2, rows14.size)
+            assertTrue(rows14.none { it.partner.heroId == h }, "Historical ID must not appear as a separate row")
+            val rowR14 = rows14.single { it.partner.heroId == r }
+            assertEquals("Cao Zhi", rowR14.partner.name)
+            assertEquals(LookupPartnerStatus.NOT_IN_PLAY, rowR14.partnerStatus)
+            val rowDead14 = rows14.single { it.partner.heroId == trulyDead }
+            assertEquals(LookupPartnerStatus.DECEASED, rowDead14.partnerStatus)
+            // Must NOT fabricate any hero_directory row for R.
+            assertTrue(env.db.heroDirectoryDao().findLatestAt(k.value, day14.gameDay).none { it.heroId == r.value })
+
+            // Day 15: R enters live roster -> transitions NOT_IN_PLAY -> ACTIVE.
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 2L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day15,
+                            heroes = listOf(pHero, HeroSnapshot(r, "Cao Zhi")),
+                            referencedHeroNames = mapOf(h to "Cao Zhi", trulyDead to "Cao Ang"),
+                            deceasedHeroIds = setOf(h, trulyDead),
+                            heroIdentities = NativeHeroIdentitySnapshot(mapOf(h to r)),
+                        ),
+                    ),
+                ),
+            )
+            assertEquals(
+                LookupPartnerStatus.ACTIVE,
+                env.overview.journal(k.value, 1L, p).lookup!!.rows.single { it.partner.heroId == r }.partnerStatus,
+            )
+
+            // Day 16: R genuinely dies -> transitions ACTIVE -> DECEASED.
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 3L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day16,
+                            heroes = listOf(pHero),
+                            referencedHeroNames = mapOf(h to "Cao Zhi", r to "Cao Zhi", trulyDead to "Cao Ang"),
+                            deceasedHeroIds = setOf(h, r, trulyDead),
+                            heroIdentities = NativeHeroIdentitySnapshot(mapOf(h to r)),
+                        ),
+                    ),
+                ),
+            )
+            assertEquals(
+                LookupPartnerStatus.DECEASED,
+                env.overview.journal(k.value, 1L, p).lookup!!.rows.single { it.partner.heroId == r }.partnerStatus,
+            )
+
+            // Rewind to Day 14 (epoch 2) -> R returns to NOT_IN_PLAY!
+            env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(p, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day14,
+                    playerHero = HeroRef(p, "Cao Cao"),
+                    sessionEpoch = 2L,
+                ),
+            )
+            assertEquals(
+                LookupPartnerStatus.NOT_IN_PLAY,
+                env.overview.journal(k.value, 2L, p).lookup!!.rows.single { it.partner.heroId == r }.partnerStatus,
+            )
+        }
+    }
 }

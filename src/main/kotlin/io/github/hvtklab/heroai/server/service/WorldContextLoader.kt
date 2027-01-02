@@ -169,12 +169,16 @@ internal class WorldContextLoader(
                 merged[canonical] = entry
             }
         }
-        // Second pass: only fill gaps from historical records when the runtime ID is absent from directory
-        // (never overwriting runtime status/name or fabricating ACTIVE).
+        // Second pass: only fill name fallback from historical records when the runtime ID is absent
+        // from directory — never copy ACTIVE or DECEASED status from the historical ID (M2 F1 R3).
         for ((id, entry) in raw) {
             val canonical = identities.canonicalId(id)
             if (canonical != id && canonical !in merged) {
-                merged[canonical] = entry.copy(heroId = canonical)
+                merged[canonical] = HeroDirectoryEntry(
+                    heroId = canonical,
+                    name = entry.name,
+                    status = LookupPartnerStatus.NOT_IN_PLAY,
+                )
             }
         }
         return merged
