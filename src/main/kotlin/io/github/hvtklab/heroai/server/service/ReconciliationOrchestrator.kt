@@ -57,6 +57,7 @@ internal class ReconciliationOrchestrator(
         val queuedCommands: Int,
         val afterLoadNs: Long,
         val loadedRelationshipCount: Int,
+        val effectiveDeceasedHeroIds: Set<HeroId>? = null,
     )
 
     suspend fun reconcile(
@@ -78,15 +79,27 @@ internal class ReconciliationOrchestrator(
             stageClock = stageClock,
             formatPlannedRepair = formatPlannedRepair,
         )
-        familyEvidenceDao?.recordFamilyEvidence(key, rawEvent)
-        organizationEvidenceDao?.recordOrganizationEvidence(key, playerHeroId.value, rawEvent)
-        bondEvidenceDao?.recordBondEvidence(key, rawEvent)
-        heroDirectoryDao?.let { HeroDirectoryRecorder.record(it, key, rawEvent) }
-        heroIdentityDao?.recordHeroIdentities(key, rawEvent)
+        val directoryRecord = heroDirectoryDao?.let { HeroDirectoryRecorder.record(it, key, rawEvent) }
+        val effectiveDeceasedHeroIds = if (directoryRecord != null) {
+            directoryRecord.effectiveDeceasedHeroIds
+        } else {
+            rawEvent.deceasedHeroIds
+        }
+        val effectiveEvent = if (effectiveDeceasedHeroIds === rawEvent.deceasedHeroIds) {
+            rawEvent
+        } else {
+            rawEvent.copy(deceasedHeroIds = effectiveDeceasedHeroIds)
+        }
+        val effectiveTick = tick.withEffectiveDeceased(effectiveDeceasedHeroIds)
+        directoryRecord?.let(diagnostics::onHeroLifecycleSuppression)
+        familyEvidenceDao?.recordFamilyEvidence(key, effectiveEvent)
+        organizationEvidenceDao?.recordOrganizationEvidence(key, playerHeroId.value, effectiveEvent)
+        bondEvidenceDao?.recordBondEvidence(key, effectiveEvent)
+        heroIdentityDao?.recordHeroIdentities(key, effectiveEvent)
 
         diagnostics.markStage("recordObservations")
-        val capturedRosterIds = rawEvent.heroes.mapTo(hashSetOf()) { it.heroId.value }.takeIf { it.isNotEmpty() }
-        val state = loader.dayTick(campaign, playerHeroId, tick, gameDay, effectiveProfile, sessionEpoch, capturedRosterIds)
+        val capturedRosterIds = effectiveEvent.heroes.mapTo(hashSetOf()) { it.heroId.value }.takeIf { it.isNotEmpty() }
+        val state = loader.dayTick(campaign, playerHeroId, effectiveTick, gameDay, effectiveProfile, sessionEpoch, capturedRosterIds)
         val afterLoadNs = nanoTime()
         val loadedRelationshipCount = state.relationships.size
         diagnostics.markStage("loadWorld")
@@ -94,12 +107,12 @@ internal class ReconciliationOrchestrator(
         if (effectiveProfile != null) {
             diagnostics.onScenarioProofRejected(state.family?.verification?.failure)
         }
-        if (state.includesNpcPairs || tick.hasRoster) {
-            NativeSocialDiagnostics.compare(rawEvent, playerHeroId, state.relationships, state.includesNpcPairs, log)
+        if (state.includesNpcPairs || effectiveTick.hasRoster) {
+            NativeSocialDiagnostics.compare(effectiveEvent, playerHeroId, state.relationships, state.includesNpcPairs, log)
         }
         diagnostics.markStage("nativeDiagnostics")
 
-        val stages = TickStages(key, gameDay, playerHeroId, tick, rawEvent, state, diagnostics)
+        val stages = TickStages(key, gameDay, playerHeroId, effectiveTick, effectiveEvent, state, diagnostics)
         stages.reconcileBonds()
         diagnostics.markStage("reconcileBonds")
         stages.reconcileNativeOutgoing()
@@ -115,7 +128,7 @@ internal class ReconciliationOrchestrator(
         stages.withdrawChoices()
         diagnostics.markStage("withdrawChoices")
         diagnostics.onStagesComplete(state.family?.resolvedPairCount ?: 0)
-        return Result(state, queuedCommands, afterLoadNs, loadedRelationshipCount)
+        return Result(state, queuedCommands, afterLoadNs, loadedRelationshipCount, effectiveDeceasedHeroIds)
     }
 
     private inner class TickStages(

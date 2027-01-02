@@ -426,7 +426,7 @@ class SocialLookupProjectionTest {
                     deceasedHeroIds = setOf(fatherDead),
                 ),
             )
-            assertEquals(0, rowsWritten, "Unchanged day tick must write zero hero_directory rows")
+            assertEquals(0, rowsWritten.insertedRows, "Unchanged day tick must write zero hero_directory rows")
         } finally {
             db.close()
             dir.deleteRecursively()

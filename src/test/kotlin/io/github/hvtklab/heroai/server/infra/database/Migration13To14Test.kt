@@ -33,6 +33,26 @@ class Migration13To14Test {
             BundledSQLiteDriver().open(dbFile.absolutePath).use { conn ->
                 conn.execSQL("DROP TABLE hero_identity_aliases")
                 conn.execSQL("DROP TABLE hero_identity_coverage")
+                conn.execSQL("DROP TABLE hero_directory")
+                conn.execSQL(
+                    """CREATE TABLE hero_directory (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        campaign_key TEXT NOT NULL,
+                        hero_id TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        observed_day INTEGER NOT NULL,
+                        is_reverted INTEGER NOT NULL
+                    )""",
+                )
+                conn.execSQL(
+                    "CREATE INDEX index_hero_directory_campaign_key_hero_id_observed_day_is_reverted " +
+                        "ON hero_directory (campaign_key, hero_id, observed_day, is_reverted)",
+                )
+                conn.execSQL(
+                    "CREATE INDEX index_hero_directory_campaign_key_is_reverted_observed_day " +
+                        "ON hero_directory (campaign_key, is_reverted, observed_day)",
+                )
                 conn.execSQL("INSERT INTO campaigns VALUES ('c_guandu', 'WJ10001', 'S10102', 'Cao Cao', 155, NULL, 200, 6, 14, 74569, 74569, 100, 1)")
                 conn.execSQL("INSERT INTO hero_directory (campaign_key, hero_id, name, status, observed_day, is_reverted) VALUES ('c_guandu', 'WJ10104', 'Cao Pi', 'ACTIVE', 74569, 0)")
                 conn.execSQL(
@@ -82,7 +102,7 @@ class Migration13To14Test {
             BundledSQLiteDriver().open(dbFile.absolutePath).use { conn ->
                 conn.prepare("PRAGMA user_version").use {
                     assertTrue(it.step())
-                    assertEquals(14L, it.getLong(0))
+                    assertEquals(15L, it.getLong(0))
                 }
                 conn.prepare("PRAGMA quick_check").use {
                     assertTrue(it.step())

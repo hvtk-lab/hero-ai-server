@@ -400,7 +400,8 @@ class GameEventProcessor(
         val key = campaign.campaignKey
         val reconciliation = reconciliationOrchestrator.reconcile(campaign, playerHeroId, tick, event, effectiveProfile, sessionEpoch, audits)
         val state = reconciliation.state
-        val diff = tick.process(
+        val effectiveTick = tick.withEffectiveDeceased(reconciliation.effectiveDeceasedHeroIds)
+        val diff = effectiveTick.process(
             player = playerHeroId,
             existing = state.relationships,
             pendingMetricPairs = state.pendingMetricPairs,

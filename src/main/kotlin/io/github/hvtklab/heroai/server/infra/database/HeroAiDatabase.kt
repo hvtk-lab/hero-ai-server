@@ -69,7 +69,7 @@ import kotlinx.coroutines.Dispatchers
         HeroIdentityAliasEntity::class,
         HeroIdentityCoverageEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 4, to = 5),
@@ -80,6 +80,7 @@ import kotlinx.coroutines.Dispatchers
         AutoMigration(from = 10, to = 11),
         AutoMigration(from = 11, to = 12),
         AutoMigration(from = 13, to = 14),
+        AutoMigration(from = 14, to = 15),
     ],
 )
 @ColumnTypeConverters(RelationTypeConverters::class)

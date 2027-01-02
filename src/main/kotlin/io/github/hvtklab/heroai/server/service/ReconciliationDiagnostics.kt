@@ -85,6 +85,21 @@ internal class ReconciliationDiagnostics(
         )
     }
 
+    fun onHeroLifecycleSuppression(record: HeroDirectoryRecordResult) {
+        if (!record.hasLifecycleSuppressionChange) return
+        appendAudit(
+            DiagLog.line(
+                "hero_pre_birth_death_reconcile",
+                "gameDay" to gameDay,
+                "newlySuppressed" to record.newlySuppressedCount,
+                "retainedSuppressed" to record.retainedSuppressedCount,
+                "confirmedActive" to record.confirmedActiveFromSuppressedCount,
+                "healedStaleDeceased" to record.healedStaleDeceasedCount,
+                "coverage" to if (record.preBirthCoverageAvailable) "present" else "unavailable",
+            ),
+        )
+    }
+
     fun onBondConflicts(conflicts: List<BondClaimConflict>) {
         for (conflict in conflicts) {
             appendAudit(

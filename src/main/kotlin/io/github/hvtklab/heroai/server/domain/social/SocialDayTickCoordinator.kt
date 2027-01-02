@@ -61,6 +61,13 @@ internal class SocialDayTickCoordinator(
         val needsAllBonds = monthly || scheduled.isNotEmpty() || (hasRoster && !clock.historicalSeeded)
         val needsChoices = monthly && hasRoster
 
+        fun withEffectiveDeceased(deceasedHeroIds: Set<HeroId>?): Tick =
+            if (deceasedHeroIds === event.deceasedHeroIds) {
+                this
+            } else {
+                Tick(event.copy(deceasedHeroIds = deceasedHeroIds), clock, rounds, settings)
+            }
+
         fun seedIfNeeded(existing: Map<HeroPair, Relationship>): List<Relationship> =
             if (hasRoster && !clock.historicalSeeded) {
                 seeder.seed(event.heroes, existing, day, event.deceasedHeroIds)
