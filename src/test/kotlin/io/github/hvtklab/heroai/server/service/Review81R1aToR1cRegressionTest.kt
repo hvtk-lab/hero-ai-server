@@ -227,7 +227,7 @@ class Review81R1aToR1cRegressionTest {
                 pendingCommandDao = db.pendingCommandDao(), transactionRunner = tx, pendingChoiceDao = db.pendingChoiceDao(),
                 bridgeSessionDao = db.bridgeSessionDao(), bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                 pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                 dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
@@ -258,7 +258,7 @@ class Review81R1aToR1cRegressionTest {
             )
 
             // Before player accepts, targetQ acquires unclassified romance with third-party W.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -276,7 +276,7 @@ class Review81R1aToR1cRegressionTest {
             )
 
             // Accept in a later batch, using persisted evidence.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(PlayerDecisionEvent(CommandId("cmd-confess-q"), 0, GameDate(195, 1, 2))),
@@ -310,7 +310,7 @@ class Review81R1aToR1cRegressionTest {
                 pendingCommandDao = db.pendingCommandDao(), transactionRunner = tx, pendingChoiceDao = db.pendingChoiceDao(),
                 bridgeSessionDao = db.bridgeSessionDao(), bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                 pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                 dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
@@ -337,7 +337,7 @@ class Review81R1aToR1cRegressionTest {
             ).campaignKey
 
             // R1b.1: U(P, Q) and U(Q, P) -> journal.canMarkCrush == false, setCrush(true) rejected, DAO empty.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -358,7 +358,7 @@ class Review81R1aToR1cRegressionTest {
 
             // R1b.3: Pre-seeded crush is swept once when U is present; unmark still works.
             db.playerCrushDao().upsert(PlayerCrushEntity(key.value, targetQ.value, 1L))
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -375,7 +375,7 @@ class Review81R1aToR1cRegressionTest {
             assertTrue(db.playerCrushDao().findHeroIdsByCampaign(key.value).isEmpty())
 
             // R1b.4 & R1b.5: U(P, Q) ends via full EMPTY capture, while Q <-> W has U -> P CAN mark Q!
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(
@@ -422,7 +422,7 @@ class Review81R1aToR1cRegressionTest {
                 pendingCommandDao = db.pendingCommandDao(), transactionRunner = tx, pendingChoiceDao = db.pendingChoiceDao(),
                 bridgeSessionDao = db.bridgeSessionDao(), bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                 pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                 dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),

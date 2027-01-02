@@ -163,7 +163,61 @@ def main():
                 ack2 = json.load(response)
             if ack2.get("accepted") is False:
                 sys.exit(f"Unexpected replay response: {ack2!r}")
-            print("Session sync, DayTick v3 ingest, Lookup, replay, and journal passed")
+
+            # R1.1: Re-send sync same campaign WITHOUT sessionEpoch on earlier day 190-03-14 -> must 409 session_required.
+            rogue_sync = dict(
+                schemaVersion=EXPECTED_PROTOCOL_VERSION,
+                campaign=request["campaign"],
+                currentDate=dict(year=190, month=3, day=14),
+                playerHero=request["playerHero"],
+            )
+            rogue_req = Request(
+                base + "/session/sync",
+                json.dumps(rogue_sync).encode(),
+                {"Content-Type": "application/json"},
+            )
+            try:
+                with client.open(rogue_req, timeout=10) as response:
+                    sys.exit(f"Expected 409 for legacy sync without epoch, got {response.status}: {response.read().decode()}")
+            except HTTPError as err:
+                body = json.loads(err.read().decode())
+                if err.code != 409 or body.get("error") != "session_required" or body.get("currentEpoch") != 1:
+                    sys.exit(f"Unexpected conflict response for legacy sync: {err.code} {body!r}")
+                print(f"POST /api/v1/session/sync (missing epoch) returned {err.code} {body}")
+
+            # Replay seq 1 after rejected legacy sync -> must 202 and preserve partner B in Lookup.
+            with client.open(batch_req, timeout=10) as response:
+                if response.status != 202:
+                    sys.exit(f"Expected 202 on replay after rejected sync, got {response.status}")
+                ack3 = json.load(response)
+            if ack3 != ack1:
+                sys.exit(f"Replay receipt changed after rejected sync: {ack3!r} vs {ack1!r}")
+            with client.open(base + "/social/journal?" + query + f"&heroId={hero_id}", timeout=10) as response:
+                after_replay = json.load(response)
+            verify_hero_journal(after_replay, hero_id)
+            replay_rows = after_replay["lookup"]["rows"]
+            if not any((row.get("partner") or {}).get("heroId") == partner_id for row in replay_rows):
+                sys.exit(f"Partner '{partner_id}' lost from lookup after rejected legacy sync + replay: {replay_rows!r}")
+
+            # Valid sequence 2 must process cleanly without needing a new session.
+            day16_batch = dict(
+                day_tick_batch,
+                batchSequence=2,
+                events=[dict(day_tick_batch["events"][0], date=dict(year=190, month=3, day=16))],
+            )
+            batch2_req = Request(
+                base + "/events/batch",
+                json.dumps(day16_batch).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with client.open(batch2_req, timeout=10) as response:
+                if response.status != 202:
+                    sys.exit(f"Expected 202 on sequence 2, got {response.status}")
+                ack_seq2 = json.load(response)
+            if ack_seq2.get("processedEvents") != 1:
+                sys.exit(f"Unexpected sequence 2 ack: {ack_seq2!r}")
+
+            print("Session sync, DayTick v3 ingest, R1 legacy-sync 409 guard, Lookup, replay, seq 2, and journal passed")
             server.stdin.close()
             if server.wait(timeout=15) != 0:
                 sys.exit("Server failed to exit cleanly on stdin EOF")

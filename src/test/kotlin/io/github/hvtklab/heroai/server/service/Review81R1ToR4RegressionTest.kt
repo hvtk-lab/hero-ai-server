@@ -143,7 +143,6 @@ class Review81R1ToR4RegressionTest {
                     HeroSnapshot(npcB, "B", nativeSocial = NativeSocialSnapshot(bonds = uSnapshot(npcA))),
                 ),
                 db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertTrue(diffU.isEmpty)
             assertNull(db.socialBondDao().findAllByCampaign("c1").single { it.id == simId }.nativeConfirmedGameDay)
@@ -180,7 +179,7 @@ class Review81R1ToR4RegressionTest {
                 pendingCommandDao = db.pendingCommandDao(), transactionRunner = tx, pendingChoiceDao = db.pendingChoiceDao(),
                 bridgeSessionDao = db.bridgeSessionDao(), bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                 pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                 dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
@@ -197,7 +196,7 @@ class Review81R1ToR4RegressionTest {
             ).campaignKey
 
             // Record unclassified romance between player and npcA.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -223,7 +222,7 @@ class Review81R1ToR4RegressionTest {
             db.pendingChoiceDao().upsertAll(
                 listOf(PendingChoiceEntity(key.value, "cmd-sworn-u", d1.gameDay, ContractJson.encodeToString<PendingChoiceContext>(choice))),
             )
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(PlayerDecisionEvent(CommandId("cmd-sworn-u"), 0, GameDate(195, 1, 2))),
@@ -253,7 +252,7 @@ class Review81R1ToR4RegressionTest {
                     pendingCommandDao = db.pendingCommandDao(), transactionRunner = tx, bridgeSessionDao = db.bridgeSessionDao(),
                     bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(), familyEvidenceDao = db.familyEvidenceDao(),
                 )
-                val ingestion = EventIngestionService(
+                val ingestion = GameEventProcessor(
                     campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                     pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                     dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
@@ -281,7 +280,7 @@ class Review81R1ToR4RegressionTest {
                 // R2.1: Half-siblings with empty live children both sides + U two-way -> MUST stay ACTIVE, no command, no REVOKED_KINSHIP.
                 val famA = NativeFamilySnapshot(fathers = setOf(father), mothers = emptySet(), children = emptySet(), siblings = emptyMap())
                 val famB = NativeFamilySnapshot(fathers = setOf(father), mothers = emptySet(), children = emptySet(), siblings = emptyMap())
-                ingestion.ingest(
+                ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                         events = listOf(
@@ -309,7 +308,7 @@ class Review81R1ToR4RegressionTest {
                 assertTrue(db.memoryDao().findActiveByCampaign(key.value).isEmpty())
 
                 // R2.2: One-sided U + other EMPTY still defers.
-                ingestion.ingest(
+                ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                         events = listOf(
@@ -355,10 +354,12 @@ class Review81R1ToR4RegressionTest {
                     HeroSnapshot(npcB, "B", nativeSocial = NativeSocialSnapshot(bonds = loverSnapshot(npcA))),
                 ),
                 db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertTrue(disagreeDiff.isEmpty)
-            assertTrue(disagreeDiff.conflictLogs.isNotEmpty())
+            assertEquals(
+                listOf(BondClaimConflict(HeroPair.of(npcA, npcB), setOf(BondType.BELOVED, BondType.LOVER), BondType.BELOVED)),
+                disagreeDiff.conflicts,
+            )
 
             // R3.1: Both sides confirm LOVER -> closes BELOVED with SUPERSEDED (no DIVORCED) and opens ACTIVE LOVER.
             val swapDiff = SocialBondReconciler.reconcile(
@@ -368,7 +369,6 @@ class Review81R1ToR4RegressionTest {
                     HeroSnapshot(npcB, "B", nativeSocial = NativeSocialSnapshot(bonds = loverSnapshot(npcA))),
                 ),
                 db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(epNpc), swapDiff.endings.map { it.id })
             assertEquals(SocialBondEndReason.SUPERSEDED, swapDiff.endings.single().endReason)
@@ -410,7 +410,6 @@ class Review81R1ToR4RegressionTest {
                     ),
                 ),
                 db.socialBondDao().findAllByCampaign("c2"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(epPlayer), playerSwapDiff.endings.map { it.id })
             assertEquals(SocialBondEndReason.SUPERSEDED, playerSwapDiff.endings.single().endReason)
@@ -447,14 +446,12 @@ class Review81R1ToR4RegressionTest {
             assertTrue(
                 SocialBondReconciler.reconcile(
                     "c1", player, 15, partialSworn, db.socialBondDao().findAllByCampaign("c1"),
-                    emptyList(), emptyList(), useCurrentTickObservations = true,
                 ).isEmpty,
             )
 
             // R4.1: Bilateral empty sworn + U two-way closes SWORN_BOND with SUPERSEDED (no DIVORCED, no fake LOVER).
             val endSworn = SocialBondReconciler.reconcile(
                 "c1", player, 20, heroesU, db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(swornId), endSworn.endings.map { it.id })
             assertEquals(SocialBondEndReason.SUPERSEDED, endSworn.endings.single().endReason)
@@ -477,7 +474,6 @@ class Review81R1ToR4RegressionTest {
             )
             val endSpouse = SocialBondReconciler.reconcile(
                 "c2", player, 25, heroesU, db.socialBondDao().findAllByCampaign("c2"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(spouseId), endSpouse.endings.map { it.id })
             assertEquals(SocialBondEndReason.DIVORCED, endSpouse.endings.single().endReason)

@@ -7,9 +7,14 @@ import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySo
 import io.github.hvtklab.heroai.server.domain.social.settings.SocialSettingsStore
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.SqlDiagnostics
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
+import io.github.hvtklab.heroai.server.logging.DiagLog
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.SQLiteDriver
 import io.github.hvtklab.heroai.server.service.CommandQueueService
-import io.github.hvtklab.heroai.server.service.EventIngestionService
+import io.github.hvtklab.heroai.server.service.GameEventProcessor
+import io.github.hvtklab.heroai.server.service.ScenarioProofStore
 import io.github.hvtklab.heroai.server.service.SessionService
 import io.github.hvtklab.heroai.server.service.SocialOverviewService
 import io.ktor.server.cio.CIO
@@ -24,9 +29,10 @@ fun main(args: Array<String>) {
     val dbPath = parseArg(args, "--db") ?: defaultDbPath()
     val dashboardDirectory = parseArg(args, "--dashboard-dir")?.let(::File)
 
-    val database = initializeDatabase(dbPath)
-    val transactionRunner = RoomTransactionRunner(database)
-    var onCampaignReset: (String) -> Unit = {}
+    val diagnostics = if (DiagLog.sql.isDebugEnabled) SqlDiagnostics(BundledSQLiteDriver()) else null
+    val database = initializeDatabase(dbPath, diagnostics ?: BundledSQLiteDriver())
+    val transactionRunner = RoomTransactionRunner(database, diagnostics)
+    val scenarioProofs = ScenarioProofStore()
     val sessionService = SessionService(
         campaignDao = database.campaignDao(),
         memoryDao = database.memoryDao(),
@@ -41,10 +47,10 @@ fun main(args: Array<String>) {
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
-        onCampaignReset = { onCampaignReset(it) },
+        onCampaignReset = { scenarioProofs.clear() },
     )
     val socialSettingsStore = SocialSettingsStore()
-    val eventIngestionService = EventIngestionService(
+    val gameEventProcessor = GameEventProcessor(
         campaignDao = database.campaignDao(),
         memoryDao = database.memoryDao(),
         relationshipDao = database.relationshipDao(),
@@ -63,8 +69,8 @@ fun main(args: Array<String>) {
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
+        scenarioProofs = scenarioProofs,
     )
-    onCampaignReset = eventIngestionService::invalidateCampaign
     val commandQueueService = CommandQueueService(
         socialBonds = database.socialBondDao(), relationships = database.relationshipDao(),
         pendingCommandDao = database.pendingCommandDao(),
@@ -72,18 +78,11 @@ fun main(args: Array<String>) {
         bridgeSessionDao = database.bridgeSessionDao(),
         campaignDao = database.campaignDao(),
     )
-    val socialOverviewService = SocialOverviewService(
-        sessionService, database.bridgeSessionDao(), database.relationshipDao(), database.memoryDao(), transactionRunner,
-        database.playerCrushDao(), database.socialBondDao(), database.familyEvidenceDao(),
-        scenarioProfileProvider = eventIngestionService::retainedProfileFor,
-        organizationEvidenceDao = database.organizationEvidenceDao(),
-        heroDirectoryDao = database.heroDirectoryDao(),
-        bondEvidenceDao = database.bondEvidenceDao(),
-    )
+    val socialOverviewService = SocialOverviewService.fromDatabase(database, sessionService, transactionRunner, scenarioProofs)
     val server = embeddedServer(CIO, host = "127.0.0.1", port = port) {
         heroAiModule(
             sessionService = sessionService,
-            eventIngestionService = eventIngestionService,
+            gameEventProcessor = gameEventProcessor,
             commandQueueService = commandQueueService,
             socialOverviewService = socialOverviewService,
             dashboardDirectory = dashboardDirectory,
@@ -104,8 +103,8 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun initializeDatabase(dbPath: String): HeroAiDatabase {
-    val database = openHeroAiDatabase(dbPath)
+private fun initializeDatabase(dbPath: String, driver: SQLiteDriver): HeroAiDatabase {
+    val database = openHeroAiDatabase(dbPath, driver)
     Runtime.getRuntime().addShutdownHook(
         Thread {
             database.close()

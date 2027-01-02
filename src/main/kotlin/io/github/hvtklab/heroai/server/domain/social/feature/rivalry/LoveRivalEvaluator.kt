@@ -118,7 +118,7 @@ internal object LoveRivalEvaluator {
                     cooldownUntilMonthIndex = nextCooldown,
                 )
                 modifiedPairs += relationship.pair
-                log.info(
+                audit(
                     DiagLog.line(
                         "rival_prompt_queued",
                         "commandId" to cmdId.value,
@@ -138,7 +138,7 @@ internal object LoveRivalEvaluator {
                 )
                 return Outcome.PROMPTED
             }
-            log.info(
+            log.debug(
                 DiagLog.line(
                     "milestone_blocked",
                     "milestone" to if (isMarriageStep) "MARRY" else "CONFESS",

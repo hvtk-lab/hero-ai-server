@@ -100,7 +100,7 @@ class BridgeTimelineTest {
                     sessionEpoch = 1, batchSequence = 1,
                 )
                 repeat(2) {
-                    assertEquals(EventIngestionResult.Accepted(1, 0), services.ingestion.ingest(batch))
+                    assertEquals(EventIngestionResult.Accepted(1, 0), services.ingestion.process(batch))
                 }
                 assertEquals(BondType.SPOUSE, db.socialBondDao().findActiveByCampaign(key.value).single().bondType)
             }
@@ -123,7 +123,7 @@ class BridgeTimelineTest {
                         HeroSnapshot(hero, "Player", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(partner)))),
                         HeroSnapshot(partner, "Partner", nativePlayerMetrics = metrics, nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(hero)))),
                     )
-                    services.ingestion.ingest(
+                    services.ingestion.process(
                         BridgeSendEventsRequest(
                             campaignKey = key,
                             events = listOf(DayTickEvent(date, roster)),
@@ -181,8 +181,8 @@ class BridgeTimelineTest {
                     sessionEpoch = 100,
                     batchSequence = 1,
                 )
-                val receipt = services.ingestion.ingest(batch)
-                assertEquals(receipt, services.ingestion.ingest(batch))
+                val receipt = services.ingestion.process(batch)
+                assertEquals(receipt, services.ingestion.process(batch))
                 assertEquals(1, db.memoryDao().findActiveByCampaign(key.value).size)
                 key to batch
             }
@@ -191,7 +191,7 @@ class BridgeTimelineTest {
                 val services = Services(db)
                 assertEquals(key, services.session.syncSession(request).campaignKey)
                 assertEquals(later, services.session.getServerStatus().lastGameDate)
-                val receipt = services.ingestion.ingest(batch) as EventIngestionResult.Accepted
+                val receipt = services.ingestion.process(batch) as EventIngestionResult.Accepted
                 assertEquals(2, receipt.processedEvents)
                 val overview = services.overview.overview()
                 assertEquals("Partner", overview.relationships.single().heroA.name)
@@ -238,7 +238,7 @@ class BridgeTimelineTest {
                 assertEquals(journal.recentEvents, circle.recentEvents)
 
                 services.session.syncSession(sync(epoch = 101, date = start, scenario = "other"))
-                assertEquals("stale_session", assertFailsWith<BridgeSessionConflict> { services.ingestion.ingest(batch) }.reason)
+                assertEquals("stale_session", assertFailsWith<BridgeSessionConflict> { services.ingestion.process(batch) }.reason)
                 assertFailsWith<BridgeSessionConflict> { services.queue.poll(key, 100) }
                 assertFailsWith<BridgeSessionConflict> { services.session.syncSession(request) }
                 assertFailsWith<BridgeSessionConflict> { services.overview.journal(key.value, 100, partner) }
@@ -279,7 +279,7 @@ class BridgeTimelineTest {
                 val decision = BridgeSendEventsRequest(
                     campaignKey = key, events = listOf(PlayerDecisionEvent(id, 0, later)), sessionEpoch = 1, batchSequence = 1,
                 )
-                services.ingestion.ingest(decision)
+                services.ingestion.process(decision)
                 assertEquals(later, services.session.getServerStatus().lastGameDate)
                 assertTrue(services.queue.poll(key, 1).commands.none { it.commandId == id })
                 assertEquals(0, services.queue.ack(BridgeAckCommandsRequest(
@@ -398,12 +398,12 @@ class BridgeTimelineTest {
                 connection.execSQL("PRAGMA user_version = 4")
             }
             withDatabase(path) { db ->
-                val command = Services(db).queue.poll(key).commands.single()
+                val command = Services(db).queue.poll(key, sessionEpoch = 1L).commands.single()
                 assertEquals(CommandId("legacy"), command.commandId)
                 assertEquals(BondType.SWORN_BOND, (command as io.github.hvtklab.heroai.contract.command.SetRelationCommand).relation)
                 db.pendingCommandDao().markAcked(key.value, listOf("legacy"))
             }
-            withDatabase(path) { db -> assertTrue(Services(db).queue.poll(key).commands.isEmpty()) }
+            withDatabase(path) { db -> assertTrue(Services(db).queue.poll(key, sessionEpoch = 1L).commands.isEmpty()) }
         } finally {
             directory.deleteRecursively()
         }
@@ -458,7 +458,7 @@ class BridgeTimelineTest {
                     HeroSnapshot(suitor, "Lu Bu", gender = HeroGender.MALE, age = 28, traits = listOf("LikeWine")),
                     HeroSnapshot(crush, "Diao Chan", gender = HeroGender.FEMALE, age = 20, traits = listOf("LikeWine")),
                 )
-                services.ingestion.ingest(
+                services.ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key,
                         events = listOf(DayTickEvent(nextMonth, roster)),
@@ -471,7 +471,7 @@ class BridgeTimelineTest {
                 assertEquals(4, prompt.choices.size)
                 assertEquals("social.rival.choice.reject", prompt.choices[3].templateKey)
 
-                services.ingestion.ingest(
+                services.ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key,
                         events = listOf(PlayerDecisionEvent(prompt.commandId, 3, nextMonth)),
@@ -633,7 +633,7 @@ class BridgeTimelineTest {
                     pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
                     familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
                 )
-                val ingestion = EventIngestionService(
+                val ingestion = GameEventProcessor(
                     db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                     BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
                     pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
@@ -651,7 +651,7 @@ class BridgeTimelineTest {
                     HeroSnapshot(HeroId("WJ10036"), "Cao Ren"),
                     HeroSnapshot(HeroId("WJ10137"), "Cao Chun"),
                 )
-                ingestion.ingest(
+                ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key,
                         events = listOf(DayTickEvent(date, showHeroes, deceasedHeroIds = setOf(HeroId("WJ10816"), HeroId("WJ10819")), scenarioProfile = profile)),
@@ -696,7 +696,7 @@ class BridgeTimelineTest {
                     ),
                 )
                 // Standalone reply with SAME sessionEpoch=1 uses retained proof -> withdraws without bond!
-                ingestion.ingest(
+                ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key,
                         events = listOf(PlayerDecisionEvent(cmdId, choiceIndex = 0, date = date)),
@@ -721,8 +721,8 @@ class BridgeTimelineTest {
                         ),
                     ),
                 )
-                ingestion.invalidateCampaign(key.value)
-                ingestion.ingest(
+                ingestion.scenarioProofs.clear()
+                ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key,
                         events = listOf(PlayerDecisionEvent(freshCmd, choiceIndex = 0, date = date)),
@@ -734,14 +734,14 @@ class BridgeTimelineTest {
                 assertNull(db.socialBondDao().findByPair(key.value, "WJ10001", "WJ10036").firstOrNull())
                 val modified = profile.copy(heroCatalogueSha256 = "modified")
                 val next = GameDate(200, 3, 2)
-                ingestion.ingest(BridgeSendEventsRequest(
+                ingestion.process(BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1, batchSequence = 4,
                     events = listOf(DayTickEvent(next, showHeroes, scenarioProfile = modified),
                         PlayerDecisionEvent(freshCmd, choiceIndex = 0, date = date)),
                 ))
                 // The earlier reply must not consume the future mismatch.
                 assertEquals(listOf(freshCmd.value), db.pendingChoiceDao().findActiveUnresolved(key.value).map { it.commandId })
-                ingestion.ingest(BridgeSendEventsRequest(
+                ingestion.process(BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1, batchSequence = 5,
                     events = listOf(PlayerDecisionEvent(freshCmd, choiceIndex = 0, date = next)),
                 ))
@@ -787,7 +787,7 @@ class BridgeTimelineTest {
                         pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
                         familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
                     )
-                    val ingestion = EventIngestionService(
+                    val ingestion = GameEventProcessor(
                         db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                         BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
                         pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
@@ -834,7 +834,7 @@ class BridgeTimelineTest {
                             ),
                         ),
                     )
-                    ingestion.ingest(
+                    ingestion.process(
                         BridgeSendEventsRequest(
                             campaignKey = key,
                             events = listOf(PlayerDecisionEvent(cmdId, choiceIndex = choiceIndex, date = date)),
@@ -871,7 +871,7 @@ class BridgeTimelineTest {
                     pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
                     familyEvidenceDao = db.familyEvidenceDao(), organizationEvidenceDao = db.organizationEvidenceDao(),
                 )
-                val ingestion = EventIngestionService(
+                val ingestion = GameEventProcessor(
                     db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
                     BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
                     pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
@@ -908,7 +908,7 @@ class BridgeTimelineTest {
                     remove(HeroId(CaoTestData.CAO_REN_ID))
                 }
                 val profile1 = CaoTestData.verifiedCaoProfile(overrideAnchors = offRoster)
-                ingestion.ingest(
+                ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key,
                         events = listOf(DayTickEvent(date, livingCao, scenarioProfile = profile1)),
@@ -919,7 +919,7 @@ class BridgeTimelineTest {
                 val snap1 = db.familyEvidenceDao().snapshotAt(key.value, date.gameDay)
                 val prepared1 = PreparedFamilyEvidence.prepare(
                     key.value, date.gameDay, snap1.edges, snap1.coverage,
-                    scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
+                    scenarioId = "S10102", scenarioProfile = ingestion.scenarioProofs.forCampaign(key.value)?.profile,
                 )
                 assertTrue(prepared1.verification?.verified == true)
                 assertTrue(prepared1.verification.catalogues.map { it.version }.containsAll(listOf("cao-pei-v1", "xiahou-qiao-v1")))
@@ -932,7 +932,7 @@ class BridgeTimelineTest {
                         liveFamily = CaoTestData.emptySnap.copy(fathers = setOf(HeroId("WJ99999"))),
                     ),
                 )
-                ingestion.ingest(
+                ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key,
                         events = listOf(DayTickEvent(date2, conflictHeroes, scenarioProfile = profile1)),
@@ -943,7 +943,7 @@ class BridgeTimelineTest {
                 val snap2 = db.familyEvidenceDao().snapshotAt(key.value, date2.gameDay)
                 val prepared2 = PreparedFamilyEvidence.prepare(
                     key.value, date2.gameDay, snap2.edges, snap2.coverage,
-                    scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
+                    scenarioId = "S10102", scenarioProfile = ingestion.scenarioProofs.forCampaign(key.value)?.profile,
                 )
                 assertTrue(prepared2.verification?.verified == true)
                 val versions2 = prepared2.verification.catalogues.map { it.version }
@@ -958,7 +958,7 @@ class BridgeTimelineTest {
                         nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot()),
                     ),
                 )
-                ingestion.ingest(
+                ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key,
                         events = listOf(DayTickEvent(date3, incompleteHeroes, scenarioProfile = profile1)),
@@ -969,7 +969,7 @@ class BridgeTimelineTest {
                 val snap3 = db.familyEvidenceDao().snapshotAt(key.value, date3.gameDay)
                 val prepared3 = PreparedFamilyEvidence.prepare(
                     key.value, date3.gameDay, snap3.edges, snap3.coverage,
-                    scenarioId = "S10102", scenarioProfile = ingestion.retainedProfileFor(key.value),
+                    scenarioId = "S10102", scenarioProfile = ingestion.scenarioProofs.forCampaign(key.value)?.profile,
                 )
                 val versions3 = prepared3.verification?.catalogues?.map { it.version }.orEmpty()
                 assertTrue("xiahou-qiao-v1" in versions3)
@@ -1003,7 +1003,7 @@ class BridgeTimelineTest {
             pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),
             bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
         )
-        val ingestion = EventIngestionService(
+        val ingestion = GameEventProcessor(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
             BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
             pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),

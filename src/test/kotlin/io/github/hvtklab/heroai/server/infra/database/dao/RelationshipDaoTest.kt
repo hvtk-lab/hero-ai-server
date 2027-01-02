@@ -18,7 +18,7 @@ import kotlinx.coroutines.test.runTest
 
 class RelationshipDaoTest {
     @Test
-    fun findActiveByHeroReturnsLatestNonRevertedKnownPairsForHero() = runTest {
+    fun findActiveByHeroReturnsLatestMeasuredPairsAtCutoffIncludingNeutral() = runTest {
         val tempDir = Files.createTempDirectory("hero-ai-relationship-dao-test").toFile()
         val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
 
@@ -60,7 +60,7 @@ class RelationshipDaoTest {
                         favor = 50,
                         isReverted = true,
                     ),
-                    // Pure stranger pair involving hero -> must be excluded
+                    // A neutral score remains available for structural Lookup rows.
                     RelationshipEntity(
                         campaignKey = "camp_1",
                         heroAId = "hero_diaochan",
@@ -68,7 +68,7 @@ class RelationshipDaoTest {
                         gameDay = 10,
                         favor = 40,
                     ),
-                    // Decayed from ACQUAINTED on day 10 to stranger on day 25 -> must be excluded
+                    // Decayed from ACQUAINTED on day 10 to a neutral score on day 25.
                     RelationshipEntity(
                         campaignKey = "camp_1",
                         heroAId = "hero_diaochan",
@@ -108,16 +108,20 @@ class RelationshipDaoTest {
                 ),
             )
 
-            val results = dao.findActiveByHero("camp_1", "hero_diaochan")
+            val results = dao.findActiveByHero("camp_1", "hero_diaochan", cutoffDay = 25)
             assertEquals(
                 listOf(
                     "hero_caocao" to "hero_diaochan",
                     "hero_diaochan" to "hero_lubu",
+                    "hero_diaochan" to "hero_guanyu",
+                    "hero_diaochan" to "hero_zhangfei",
                 ),
                 results.map { it.heroAId to it.heroBId },
             )
-            assertEquals(listOf(RelationStage.COUPLE, RelationStage.FRIEND), results.map { it.stageAToB })
-            assertEquals(listOf(12, 10), results.map { it.gameDay })
+            assertEquals(listOf(RelationStage.COUPLE, RelationStage.FRIEND, RelationStage.NONE, RelationStage.NONE), results.map { it.stageAToB })
+            assertEquals(listOf(12, 10, 10, 25), results.map { it.gameDay })
+            assertEquals(120, dao.findActiveByHero("camp_1", "hero_diaochan", cutoffDay = 24)
+                .single { it.heroBId == "hero_zhangfei" }.totalRelationPoints)
         } finally {
             db.close()
             tempDir.deleteRecursively()

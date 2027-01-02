@@ -289,12 +289,12 @@ internal const val SOCIAL_BONDS_ACTIVE_UPDATE_TRIGGER_SQL =
         "); " +
         "END"
 
-fun openHeroAiDatabase(dbPath: String): HeroAiDatabase {
+fun openHeroAiDatabase(dbPath: String, driver: androidx.sqlite.SQLiteDriver = BundledSQLiteDriver()): HeroAiDatabase {
     val dbFile = File(dbPath)
     dbFile.parentFile?.mkdirs()
 
     return Room.databaseBuilder<HeroAiDatabase>(name = dbFile.absolutePath)
-        .setDriver(BundledSQLiteDriver())
+        .setDriver(driver)
         .addMigrations(migration1To2, migration2To3, migration3To4, migration7To8, migration12To13)
         .addCallback(
             object : RoomDatabase.Callback() {

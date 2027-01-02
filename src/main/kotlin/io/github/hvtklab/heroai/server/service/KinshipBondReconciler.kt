@@ -21,14 +21,18 @@ import io.github.hvtklab.heroai.server.domain.social.model.isPresent
 import io.github.hvtklab.heroai.server.domain.social.model.isRomantic
 import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
-import io.github.hvtklab.heroai.server.logging.DiagLog
+
+internal data class PlannedKinshipRepair(
+    val bond: BondType,
+    val native: Boolean,
+)
 
 /** Projected effects for policy tests and local closure. Native changes are staged until verified. */
 internal data class KinshipReconcileDiff(
     val updatedRelationships: List<Relationship> = emptyList(),
     val endings: List<SocialBondEnding> = emptyList(),
     val commands: List<RevokeRelationCommand> = emptyList(),
-    val auditLines: List<String> = emptyList(),
+    val plannedRepairs: List<PlannedKinshipRepair> = emptyList(),
     val repairs: Map<HeroPair, KinshipRepair> = emptyMap(),
 ) {
     val isEmpty: Boolean
@@ -90,7 +94,7 @@ internal object KinshipBondReconciler {
         val updatedRelationships = mutableListOf<Relationship>()
         val endings = mutableListOf<SocialBondEnding>()
         val commands = mutableListOf<RevokeRelationCommand>()
-        val auditLines = mutableListOf<String>()
+        val plannedRepairs = mutableListOf<PlannedKinshipRepair>()
         val repairs = linkedMapOf<HeroPair, KinshipRepair>()
 
         for ((pair, bonds) in candidates) {
@@ -182,14 +186,14 @@ internal object KinshipBondReconciler {
                     restoredLevelBToA = existing?.takeIf { cap }?.bToA?.total?.let(FriendshipStages::restoredFriendshipLevel),
                 )
             }
-            auditLines += DiagLog.line("kinship_repair_planned", "gameDay" to gameDay, "bond" to targetBond.name, "native" to present)
+            plannedRepairs += PlannedKinshipRepair(bond = targetBond, native = present)
         }
 
         return KinshipReconcileDiff(
             updatedRelationships = updatedRelationships,
             endings = endings,
             commands = commands,
-            auditLines = auditLines,
+            plannedRepairs = plannedRepairs,
             repairs = repairs,
         )
     }

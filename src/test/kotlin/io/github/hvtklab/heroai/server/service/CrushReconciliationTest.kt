@@ -56,7 +56,7 @@ class CrushReconciliationTest {
     private data class Harness(
         val db: HeroAiDatabase,
         val session: SessionService,
-        val ingestion: EventIngestionService,
+        val ingestion: GameEventProcessor,
         val overview: SocialOverviewService,
         val queue: CommandQueueService,
         val audits: MutableList<String>,
@@ -69,7 +69,7 @@ class CrushReconciliationTest {
             baseTx
         } else {
             object : TransactionRunner {
-                override suspend fun <T> inTransaction(block: suspend () -> T): T =
+                override suspend fun <T> inTransaction(afterCommit: (T) -> Unit, block: suspend () -> T): T =
                     baseTx.inTransaction {
                         block()
                         throw IllegalStateException("simulated_post_sweep_failure")
@@ -106,7 +106,7 @@ class CrushReconciliationTest {
             organizationEvidenceDao = db.organizationEvidenceDao(),
             heroDirectoryDao = db.heroDirectoryDao(),
         )
-        val ingestion = EventIngestionService(
+        val ingestion = GameEventProcessor(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
             BattleBondProcessor(random = Random(1)), DailySocialProcessor(random = Random(1)), MonthlyDecayProcessor(), tx,
             monthlyMajorEventsProcessor = MonthlyMajorEventsProcessor(random = Random(0), nextCommandId = nextCmd),
@@ -170,7 +170,7 @@ class CrushReconciliationTest {
                 assertEquals(setOf(a.value, b.value), h2.db.playerCrushDao().findHeroIdsByCampaign(key.value).toSet())
 
                 // First roster tick confirms P and A share father F (no special_relations or relationship rows).
-                h2.ingestion.ingest(
+                h2.ingestion.process(
                     BridgeSendEventsRequest(
                         campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                         events = listOf(
@@ -230,7 +230,7 @@ class CrushReconciliationTest {
                 h.db.playerCrushDao().upsert(PlayerCrushEntity(key.value, target.value, 5000L))
             }
 
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -334,7 +334,7 @@ class CrushReconciliationTest {
             for (target in listOf(sworn, deadParent, unverifiedBond, widowedSpouse, otherHero)) {
                 h.db.playerCrushDao().upsert(PlayerCrushEntity(key.value, target.value, 10L))
             }
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -382,8 +382,8 @@ class CrushReconciliationTest {
                     HeroSnapshot(a, "A"),
                 ),
             )
-            h.ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, sessionEpoch = 1L, batchSequence = 1L, events = listOf(disputedTick)))
-            h.ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, sessionEpoch = 1L, batchSequence = 2L, events = listOf(disputedTick.copy(date = GameDate(190, 3, 3)))))
+            h.ingestion.process(BridgeSendEventsRequest(campaignKey = key, sessionEpoch = 1L, batchSequence = 1L, events = listOf(disputedTick)))
+            h.ingestion.process(BridgeSendEventsRequest(campaignKey = key, sessionEpoch = 1L, batchSequence = 2L, events = listOf(disputedTick.copy(date = GameDate(190, 3, 3)))))
 
             // While DEFERRED: record retained in DB, cannot Mark new, journal.canMarkCrush == false.
             assertEquals(listOf(a.value), h.db.playerCrushDao().findHeroIdsByCampaign(key.value))
@@ -391,7 +391,7 @@ class CrushReconciliationTest {
             assertNull(h.overview.setCrush(key.value, 1L, a, true))
 
             // Branch 1: Resolve dispute to ALLOWED (both slots empty) -> record retained and canMarkCrush == true.
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(
@@ -409,7 +409,7 @@ class CrushReconciliationTest {
             assertTrue(h.overview.journal(key.value, 1L, a).canMarkCrush)
 
             // Branch 2: Resolve to BLOCKED (confirmed father) -> deleted exactly once.
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 4L,
                     events = listOf(
@@ -443,7 +443,7 @@ class CrushReconciliationTest {
             h.db.playerCrushDao().upsert(PlayerCrushEntity(key.value, a.value, 100L))
 
             // Tick without roster -> does not erase preference.
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(DayTickEvent(date = GameDate(190, 3, 2), heroes = emptyList())),
@@ -452,7 +452,7 @@ class CrushReconciliationTest {
             assertEquals(listOf(a.value), h.db.playerCrushDao().findHeroIdsByCampaign(key.value))
 
             // Roster tick where A is off-roster and P's family slots are unavailable (null) -> does not erase preference.
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -484,7 +484,7 @@ class CrushReconciliationTest {
             val key = h.session.syncSession(syncReq(p)).campaignKey
 
             // Day 1: P and A have no kinship yet -> Mark A is valid.
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(DayTickEvent(GameDate(190, 3, 2), listOf(HeroSnapshot(p, "P"), HeroSnapshot(a, "A"), HeroSnapshot(f, "F")))),
@@ -493,7 +493,7 @@ class CrushReconciliationTest {
             assertNotNull(h.overview.setCrush(key.value, 1L, a, true))
 
             // Day 2 (roster tick): First confirmation of shared father F sweeps A in the same tick.
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -528,7 +528,7 @@ class CrushReconciliationTest {
             val key = h.session.syncSession(syncReq(p, date = GameDate(190, 3, 15))).campaignKey
 
             // Persist prohibited kinship on day 190-3-16, then re-seed crush directly.
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -546,7 +546,7 @@ class CrushReconciliationTest {
             h.db.playerCrushDao().upsert(PlayerCrushEntity(key.value, a.value, 999L))
 
             // Month rollover (190-4-1) with empty roster must NOT mutate DB or create choices.
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(DayTickEvent(date = GameDate(190, 4, 1), heroes = emptyList())),
@@ -629,7 +629,7 @@ class CrushReconciliationTest {
         val h = openHarness(File(dir, "memory.db"))
         try {
             val key = setupMonthlyRivalFixture(h, seedCrush = true, crushMarkedAt = 7777L)
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(DayTickEvent(GameDate(190, 4, 1), monthlyRivalRoster())),
@@ -657,7 +657,7 @@ class CrushReconciliationTest {
         val h = openHarness(File(dir, "memory.db"))
         try {
             val key = setupMonthlyRivalFixture(h, seedCrush = false)
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(DayTickEvent(GameDate(190, 4, 1), monthlyRivalRoster())),
@@ -688,7 +688,7 @@ class CrushReconciliationTest {
                 crushSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(f))),
                 extraHeroes = listOf(HeroSnapshot(f, "Father")),
             )
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(DayTickEvent(GameDate(190, 4, 1), roster)),
@@ -718,7 +718,7 @@ class CrushReconciliationTest {
             val roster = monthlyRivalRoster(
                 playerSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(a), mothers = setOf(a))),
             )
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(DayTickEvent(GameDate(190, 4, 1), roster)),
@@ -745,7 +745,7 @@ class CrushReconciliationTest {
         val h = openHarness(File(dir, "memory.db"))
         try {
             val key = setupMonthlyRivalFixture(h, seedCrush = true)
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(DayTickEvent(GameDate(190, 4, 1), emptyList())),
@@ -771,9 +771,9 @@ class CrushReconciliationTest {
                 campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                 events = listOf(DayTickEvent(GameDate(190, 4, 1), monthlyRivalRoster())),
             )
-            hAllowed.ingestion.ingest(batch)
+            hAllowed.ingestion.process(batch)
             val firstChoiceId = loveRivalChoicesFor(hAllowed, key.value, HeroId("hero_s"), HeroId("hero_a")).single().commandId
-            hAllowed.ingestion.ingest(batch)
+            hAllowed.ingestion.process(batch)
             val replayChoices = loveRivalChoicesFor(hAllowed, key.value, HeroId("hero_s"), HeroId("hero_a"))
             assertEquals(listOf(firstChoiceId), replayChoices.map { it.commandId })
             val polledIds = hAllowed.queue.poll(key, 1L).commands.filterIsInstance<PromptPlayerChoiceCommand>().map { it.commandId }
@@ -801,8 +801,8 @@ class CrushReconciliationTest {
                     ),
                 ),
             )
-            hBlocked.ingestion.ingest(batch)
-            hBlocked.ingestion.ingest(batch)
+            hBlocked.ingestion.process(batch)
+            hBlocked.ingestion.process(batch)
             assertEquals(1, hBlocked.audits.count { it.contains("player_crush_reconcile") })
             assertTrue(hBlocked.db.playerCrushDao().findHeroIdsByCampaign(key.value).isEmpty())
             assertTrue(loveRivalChoicesFor(hBlocked, key.value, HeroId("hero_s"), HeroId("hero_a")).isEmpty())
@@ -841,10 +841,10 @@ class CrushReconciliationTest {
                     ),
                 ),
             )
-            h1.ingestion.ingest(batch)
+            h1.ingestion.process(batch)
             // Replay same batch + ingest next day tick -> idempotent, no duplicate reconcile audit.
-            h1.ingestion.ingest(batch)
-            h1.ingestion.ingest(batch.copy(batchSequence = 2L, events = listOf((batch.events.single() as DayTickEvent).copy(date = GameDate(190, 3, 3)))))
+            h1.ingestion.process(batch)
+            h1.ingestion.process(batch.copy(batchSequence = 2L, events = listOf((batch.events.single() as DayTickEvent).copy(date = GameDate(190, 3, 3)))))
 
             assertEquals(1, h1.audits.count { it.contains("player_crush_reconcile") })
             assertTrue(h1.db.playerCrushDao().findHeroIdsByCampaign(key1.value).isEmpty())
@@ -894,7 +894,7 @@ class CrushReconciliationTest {
             // Failing transaction rolls back crush deletion.
             val hFail = openHarness(dbFile, failAfterTransaction = true)
             try {
-                assertFailsWith<IllegalStateException> { hFail.ingestion.ingest(batch) }
+                assertFailsWith<IllegalStateException> { hFail.ingestion.process(batch) }
                 assertEquals(listOf(a.value), hFail.db.playerCrushDao().findHeroIdsByCampaign(key.value))
             } finally {
                 hFail.db.close()
@@ -903,7 +903,7 @@ class CrushReconciliationTest {
             // Retry succeeds and deletes exactly once.
             val hRetry = openHarness(dbFile)
             try {
-                hRetry.ingestion.ingest(batch)
+                hRetry.ingestion.process(batch)
                 assertTrue(hRetry.db.playerCrushDao().findHeroIdsByCampaign(key.value).isEmpty())
                 assertEquals(1, hRetry.audits.count { it.contains("player_crush_reconcile") })
             } finally {
@@ -926,7 +926,7 @@ class CrushReconciliationTest {
             val deferred = HeroId("hero_deferred")
             val key = h.session.syncSession(syncReq(p)).campaignKey
 
-            h.ingestion.ingest(
+            h.ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(

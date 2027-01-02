@@ -151,6 +151,7 @@ internal class MonthlyRound(
     val markedCrushes: Set<HeroId> = emptySet(),
     val severedPairs: Set<HeroPair> = emptySet(),
     val familyEvidence: PreparedFamilyEvidence? = null,
+    val audit: (String) -> Unit = log::info,
 ) {
     val heroes = event.heroes
     val heroById = heroes.associateBy { it.heroId }

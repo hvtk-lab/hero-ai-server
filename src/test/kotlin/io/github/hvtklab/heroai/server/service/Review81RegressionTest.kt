@@ -232,7 +232,7 @@ class Review81RegressionTest {
                 bridgeSessionDao = db.bridgeSessionDao(), bondEvidenceDao = db.bondEvidenceDao(),
                 socialBondDao = db.socialBondDao(), familyEvidenceDao = db.familyEvidenceDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                 pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                 dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
@@ -277,7 +277,7 @@ class Review81RegressionTest {
                     ),
                 ),
             )
-            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(tick1), sessionEpoch = 1L, batchSequence = 1L))
+            ingestion.process(BridgeSendEventsRequest(campaignKey = key, events = listOf(tick1), sessionEpoch = 1L, batchSequence = 1L))
             val polled = queue.poll(key, 1L).commands.filterIsInstance<RevokeRelationCommand>()
             assertEquals(1, polled.size)
             val cmd = polled.single()
@@ -307,7 +307,7 @@ class Review81RegressionTest {
                     HeroSnapshot(npcB, "B", nativeSocial = NativeSocialSnapshot(bonds = null)),
                 ),
             )
-            ingestion.ingest(BridgeSendEventsRequest(campaignKey = key, events = listOf(tick2), sessionEpoch = 1L, batchSequence = 2L))
+            ingestion.process(BridgeSendEventsRequest(campaignKey = key, events = listOf(tick2), sessionEpoch = 1L, batchSequence = 2L))
 
             val rows = db.socialBondDao().findAllByCampaign(key.value)
             assertEquals(1, rows.size)
@@ -331,7 +331,7 @@ class Review81RegressionTest {
                 pendingCommandDao = db.pendingCommandDao(), transactionRunner = tx, bridgeSessionDao = db.bridgeSessionDao(),
                 bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                 pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                 dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
@@ -347,7 +347,7 @@ class Review81RegressionTest {
             ).campaignKey
 
             // Day 2: A reports SWORN with B, B reports EMPTY.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(
@@ -365,7 +365,7 @@ class Review81RegressionTest {
             assertEquals(1, db.socialBondDao().findActiveByCampaign(key.value).size)
 
             // Day 3: A reports EMPTY, B absent from roster -> MUST stay ACTIVE, no DIVORCED, no memory.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 2L,
                     events = listOf(
@@ -383,7 +383,7 @@ class Review81RegressionTest {
             assertTrue(db.memoryDao().findActiveByCampaign(key.value).isEmpty())
 
             // Day 4: Both present and EMPTY -> closes once with DIVORCED and 1 memory.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 3L,
                     events = listOf(
@@ -423,7 +423,7 @@ class Review81RegressionTest {
             ),
         )
         assertTrue(
-            SocialBondReconciler.reconcile("c1", player, 20, heroes, beloved, emptyList(), emptyList(), useCurrentTickObservations = true).isEmpty,
+            SocialBondReconciler.reconcile("c1", player, 20, heroes, beloved).isEmpty,
         )
         // UNVERIFIED SPOUSE must survive when only SWORN is readable.
         val unverifiedSpouse = listOf(
@@ -433,14 +433,14 @@ class Review81RegressionTest {
             ),
         )
         assertTrue(
-            SocialBondReconciler.reconcile("c1", player, 20, heroes, unverifiedSpouse, emptyList(), emptyList(), useCurrentTickObservations = true).isEmpty,
+            SocialBondReconciler.reconcile("c1", player, 20, heroes, unverifiedSpouse).isEmpty,
         )
         // F4.2: When both sides confirm BELOVED & SPOUSE empty while SWORN is present, downgrade succeeds once.
         val confirmedHeroes = listOf(
             HeroSnapshot(npcA, "A", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(npcB), romance = emptyMap(), spouse = emptySet()))),
             HeroSnapshot(npcB, "B", nativeSocial = NativeSocialSnapshot(bonds = NativeBondSnapshot(sworn = setOf(npcA), romance = emptyMap(), spouse = emptySet()))),
         )
-        val downgraded = SocialBondReconciler.reconcile("c1", player, 21, confirmedHeroes, beloved, emptyList(), emptyList(), useCurrentTickObservations = true)
+        val downgraded = SocialBondReconciler.reconcile("c1", player, 21, confirmedHeroes, beloved)
         assertEquals(listOf(1L), downgraded.endings.map { it.id })
         assertEquals(BondType.SWORN_BOND, downgraded.inserts.single().bondType)
     }
@@ -456,7 +456,7 @@ class Review81RegressionTest {
                 pendingCommandDao = db.pendingCommandDao(), transactionRunner = tx, pendingChoiceDao = db.pendingChoiceDao(),
                 bridgeSessionDao = db.bridgeSessionDao(), socialBondDao = db.socialBondDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                 pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                 dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
@@ -493,7 +493,7 @@ class Review81RegressionTest {
             )
 
             // Accept (choiceIndex = 0) MUST be deferred without ending UNVERIFIED SPOUSE or emitting SetRelationCommand.
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(PlayerDecisionEvent(CommandId("cmd-prop-1"), 0, GameDate(195, 1, 11))),
@@ -527,7 +527,7 @@ class Review81RegressionTest {
                 pendingCommandDao = db.pendingCommandDao(), transactionRunner = tx, bridgeSessionDao = db.bridgeSessionDao(),
                 socialBondDao = db.socialBondDao(),
             )
-            val ingestion = EventIngestionService(
+            val ingestion = GameEventProcessor(
                 campaignDao = db.campaignDao(), memoryDao = db.memoryDao(), relationshipDao = db.relationshipDao(),
                 pendingCommandDao = db.pendingCommandDao(), battleBondProcessor = BattleBondProcessor(),
                 dailySocialProcessor = DailySocialProcessor(), monthlyDecayProcessor = MonthlyDecayProcessor(),
@@ -563,7 +563,7 @@ class Review81RegressionTest {
             )
 
             // Next month with empty heroes list -> spouse MUST keep favor=1000 and emit no AdjustRelationMetrics(-4).
-            ingestion.ingest(
+            ingestion.process(
                 BridgeSendEventsRequest(
                     campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
                     events = listOf(DayTickEvent(date = GameDate(195, 2, 1), heroes = emptyList())),
@@ -598,11 +598,11 @@ class Review81RegressionTest {
                 source = SocialBondSource.SIMULATION, startedDay = 10,
             ),
         )
-        val diffExisting = SocialBondReconciler.reconcile("c1", player, 12, heroes, beloved, emptyList(), emptyList(), useCurrentTickObservations = true)
+        val diffExisting = SocialBondReconciler.reconcile("c1", player, 12, heroes, beloved)
         assertTrue(diffExisting.isEmpty)
 
         // F7.3: No prior history -> never fabricates LOVER.
-        val diffNone = SocialBondReconciler.reconcile("c1", player, 12, heroes, emptyList(), emptyList(), emptyList(), useCurrentTickObservations = true)
+        val diffNone = SocialBondReconciler.reconcile("c1", player, 12, heroes, emptyList())
         assertTrue(diffNone.isEmpty)
     }
 
@@ -626,7 +626,6 @@ class Review81RegressionTest {
             // F8.2: Before native confirmation, bilateral EMPTY keeps SIMULATION bond ACTIVE.
             val beforeConfirm = SocialBondReconciler.reconcile(
                 "c1", player, 11, emptyBoth, db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertTrue(beforeConfirm.isEmpty)
 
@@ -637,7 +636,6 @@ class Review81RegressionTest {
             )
             val confirmDiff = SocialBondReconciler.reconcile(
                 "c1", player, 12, presentBoth, db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(SocialBondConfirmation(id, 12)), confirmDiff.confirmations)
             db.socialBondDao().markNativeConfirmed(id, 12)
@@ -647,7 +645,6 @@ class Review81RegressionTest {
             // F8.1: Day 13 bilateral EMPTY now closes episode once with DIVORCED.
             val endDiff = SocialBondReconciler.reconcile(
                 "c1", player, 13, emptyBoth, db.socialBondDao().findAllByCampaign("c1"),
-                emptyList(), emptyList(), useCurrentTickObservations = true,
             )
             assertEquals(listOf(id), endDiff.endings.map { it.id })
             assertEquals(SocialBondEndReason.DIVORCED, endDiff.endings.single().endReason)
@@ -658,7 +655,6 @@ class Review81RegressionTest {
             assertTrue(
                 SocialBondReconciler.reconcile(
                     "c1", player, 12, emptyBoth, db.socialBondDao().findAllByCampaign("c1"),
-                    emptyList(), emptyList(), useCurrentTickObservations = true,
                 ).isEmpty,
             )
         } finally {

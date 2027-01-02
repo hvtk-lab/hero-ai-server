@@ -16,7 +16,7 @@ interface SocialBondDao {
     suspend fun insert(bond: SocialBondEntity): Long
 
     @Insert
-    suspend fun insertAll(bonds: List<SocialBondEntity>)
+    suspend fun insertAll(bonds: List<SocialBondEntity>): List<Long>
 
     @Query(
         "SELECT * FROM social_bonds " +

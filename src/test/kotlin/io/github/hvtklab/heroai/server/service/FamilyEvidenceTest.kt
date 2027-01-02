@@ -66,9 +66,9 @@ class FamilyEvidenceTest {
             val services = Services(db)
             val key = services.sync(1, start)
             val request = batch.copy(campaignKey = key)
-            val accepted = services.ingestion.ingest(request)
+            val accepted = services.ingestion.process(request)
             // Repeat delivery is idempotent across both edges and coverage.
-            assertEquals(accepted, services.ingestion.ingest(request))
+            assertEquals(accepted, services.ingestion.process(request))
 
             val dao = db.familyEvidenceDao()
 
@@ -158,7 +158,7 @@ class FamilyEvidenceTest {
             val otherCampaign = services.sync(2, start, "other")
             val firstTick = batch.events.first() as DayTickEvent
             val oneWay = firstTick.copy(heroes = listOf(firstTick.heroes.first()))
-            services.ingestion.ingest(batch.copy(campaignKey = otherCampaign, sessionEpoch = 2, events = listOf(oneWay)))
+            services.ingestion.process(batch.copy(campaignKey = otherCampaign, sessionEpoch = 2, events = listOf(oneWay)))
             assertTrue(dao.findEdgeHistoryByOwner(otherCampaign.value, father.value).isEmpty())
             assertTrue(dao.findCoverageHistoryByOwner(otherCampaign.value, father.value).isEmpty())
 
@@ -177,7 +177,7 @@ class FamilyEvidenceTest {
             })
 
             // Re-ingesting full replay restores Day 100-102 cleanly.
-            services.ingestion.ingest(batch.copy(campaignKey = key, sessionEpoch = 3))
+            services.ingestion.process(batch.copy(campaignKey = key, sessionEpoch = 3))
             assertEquals(
                 listOf(100, 101, 102),
                 dao.findCoverageHistoryByOwner(key.value, child.value)
@@ -216,7 +216,7 @@ class FamilyEvidenceTest {
                     ),
                 ),
             )
-            services.ingestion.ingest(replay().copy(campaignKey = key, events = listOf(tick1, tick2Partial)))
+            services.ingestion.process(replay().copy(campaignKey = key, events = listOf(tick1, tick2Partial)))
             val dao = db.familyEvidenceDao()
             val active = dao.findActiveEdgesByOwner(key.value, child.value)
             assertEquals(1, active.size)
@@ -242,7 +242,7 @@ class FamilyEvidenceTest {
         val key = withDatabase(path) { db ->
             val services = Services(db)
             val key = services.sync(1, start)
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(campaignKey = key, events = listOf(DayTickEvent(start, listOf(legacy)))),
             )
             assertTrue(db.familyEvidenceDao().findEdgeHistoryByOwner(key.value, child.value).isEmpty())
@@ -267,7 +267,7 @@ class FamilyEvidenceTest {
                 ),
             )
             val reports = listOf(report(ids), report(ids.reversed().toSet()), legacy.copy(nativeSocial = null))
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key, sessionEpoch = 2,
                     events = reports.map { DayTickEvent(start, listOf(it)) },
@@ -309,7 +309,7 @@ class FamilyEvidenceTest {
             val dao = db.familyEvidenceDao()
 
             // Day 100: both name deceased Cao Cao as father only (no direct sibling record, mothers unknown).
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     events = listOf(
@@ -332,7 +332,7 @@ class FamilyEvidenceTest {
             assertTrue(unresolvedSib.steps.flatMap { it.evidence }.all { it.effectiveDay == null })
 
             // Day 110: both share matching maternal ID Lady Bian -> FULL siblings with paternal + maternal paths.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 2,
@@ -354,7 +354,7 @@ class FamilyEvidenceTest {
             assertTrue(fullSibPaths.all { it.siblingCertainty == SiblingCertainty.FULL })
 
             // Day 120: distinct established mother for Cao Zhi -> HALF siblings, paternal path only.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 3,
@@ -400,7 +400,7 @@ class FamilyEvidenceTest {
             val key = services.sync(1, start)
             val dao = db.familyEvidenceDao()
 
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     events = listOf(
@@ -514,9 +514,9 @@ class FamilyEvidenceTest {
                     ),
                 ),
             )
-            services.ingestion.ingest(day100Batch)
+            services.ingestion.process(day100Batch)
             // Duplicate replay is idempotent.
-            services.ingestion.ingest(day100Batch)
+            services.ingestion.process(day100Batch)
 
             val at100 = dao.explainKinship(key.value, liuFeng.value, fatherA.value, 100)
             assertEquals(1, at100.supportedPaths.count { it.kind == FamilyKinshipKind.PARENT })
@@ -529,7 +529,7 @@ class FamilyEvidenceTest {
             assertTrue(dao.explainKinship(key.value, liuFeng.value, surnameOnly.value, 100).supportedPaths.isEmpty())
 
             // Day 110: live source names B -> quarantine both A and B while clean mother M survives!
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 2,
@@ -554,7 +554,7 @@ class FamilyEvidenceTest {
             assertEquals(ParentalRole.MOTHER, motherAt110.supportedPaths.single().parentalRole)
 
             // Day 115: failed read (fathers = null) preserves the dispute.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 3,
@@ -583,7 +583,7 @@ class FamilyEvidenceTest {
             )
 
             // Day 120: complete empty live slot withdraws B, leaving A supported again.
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     batchSequence = 4,
@@ -842,7 +842,7 @@ class FamilyEvidenceTest {
         val key = withDatabase(path) { db ->
             val services = Services(db)
             val key = services.sync(1, day100)
-            services.ingestion.ingest(
+            services.ingestion.process(
                 replay().copy(
                     campaignKey = key,
                     events = listOf(
@@ -879,12 +879,12 @@ class FamilyEvidenceTest {
                 ),
             )
             val batch = replay().copy(campaignKey = key, sessionEpoch = 2, events = listOf(tick))
-            services.ingestion.ingest(batch)
+            services.ingestion.process(batch)
             val first = db.familyEvidenceDao().explainKinship(key.value, childA.value, childB.value, 100)
             assertEquals(SiblingCertainty.UNRESOLVED, first.supportedPaths.single().siblingCertainty)
             assertEquals(KinshipLineage.PATERNAL, first.supportedPaths.single().lineage)
             // Duplicate replay produces identical explanation.
-            services.ingestion.ingest(batch)
+            services.ingestion.process(batch)
             assertEquals(first, db.familyEvidenceDao().explainKinship(key.value, childA.value, childB.value, 100))
             first
         }
@@ -919,7 +919,7 @@ class FamilyEvidenceTest {
             bondEvidenceDao = db.bondEvidenceDao(), socialBondDao = db.socialBondDao(), nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
             familyEvidenceDao = db.familyEvidenceDao(),
         )
-        val ingestion = EventIngestionService(
+        val ingestion = GameEventProcessor(
             db.campaignDao(), db.memoryDao(), db.relationshipDao(), db.pendingCommandDao(),
             BattleBondProcessor(), DailySocialProcessor(), MonthlyDecayProcessor(), tx,
             pendingChoiceDao = db.pendingChoiceDao(), bridgeSessionDao = db.bridgeSessionDao(),

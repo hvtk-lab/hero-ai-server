@@ -13,6 +13,15 @@ interface NativeOutgoingBaselineDao {
     )
     suspend fun findActiveByCampaign(campaignKey: String): List<NativeOutgoingBaselineEntity>
 
+    @Query("SELECT * FROM native_outgoing_baselines WHERE campaign_key = :campaignKey")
+    suspend fun findByCampaign(campaignKey: String): List<NativeOutgoingBaselineEntity>
+
+    @Query(
+        "UPDATE native_outgoing_baselines SET is_reverted = 1 " +
+            "WHERE campaign_key = :campaignKey AND owner_id = :ownerId AND partner_id = :partnerId",
+    )
+    suspend fun invalidate(campaignKey: String, ownerId: String, partnerId: String)
+
     @Upsert
     suspend fun upsertAll(rows: List<NativeOutgoingBaselineEntity>)
 

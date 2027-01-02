@@ -45,6 +45,7 @@ internal class LoveRivalDecisionHandler(
         monthIndex: Int,
         familyEvidence: PreparedFamilyEvidence? = null,
         directBloodRelative: Boolean = false,
+        audit: (String) -> Unit = log::info,
     ): PlayerDecisionResult {
         val suitorCrushPair = HeroPair.of(context.suitorId, context.crushId)
         val suitorCrushRel = relationships[suitorCrushPair] ?: Relationship(pair = suitorCrushPair)
@@ -149,7 +150,7 @@ internal class LoveRivalDecisionHandler(
                         context.cityId?.let { journalDetail("CITY", it.value) },
                     ),
                 )
-                log.info(
+                audit(
                     DiagLog.line(
                         "rival_decision",
                         "commandId" to context.commandId.value,
@@ -164,7 +165,7 @@ internal class LoveRivalDecisionHandler(
                         "winner" to "suitor",
                     ),
                 )
-                log.info(
+                audit(
                     DiagLog.line(
                         "rival_decision",
                         "commandId" to context.commandId.value,
@@ -280,7 +281,7 @@ internal class LoveRivalDecisionHandler(
                         ),
                     )
                 }
-                log.info(
+                audit(
                     DiagLog.line(
                         "rival_decision",
                         "commandId" to context.commandId.value,
@@ -348,7 +349,7 @@ internal class LoveRivalDecisionHandler(
                         ),
                     )
                 }
-                log.info(
+                audit(
                     DiagLog.line(
                         "rival_decision",
                         "commandId" to context.commandId.value,

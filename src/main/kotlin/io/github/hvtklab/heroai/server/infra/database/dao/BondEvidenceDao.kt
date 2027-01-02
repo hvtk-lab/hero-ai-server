@@ -38,6 +38,21 @@ interface BondEvidenceDao {
 
     @Query(
         """SELECT * FROM bond_evidence_edges
+            WHERE id IN (
+                SELECT id FROM bond_evidence_edges
+                WHERE campaign_key = :campaignKey AND owner_id = :heroId AND is_reverted = 0
+                  AND observed_day <= :day AND (ended_day IS NULL OR ended_day > :day)
+                UNION
+                SELECT id FROM bond_evidence_edges
+                WHERE campaign_key = :campaignKey AND target_id = :heroId AND is_reverted = 0
+                  AND observed_day <= :day AND (ended_day IS NULL OR ended_day > :day)
+            )
+            ORDER BY observed_day ASC, id ASC""",
+    )
+    suspend fun findEdgesByHeroAt(campaignKey: String, heroId: String, day: Int): List<BondEvidenceEdgeEntity>
+
+    @Query(
+        """SELECT * FROM bond_evidence_edges
             WHERE campaign_key = :campaignKey AND owner_id = :ownerId AND is_reverted = 0
             ORDER BY observed_day ASC, id ASC""",
     )

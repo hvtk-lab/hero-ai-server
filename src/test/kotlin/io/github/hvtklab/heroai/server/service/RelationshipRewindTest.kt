@@ -43,7 +43,7 @@ class RelationshipRewindTest {
                 transactionRunner = tx,
             )
             var cmdSeq = 0
-            val eventService = EventIngestionService(
+            val eventService = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -87,7 +87,7 @@ class RelationshipRewindTest {
             )
 
             // Day 10: Liu Bei + Guan Yu fight together (snapshot #1)
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(
@@ -118,7 +118,7 @@ class RelationshipRewindTest {
                     playerHero = HeroRef(liuBei, "Liu Bei"),
                 ),
             )
-            eventService.ingest(
+            eventService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync1.campaignKey,
                     events = listOf(

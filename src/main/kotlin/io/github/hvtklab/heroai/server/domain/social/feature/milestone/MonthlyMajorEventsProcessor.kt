@@ -48,6 +48,7 @@ class MonthlyMajorEventsProcessor(
         markedCrushes: Set<HeroId> = emptySet(),
         severedPairs: Set<HeroPair> = emptySet(),
         familyEvidence: PreparedFamilyEvidence? = null,
+        audit: ((String) -> Unit)? = null,
     ): MonthlyMajorEventsResult {
         val round = MonthlyRound(
             event,
@@ -59,6 +60,7 @@ class MonthlyMajorEventsProcessor(
             markedCrushes,
             severedPairs,
             familyEvidence,
+            audit = audit ?: log::info,
         )
         val showNpcNotifications = settings?.showNpcMilestoneNotifications ?: true
         val romance = RomanceEligibility(
@@ -100,7 +102,7 @@ class MonthlyMajorEventsProcessor(
                 dynamic = rel.compatibility,
             ).total
             val involvesPlayer = MilestoneEligibility.getPlayerNpcPartner(heroA, heroB, playerHeroId) != null
-            log.info(
+            log.debug(
                 DiagLog.line(
                     "milestone_blocked",
                     "milestone" to "ANY",
@@ -145,7 +147,7 @@ class MonthlyMajorEventsProcessor(
                 familyEvidence = familyEvidence,
             )
             if (!familyCheck.isAllowed) {
-                log.info(
+                log.debug(
                     DiagLog.line(
                         "milestone_blocked",
                         "milestone" to "ANY",
@@ -193,7 +195,7 @@ class MonthlyMajorEventsProcessor(
         }
 
         val completedCount = round.commands.count { it is SetRelationCommand }
-        log.info(
+        round.audit(
             DiagLog.line(
                 "monthly_milestones_summary",
                 "monthIndex" to round.currentMonthIndex,

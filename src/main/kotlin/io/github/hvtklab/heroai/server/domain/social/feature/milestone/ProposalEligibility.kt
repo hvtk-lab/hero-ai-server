@@ -48,9 +48,6 @@ class PreparedFamilyEvidence private constructor(
     val verification: VanillaVerificationResult?,
     internal val graph: FamilyKinshipResolver.PreparedFamilyGraph,
 ) {
-    /** Number of times the underlying kinship graph was prepared for this immutable snapshot (always 1). */
-    val graphPreparationCount: Int = 1
-
     /** Number of distinct unordered pairs evaluated against [graph] (exposed for regression checks). */
     var resolvedPairCount: Int = 0
         private set
@@ -76,6 +73,9 @@ class PreparedFamilyEvidence private constructor(
     /** True if a confirmed prohibited kinship path connects the pair. */
     fun hasConfirmedKinship(heroAId: String, heroBId: String): Boolean =
         prohibitedPaths(heroAId, heroBId).isNotEmpty()
+
+    internal fun hasConfirmedKinship(explanation: FamilyKinshipExplanation): Boolean =
+        explanation.supportedPaths.any(::isProhibitedPath)
 
     /** Checks shared-child evidence across all family evidence edges (including deceased/off-roster/generated). */
     fun sharedChildStatus(heroAId: String, heroBId: String): FamilyKinshipResolver.PreparedFamilyGraph.SharedChildResult =
@@ -494,6 +494,7 @@ class PreparedFamilyEvidence private constructor(
             organizationEdges: List<OrganizationEvidenceEdgeEntity> = emptyList(),
             organizationCoverage: List<OrganizationEvidenceCoverageEntity> = emptyList(),
             scenarioProfile: NativeScenarioProfileSnapshot? = null,
+            sessionEpoch: Long? = null,
         ): PreparedFamilyEvidence {
             val nativeActive = edges.filter {
                 it.campaignKey == campaignKey &&
@@ -518,6 +519,9 @@ class PreparedFamilyEvidence private constructor(
                 emptyList()
             }
             val combined = if (curatedEdges.isEmpty()) nativeActive else nativeActive + curatedEdges
+            io.github.hvtklab.heroai.server.logging.GraphPreparationDiagnostics.record(campaignKey, sessionEpoch, cutoffDay) {
+                listOf(scenarioId, nativeActive, coverage, organizationEdges, organizationCoverage, scenarioProfile)
+            }
             val graph = FamilyKinshipResolver.prepare(campaignKey, cutoffDay, combined, coverage)
             return PreparedFamilyEvidence(
                 campaignKey = campaignKey,

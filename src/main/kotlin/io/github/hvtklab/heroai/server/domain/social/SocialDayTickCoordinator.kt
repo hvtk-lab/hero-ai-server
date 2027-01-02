@@ -79,6 +79,7 @@ internal class SocialDayTickCoordinator(
             familyEvidence: PreparedFamilyEvidence? = null,
             alreadySeeded: Boolean = false,
             pendingRepairs: Set<HeroPair> = emptySet(),
+            audit: ((String) -> Unit)? = null,
         ): SocialDayDiff {
             val bonds = existing.toMutableMap()
             val changes = mutableListOf<SocialChange>()
@@ -121,7 +122,7 @@ internal class SocialDayTickCoordinator(
             if (monthly) {
                 // Freeze both directions until the result arrives, including decay and monthly milestones.
                 pendingRepairs.forEach(bonds::remove)
-                processMonth(player, bonds, activeChoices, markedCrushes, severedPairs + pendingRepairs, familyEvidence, changes)
+                processMonth(player, bonds, activeChoices, markedCrushes, severedPairs + pendingRepairs, familyEvidence, changes, audit)
             }
             return SocialDayDiff(
                 changes = changes,
@@ -139,6 +140,7 @@ internal class SocialDayTickCoordinator(
             severedPairs: Set<HeroPair>,
             familyEvidence: PreparedFamilyEvidence?,
             changes: MutableList<SocialChange>,
+            audit: ((String) -> Unit)?,
         ) {
             // Match findActiveByCampaign after weekly writes. Decay preserves this order for the shuffle.
             val ordered = bonds.values.sortedWith(
@@ -166,6 +168,7 @@ internal class SocialDayTickCoordinator(
                 markedCrushes = markedCrushes,
                 severedPairs = severedPairs,
                 familyEvidence = familyEvidence,
+                audit = audit,
             )
             if (result.updatedRelationships.isNotEmpty()) changes += SocialChange.Bonds(result.updatedRelationships)
             for (memory in result.memories) changes += SocialChange.Journal(day, memory)

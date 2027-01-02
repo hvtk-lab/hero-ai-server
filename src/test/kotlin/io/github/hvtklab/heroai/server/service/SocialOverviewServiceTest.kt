@@ -662,7 +662,7 @@ class SocialOverviewServiceTest {
                 familyEvidenceDao = db.familyEvidenceDao(),
                 heroDirectoryDao = db.heroDirectoryDao(),
             )
-            val ingestionService = EventIngestionService(
+            val ingestionService = GameEventProcessor(
                 campaignDao = db.campaignDao(),
                 memoryDao = db.memoryDao(),
                 relationshipDao = db.relationshipDao(),
@@ -756,7 +756,7 @@ class SocialOverviewServiceTest {
             val unmarkedMother = overviewService.setCrush(key, 1L, motherId, false)
             assertEquals(false, unmarkedMother?.isCrush)
 
-            ingestionService.ingest(
+            ingestionService.process(
                 BridgeSendEventsRequest(
                     campaignKey = sync.campaignKey,
                     events = listOf(
@@ -866,7 +866,7 @@ class SocialOverviewServiceTest {
                 socialBondDao = db.socialBondDao(),
                 familyEvidenceDao = db.familyEvidenceDao(),
                 organizationEvidenceDao = db.organizationEvidenceDao(),
-                scenarioProfileProvider = { CaoTestData.verifiedCaoProfile() },
+                scenarioProfileProvider = { _, _, _ -> CaoTestData.verifiedCaoProfile() },
             )
             val sync = sessionService.syncSession(
                 BridgeSyncSessionRequest(schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION, 

@@ -18,7 +18,6 @@ import io.github.hvtklab.heroai.contract.social.lookup.SocialLookupScoreDto
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.FamilyEvidenceSource
 import io.github.hvtklab.heroai.contract.social.model.RelationLevel
-import io.github.hvtklab.heroai.contract.social.model.RelationMetrics
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.CuratedGenealogyCatalogue
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.DatedOrganizationAffiliation
@@ -28,7 +27,6 @@ import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipKind
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipPath
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.KinshipLineage
-import io.github.hvtklab.heroai.server.domain.social.model.OrganizationAffiliationExplanation
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationCoverageStatus
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEdgeRole
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceSlot
@@ -36,10 +34,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.OrganizationEvidenceS
 import io.github.hvtklab.heroai.server.domain.social.model.OrganizationScope
 import io.github.hvtklab.heroai.server.domain.social.model.ParentalRole
 import io.github.hvtklab.heroai.server.domain.social.model.SiblingCertainty
-import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
-import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import kotlin.math.abs
 
 internal data class HeroDirectoryEntry(
@@ -81,35 +76,12 @@ internal object SocialLookupProjector {
     fun project(
         selectedHeroId: String,
         viewerHeroId: String,
-        directory: Map<String, HeroDirectoryEntry>,
-        relationships: List<RelationshipEntity>,
-        socialBonds: List<SocialBondEntity>,
-        preparedFamily: PreparedFamilyEvidence?,
-        familyCoverage: List<FamilyEvidenceCoverageEntity>,
-        organizations: OrganizationAffiliationExplanation?,
+        world: SnapshotWorldContext,
     ): SocialLookupDto {
-        val relationshipsByPartner = linkedMapOf<String, RelationshipEntity>()
-        for (rel in relationships) {
-            val partnerId = when (selectedHeroId) {
-                rel.heroAId -> rel.heroBId
-                rel.heroBId -> rel.heroAId
-                else -> continue
-            }
-            relationshipsByPartner[partnerId] = rel
-        }
-
-        // Only ACTIVE canonical episodes surface as confirmed bonds; UNVERIFIED never reports native confirmation.
-        val activeBondsByPartner = linkedMapOf<String, MutableList<BondType>>()
-        for (ep in socialBonds) {
-            if (ep.isReverted || ep.status != SocialBondStatus.ACTIVE) continue
-            val partnerId = when (selectedHeroId) {
-                ep.heroAId -> ep.heroBId
-                ep.heroBId -> ep.heroAId
-                else -> continue
-            }
-            val list = activeBondsByPartner.getOrPut(partnerId) { mutableListOf() }
-            if (ep.bondType !in list) list += ep.bondType
-        }
+        val selected = HeroId(selectedHeroId)
+        val preparedFamily = world.evidence.family
+        val familyCoverage = world.evidence.familyCoverage
+        val organizations = world.evidence.organizations
 
         // Index organization affiliations and latest coverage once.
         val orgCoverage = hashMapOf<OrgCoverageKey, OrganizationCoverageStatus>()
@@ -180,8 +152,7 @@ internal object SocialLookupProjector {
 
         // Build bounded candidate set (no whole-campaign pair scans).
         val candidates = linkedSetOf<String>()
-        candidates += relationshipsByPartner.keys
-        candidates += activeBondsByPartner.keys
+        candidates += world.storedPartners(selected)
         if (preparedFamily != null) {
             candidates += preparedFamily.graph.cleanNeighborhood(selectedHeroId, maxHops = 5)
         }
@@ -236,22 +207,17 @@ internal object SocialLookupProjector {
 
         for (partnerId in candidates) {
             if (CuratedGenealogyCatalogue.isPlaceholderId(partnerId)) continue
-            val dirEntry = directory[partnerId]
-            val rel = relationshipsByPartner[partnerId]
-            val hasStoredRecord = rel != null || partnerId in activeBondsByPartner
-            if (dirEntry == null && !hasStoredRecord) {
-                // Unknown intermediary outside real world directory and stored records.
-                continue
-            }
+            val partner = HeroId(partnerId)
+            if (partnerId !in world.directory && !world.hasKnownRelationship(selected, partner)) continue
+            val relationship = world.relationship(selected, partner)
+            val dirEntry = relationship.partner
 
             val rowFacts = mutableListOf<LookupFactDto>()
             val detailsOnlyFacts = mutableListOf<LookupFactDto>()
             val filters = linkedSetOf<LookupFilter>()
 
             // 1. Active canonical social bonds.
-            val bonds = linkedSetOf<BondType>()
-            bonds += activeBondsByPartner[partnerId].orEmpty()
-            for (bond in orderedBonds(bonds)) {
+            for (bond in relationship.activeBonds) {
                 rowFacts += LookupFactDto(
                     category = LookupFactCategory.BOND,
                     code = bond.toFactCode(),
@@ -261,9 +227,8 @@ internal object SocialLookupProjector {
             }
 
             // 2. Family kinship paths (strictly from directed family evidence + verified curated packs; no legacy blood fallback).
-            val familyExplanation = preparedFamily?.explain(selectedHeroId, partnerId)
             val familyOutcome = buildFamilyFacts(
-                explanation = familyExplanation,
+                explanation = relationship.family,
                 familyCoverageBySlot = familyCoverageBySlot,
             )
             if (familyOutcome.facts.isNotEmpty()) {
@@ -275,29 +240,8 @@ internal object SocialLookupProjector {
             }
 
             // 3. Score & hostility (keeping capAtBestFriend rule intact).
-            val scoreDto = rel?.let { entity ->
-                val useBToA = selectedHeroId == entity.heroBId
-                val metrics = if (useBToA) {
-                    RelationMetrics(entity.favorBToA, entity.respectBToA, entity.gratitudeBToA, entity.approvalBToA)
-                } else {
-                    RelationMetrics(entity.favor, entity.respect, entity.gratitude, entity.approval)
-                }
-                val stage = if (useBToA) entity.stageBToA else entity.stageAToB
-                val primaryBond = orderedBonds(bonds).firstOrNull()
-                val capAtBestFriend = preparedFamily != null &&
-                    bonds.isEmpty() &&
-                    preparedFamily.hasConfirmedKinship(entity.heroAId, entity.heroBId)
-                val level = FriendshipStages.levelForPoints(
-                    points = metrics.total,
-                    stage = stage,
-                    bond = primaryBond,
-                    capAtBestFriend = capAtBestFriend,
-                )
-                SocialLookupScoreDto(
-                    metrics = metrics,
-                    relationStage = stage,
-                    relationLevel = level,
-                )
+            val scoreDto = relationship.score?.let {
+                SocialLookupScoreDto(metrics = it.metrics, relationStage = it.stage, relationLevel = it.level)
             }
 
             val isHostile = scoreDto?.relationLevel?.isHostile() == true
@@ -329,7 +273,12 @@ internal object SocialLookupProjector {
             }
 
             // 5. Shared live clans (matched strictly by ClanId).
-            val sharedLiveClans = selectedLiveClans.intersect(liveClansByHero[partnerId].orEmpty()).sorted()
+            val partnerLiveClans = liveClansByHero[partnerId].orEmpty()
+            val sharedLiveClans = if (selectedLiveClans.isEmpty() || partnerLiveClans.isEmpty()) {
+                emptyList()
+            } else {
+                selectedLiveClans.filter { it in partnerLiveClans }.sorted()
+            }
             for (clanId in sharedLiveClans) {
                 val rolesSelected = liveClanMembers[clanId]?.get(selectedHeroId).orEmpty()
                 val rolesPartner = liveClanMembers[clanId]?.get(partnerId).orEmpty()
@@ -362,10 +311,12 @@ internal object SocialLookupProjector {
             }
 
             // 6. Details-only clan notes on already-visible connections (D4 + borrowed retainer walkthrough).
-            val sharedScenarioOnlyClans = selectedScenarioClans
-                .intersect(scenarioClansByHero[partnerId].orEmpty())
-                .filterNot { it in sharedLiveClans }
-                .sorted()
+            val partnerScenarioClans = scenarioClansByHero[partnerId].orEmpty()
+            val sharedScenarioOnlyClans = if (selectedScenarioClans.isEmpty() || partnerScenarioClans.isEmpty()) {
+                emptyList()
+            } else {
+                selectedScenarioClans.filter { it in partnerScenarioClans && it !in sharedLiveClans }.sorted()
+            }
             for (clanId in sharedScenarioOnlyClans) {
                 detailsOnlyFacts += LookupFactDto(
                     category = LookupFactCategory.CLAN,
@@ -377,8 +328,6 @@ internal object SocialLookupProjector {
             }
 
             // Partner's separately supported clan membership (when not shared with selectedHeroId).
-            val partnerLiveClans = liveClansByHero[partnerId].orEmpty()
-            val partnerScenarioClans = scenarioClansByHero[partnerId].orEmpty()
             for (clanId in partnerLiveClans.filterNot { it in selectedAllClans }.sorted()) {
                 val incomplete = isClanIncomplete(orgCoverage, clanId)
                 if (incomplete) notices += LookupCoverageNotice.CLAN_INCOMPLETE
@@ -853,16 +802,6 @@ internal object SocialLookupProjector {
         FamilyEvidenceSource.SCENARIO -> 1
         FamilyEvidenceSource.CURATED_HISTORICAL -> 2
     }
-
-    private fun orderedBonds(bonds: Set<BondType>): List<BondType> =
-        bonds.sortedBy {
-            when (it) {
-                BondType.SPOUSE -> 0
-                BondType.LOVER -> 1
-                BondType.BELOVED -> 2
-                BondType.SWORN_BOND -> 3
-            }
-        }
 
     private fun BondType.toFactCode(): LookupFactCode = when (this) {
         BondType.SPOUSE -> LookupFactCode.SPOUSE

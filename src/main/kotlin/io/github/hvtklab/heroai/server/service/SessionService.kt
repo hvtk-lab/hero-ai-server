@@ -101,8 +101,19 @@ class SessionService(
         var isRewind = false
         var rewindMs = 0L
         var upsertMs = 0L
-        val response = transactionRunner.inTransaction {
-            if (epoch != null) {
+        var committedAudit: String? = null
+        val response = transactionRunner.inTransaction(afterCommit = {
+            committedAudit?.let { audit ->
+                val priorLegacyKey = activeCampaignKey.getAndSet(if (epoch == null) key else null)
+                if (isRewind || epoch != null || priorLegacyKey != key) {
+                    onCampaignReset(key.value)
+                }
+                if (isRewind) log.warn(audit) else log.info(audit)
+            }
+        }) {
+            if (epoch == null) {
+                bridgeSessionDao.requireNoActiveSession(key.value, "session_sync_conflict", log)
+            } else {
                 val active = bridgeSessionDao?.active()
                 if (epoch <= 0) {
                     log.warn(
@@ -222,9 +233,8 @@ class SessionService(
                     serverVersion = serverVersion,
                 ))
             }
-            if (rewoundFromDay != null) {
-                log.warn(
-                    DiagLog.line(
+            committedAudit = if (rewoundFromDay != null) {
+                DiagLog.line(
                         "session_rewind",
                         "campaignKey" to key.value,
                         "epoch" to epoch,
@@ -233,7 +243,6 @@ class SessionService(
                         "incomingMonthIndex" to incomingMonthIndex,
                         "playerId" to request.campaign.playerId.value,
                         "scenarioId" to request.campaign.scenarioId.value,
-                    ),
                 )
             } else {
                 val mode = when {
@@ -241,8 +250,7 @@ class SessionService(
                     incomingDay == existing.lastSeenGameDay -> "save_reload"
                     else -> "resumed"
                 }
-                log.info(
-                    DiagLog.line(
+                DiagLog.line(
                         "session_sync",
                         "campaignKey" to key.value,
                         "epoch" to epoch,
@@ -251,7 +259,6 @@ class SessionService(
                         "incomingDay" to incomingDay,
                         "playerId" to request.campaign.playerId.value,
                         "scenarioId" to request.campaign.scenarioId.value,
-                    ),
                 )
             }
             upsertMs = nanosToMs(nanoTime() - upsertStartNs)
@@ -270,19 +277,25 @@ class SessionService(
                 ).formatSlowLog(),
             )
         }
-        activeCampaignKey.set(if (epoch == null) key else null)
-        if (isRewind || epoch != null) {
-            onCampaignReset(key.value)
-        }
         return response
     }
 
     suspend fun getServerStatus(): ServerStatusDto {
         val key = activeCampaignKey.get() ?: bridgeSessionDao?.active()?.campaignKey?.let(::CampaignKey)
-            ?: return ServerStatusDto(online = true)
+        return statusForCampaign(key, includeMemoryCount = true)
+    }
+
+    /** The current transaction already validated this session. Journal and Crush only use campaign and date. */
+    internal suspend fun getServerStatus(session: BridgeSessionEntity): ServerStatusDto {
+        val key = activeCampaignKey.get() ?: session.campaignKey.takeIf { bridgeSessionDao != null }?.let(::CampaignKey)
+        return statusForCampaign(key, includeMemoryCount = false)
+    }
+
+    private suspend fun statusForCampaign(key: CampaignKey?, includeMemoryCount: Boolean): ServerStatusDto {
+        if (key == null) return ServerStatusDto(online = true)
         val campaign = campaignDao.findByKey(key.value)
             ?: return ServerStatusDto(online = true, activeCampaignKey = key)
-        val activeMemories = memoryDao.countActiveByCampaign(key.value)
+        val activeMemories = if (includeMemoryCount) memoryDao.countActiveByCampaign(key.value) else 0L
 
         return ServerStatusDto(
             online = true,
