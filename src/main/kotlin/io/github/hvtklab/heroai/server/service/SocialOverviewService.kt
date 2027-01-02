@@ -72,9 +72,11 @@ class SocialOverviewService(
         val activeBondsByPair = socialBondDao?.findActiveByCampaign(key)
             ?.associate { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) to it.bondType }
             .orEmpty()
+        val activeIds = worldContexts.activeHeroIds(key, cutoffDay, names)
         val evidence = worldContexts.evidence(
             key, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(key, session?.epoch, cutoffDay),
             tolerateUnreadableFamily = true, sessionEpoch = session?.epoch,
+            activeHeroIds = activeIds,
         )
         val preparedFamily = evidence.family
 
@@ -215,16 +217,23 @@ class SocialOverviewService(
 
     suspend fun setCrush(campaignKey: String, epoch: Long, heroId: HeroId, isCrush: Boolean): PlayerCrushStatusDto? =
         transactionRunner.inTransaction {
-            val (_, status) = requireActiveSession(campaignKey, epoch)
+            val (session, status) = requireActiveSession(campaignKey, epoch)
             if (status.activeCampaign?.playerId == heroId) return@inTransaction null
 
             if (isCrush) {
                 val playerId = status.activeCampaign?.playerId ?: return@inTransaction null
                 val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
-                val hasBlockingBond = worldContexts.hasBlockingCrushBond(campaignKey, cutoffDay, playerId, heroId)
+                val rosterNames = session.latestRosterJson
+                    ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }
+                    .orEmpty()
+                val activeIds = worldContexts.activeHeroIds(campaignKey, cutoffDay, rosterNames)
                 val evidence = worldContexts.evidence(
                     campaignKey, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(campaignKey, epoch, cutoffDay),
                     tolerateUnreadableFamily = true, sessionEpoch = epoch,
+                    activeHeroIds = activeIds,
+                )
+                val hasBlockingBond = worldContexts.hasBlockingCrushBond(
+                    campaignKey, cutoffDay, playerId, heroId, identities = evidence.identities,
                 )
                 val eligibility = PlayerCrushPolicy.evaluate(
                     playerHeroId = playerId,

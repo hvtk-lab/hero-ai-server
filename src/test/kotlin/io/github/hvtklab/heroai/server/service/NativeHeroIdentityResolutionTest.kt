@@ -502,7 +502,7 @@ class NativeHeroIdentityResolutionTest {
                 env.db.relationshipDao(), socialBondDao = env.db.socialBondDao(),
                 bondEvidenceDao = env.db.bondEvidenceDao(), heroIdentityDao = env.db.heroIdentityDao(),
             )
-            val prepared = requireNotNull(loader.evidence(key.value, date.gameDay, "S10102", null).family)
+            val prepared = requireNotNull(loader.evidence(key.value, date.gameDay, "S10102", null, activeHeroIds = setOf(caoCao.value, caoZhiRuntime.value)).family)
 
             // Cannot propose to self via alias.
             val selfCheck = ProposalEligibility.checkByIds(caoZhiHist, caoZhiRuntime, ProposalKind.CONFESS, false, prepared)
@@ -516,6 +516,121 @@ class NativeHeroIdentityResolutionTest {
             // Crush on WJ9 is blocked!
             assertFalse(env.overview.journal(key.value, 1L, caoZhiRuntime).canMarkCrush)
             assertNull(env.overview.setCrush(key.value, 1L, caoZhiRuntime, isCrush = true))
+        }
+    }
+
+    @Test
+    fun reviewR1_bothActiveDefersRepairWithoutBlockingValidSiblingRepair() = runBlocking {
+        // Run with both forward and reversed roster order to prove order-independence.
+        for (reverseRoster in listOf(false, true)) {
+            openEnv("f1-r1-rev-$reverseRoster").use { env ->
+                val p = HeroId("WJ10001")
+                val h = HeroId("WJ10112")
+                val r = HeroId("WJ9")
+                val a = HeroId("WJ10104")
+                // Independent valid control pair: C and D are direct siblings with a prohibited sworn bond.
+                val c = HeroId("WJ10031")
+                val d = HeroId("WJ10036")
+                val date = GameDate(200, 6, 14)
+                val k = env.session.syncSession(
+                    BridgeSyncSessionRequest(
+                        schemaVersion = ContractProtocol.VERSION,
+                        campaign = CampaignRef(p, ScenarioId("S10102"), "Cao Cao", 155),
+                        currentDate = date,
+                        playerHero = HeroRef(p, "Cao Cao"),
+                        sessionEpoch = 1L,
+                    ),
+                ).campaignKey
+                for (seq in 1..2) {
+                    val baseHeroes = listOf(
+                        HeroSnapshot(p, "Cao Cao"),
+                        HeroSnapshot(h, "Old"),
+                        HeroSnapshot(
+                            a, "Cao Pi",
+                            nativeSocial = NativeSocialSnapshot(
+                                liveFamily = NativeFamilySnapshot(siblings = mapOf(h to SiblingRole.BROTHER)),
+                                bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                    sworn = if (seq == 1) emptySet() else setOf(r),
+                                ),
+                            ),
+                        ),
+                        HeroSnapshot(
+                            r, "New",
+                            nativeSocial = NativeSocialSnapshot(
+                                bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                    sworn = if (seq == 1) emptySet() else setOf(a),
+                                ),
+                            ),
+                        ),
+                        HeroSnapshot(
+                            c, "Cao Hong",
+                            nativeSocial = NativeSocialSnapshot(
+                                liveFamily = NativeFamilySnapshot(siblings = mapOf(d to SiblingRole.BROTHER)),
+                                bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                    sworn = if (seq == 1) emptySet() else setOf(d),
+                                ),
+                            ),
+                        ),
+                        HeroSnapshot(
+                            d, "Cao Ren",
+                            nativeSocial = NativeSocialSnapshot(
+                                bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                    sworn = if (seq == 1) emptySet() else setOf(c),
+                                ),
+                            ),
+                        ),
+                    )
+                    val heroes = if (reverseRoster) baseHeroes.reversed() else baseHeroes
+                    env.processor.process(
+                        BridgeSendEventsRequest(
+                            campaignKey = k, sessionEpoch = 1L, batchSequence = seq.toLong(),
+                            events = listOf(
+                                DayTickEvent(
+                                    date = GameDate(200, 6, 13 + seq),
+                                    heroes = heroes,
+                                    heroIdentities = NativeHeroIdentitySnapshot(mapOf(h to r)),
+                                    repairSnapshotId = "f1-review",
+                                ),
+                            ),
+                        ),
+                    )
+                }
+                val revokes = env.db.pendingCommandDao().findUnacked(k.value)
+                    .map { decodeStoredCommand(it.payloadJson) }
+                    .filterIsInstance<io.github.hvtklab.heroai.contract.command.RevokeRelationCommand>()
+                val quarantinedPair = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(a, r)
+                val controlPair = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(c, d)
+                assertTrue(
+                    revokes.none { it.pair == quarantinedPair },
+                    "Quarantined pair $quarantinedPair must not enqueue revoke (reverse=$reverseRoster): $revokes",
+                )
+                assertEquals(
+                    1,
+                    revokes.count { it.pair == controlPair && it.relation == io.github.hvtklab.heroai.contract.social.model.BondType.SWORN_BOND },
+                    "Independent valid control pair $controlPair must still enqueue revoke (reverse=$reverseRoster): $revokes",
+                )
+                // Active bond episode for quarantined pair must NOT be locally ended.
+                val episodesAR = env.db.socialBondDao().findByPair(k.value, quarantinedPair.heroA.value, quarantinedPair.heroB.value)
+                assertTrue(
+                    episodesAR.any { !it.isReverted && it.status == io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus.ACTIVE },
+                    "Quarantined pair's active SWORN_BOND episode must remain ACTIVE",
+                )
+                // Lookup and Reply must agree on BOTH_ENDPOINTS_ACTIVE quarantine.
+                val loader = WorldContextLoader(
+                    env.db.familyEvidenceDao(), env.db.organizationEvidenceDao(), env.db.heroDirectoryDao(),
+                    env.db.relationshipDao(), env.db.pendingCommandDao(), socialBondDao = env.db.socialBondDao(),
+                    bondEvidenceDao = env.db.bondEvidenceDao(), heroIdentityDao = env.db.heroIdentityDao(),
+                )
+                val campaign = requireNotNull(env.db.campaignDao().findByKey(k.value))
+                val replyWorld = loader.reply(campaign, GameDate(200, 6, 15).gameDay, null, 1L)
+                val replyIdentities = requireNotNull(replyWorld.family).identities
+                assertTrue(replyIdentities.isQuarantined(h.value))
+                assertTrue(replyIdentities.isQuarantined(r.value))
+                assertEquals(
+                    ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE,
+                    ProposalEligibility.checkByIds(a, r, ProposalKind.CONFESS, false, replyWorld.family).decision,
+                )
+            }
         }
     }
 }

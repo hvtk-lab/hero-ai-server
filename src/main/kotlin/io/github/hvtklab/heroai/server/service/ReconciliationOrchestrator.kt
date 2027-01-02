@@ -85,7 +85,8 @@ internal class ReconciliationOrchestrator(
         heroIdentityDao?.recordHeroIdentities(key, rawEvent)
 
         diagnostics.markStage("recordObservations")
-        val state = loader.dayTick(campaign, playerHeroId, tick, gameDay, effectiveProfile, sessionEpoch)
+        val capturedRosterIds = rawEvent.heroes.mapTo(hashSetOf()) { it.heroId.value }.takeIf { it.isNotEmpty() }
+        val state = loader.dayTick(campaign, playerHeroId, tick, gameDay, effectiveProfile, sessionEpoch, capturedRosterIds)
         val afterLoadNs = nanoTime()
         val loadedRelationshipCount = state.relationships.size
         diagnostics.markStage("loadWorld")

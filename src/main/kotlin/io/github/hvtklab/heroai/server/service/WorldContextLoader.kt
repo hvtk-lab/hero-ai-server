@@ -72,10 +72,31 @@ internal class WorldContextLoader(
     private val log: Logger = DiagLog.bridge,
     private val heroIdentityDao: HeroIdentityDao? = null,
 ) {
+    suspend fun activeHeroIds(
+        campaignKey: String,
+        cutoffDay: Int,
+        roster: Map<String, String>? = null,
+        capturedRosterIds: Set<String>? = null,
+    ): Set<String>? {
+        if (capturedRosterIds != null && capturedRosterIds.isNotEmpty()) return capturedRosterIds
+        if (roster == null && heroes == null) return null
+        val raw = buildMap {
+            if (roster != null) {
+                for ((id, name) in roster) put(id, HeroDirectoryEntry(id, name, LookupPartnerStatus.ACTIVE))
+            }
+            for (entry in heroes?.findLatestAt(campaignKey, cutoffDay).orEmpty()) {
+                put(entry.heroId, HeroDirectoryEntry(entry.heroId, entry.name, entry.status))
+            }
+        }
+        return raw.values.asSequence()
+            .filter { it.status == LookupPartnerStatus.ACTIVE }
+            .mapTo(hashSetOf()) { it.heroId }
+    }
+
     suspend fun identities(
         campaignKey: String,
         cutoffDay: Int,
-        activeHeroIds: Set<String> = emptySet(),
+        activeHeroIds: Set<String>?,
     ): HeroIdentityResolver {
         val aliases = heroIdentityDao?.findAliasesAt(campaignKey, cutoffDay).orEmpty()
         return HeroIdentityResolver.fromEntities(aliases, activeHeroIds)
@@ -88,7 +109,7 @@ internal class WorldContextLoader(
         scenarioProfile: NativeScenarioProfileSnapshot?,
         tolerateUnreadableFamily: Boolean = false,
         sessionEpoch: Long? = null,
-        activeHeroIds: Set<String> = emptySet(),
+        activeHeroIds: Set<String>?,
     ): WorldEvidence {
         val identities = identities(campaignKey, cutoffDay, activeHeroIds)
         var familyAvailable = true
@@ -196,13 +217,21 @@ internal class WorldContextLoader(
         )
     }
 
-    suspend fun hasBlockingCrushBond(campaignKey: String, cutoffDay: Int, player: HeroId, target: HeroId): Boolean {
-        val identities = identities(campaignKey, cutoffDay)
-        val canonicalPlayer = identities.canonicalId(player)
-        val canonicalTarget = identities.canonicalId(target)
+    suspend fun hasBlockingCrushBond(
+        campaignKey: String,
+        cutoffDay: Int,
+        player: HeroId,
+        target: HeroId,
+        identities: HeroIdentityResolver? = null,
+    ): Boolean {
+        val resolvedIdentities = identities ?: identities(
+            campaignKey, cutoffDay, activeHeroIds(campaignKey, cutoffDay),
+        )
+        val canonicalPlayer = resolvedIdentities.canonicalId(player)
+        val canonicalTarget = resolvedIdentities.canonicalId(target)
         if (canonicalPlayer == canonicalTarget) return true
-        val playerIds = identities.allKnownIds(canonicalPlayer.value)
-        val targetIds = identities.allKnownIds(canonicalTarget.value)
+        val playerIds = resolvedIdentities.allKnownIds(canonicalPlayer.value)
+        val targetIds = resolvedIdentities.allKnownIds(canonicalTarget.value)
         val episodes = buildList {
             for (pId in playerIds) {
                 for (tId in targetIds) {
@@ -212,9 +241,9 @@ internal class WorldContextLoader(
                 }
             }
         }.distinctBy { it.id }
-        val normalizedEpisodes = if (identities.isEmpty) episodes else episodes.map { ep ->
-            val a = identities.canonicalId(ep.heroAId)
-            val b = identities.canonicalId(ep.heroBId)
+        val normalizedEpisodes = if (resolvedIdentities.isEmpty) episodes else episodes.map { ep ->
+            val a = resolvedIdentities.canonicalId(ep.heroAId)
+            val b = resolvedIdentities.canonicalId(ep.heroBId)
             if (a == ep.heroAId && b == ep.heroBId) ep else {
                 val pair = HeroPair.of(HeroId(a), HeroId(b))
                 ep.copy(heroAId = pair.heroA.value, heroBId = pair.heroB.value)
@@ -222,9 +251,9 @@ internal class WorldContextLoader(
         }
         if (canonicalTarget in SocialBondReconciler.blockingPlayerCrushPartners(canonicalPlayer, normalizedEpisodes, emptyList())) return true
         val edges = readBondEdgesForIds(campaignKey, playerIds, cutoffDay) ?: return true
-        val normalizedEdges = if (identities.isEmpty) edges else edges.mapNotNull { edge ->
-            val owner = identities.canonicalId(edge.ownerId)
-            val tgt = identities.canonicalId(edge.targetId)
+        val normalizedEdges = if (resolvedIdentities.isEmpty) edges else edges.mapNotNull { edge ->
+            val owner = resolvedIdentities.canonicalId(edge.ownerId)
+            val tgt = resolvedIdentities.canonicalId(edge.targetId)
             if (owner == tgt) null else if (owner == edge.ownerId && tgt == edge.targetId) edge else edge.copy(ownerId = owner, targetId = tgt)
         }
         return canonicalTarget in SocialBondReconciler.blockingPlayerCrushPartners(canonicalPlayer, normalizedEpisodes, normalizedEdges)
@@ -285,7 +314,12 @@ internal class WorldContextLoader(
         val pendingRepairs = checkNotNull(pendingCommandDao).findUnacked(key)
             .mapNotNull { decodeStoredCommand(it.payloadJson) as? RevokeRelationCommand }
             .mapTo(hashSetOf()) { it.pair }
-        val family = if (families == null) null else evidence(key, cutoffDay, campaign.scenarioId, scenarioProfile, sessionEpoch = sessionEpoch).family
+        val family = if (families == null) {
+            null
+        } else {
+            val activeIds = activeHeroIds(key, cutoffDay)
+            evidence(key, cutoffDay, campaign.scenarioId, scenarioProfile, sessionEpoch = sessionEpoch, activeHeroIds = activeIds).family
+        }
         return ReplyWorldState(relationships, active, unverified, unclassified, romancePartners, pendingRepairs, family, episodes)
     }
 
@@ -296,6 +330,7 @@ internal class WorldContextLoader(
         gameDay: Int,
         effectiveProfile: NativeScenarioProfileSnapshot?,
         sessionEpoch: Long?,
+        capturedRosterIds: Set<String>? = null,
     ): DayTickWorldState {
         val key = campaign.campaignKey
         val loadAllBonds = tick.needsAllBonds || (tick.hasRoster && (nativeOutgoingBaselineDao != null || families != null))
@@ -346,7 +381,8 @@ internal class WorldContextLoader(
         } else emptyList()
 
         val family = if (families != null && (tick.needsChoices || loadedActiveChoices.isNotEmpty() || tick.hasRoster)) {
-            evidence(key, gameDay, campaign.scenarioId, effectiveProfile, sessionEpoch = sessionEpoch).family
+            val activeIds = activeHeroIds(key, gameDay, capturedRosterIds = capturedRosterIds)
+            evidence(key, gameDay, campaign.scenarioId, effectiveProfile, sessionEpoch = sessionEpoch, activeHeroIds = activeIds).family
         } else null
         return DayTickWorldState(
             relationships = existing, futureRelationships = futureRelationships, previousBondEpisodes = existingBondRows, outgoingBaselines = existingBaselines,

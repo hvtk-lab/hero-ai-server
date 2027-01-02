@@ -30,6 +30,7 @@ class HeroIdentityResolver private constructor(
     private val runtimeToHistorical: Map<String, String>,
     val receivedCount: Int,
     val quarantined: List<QuarantinedIdentityAlias>,
+    val activeRosterKnown: Boolean,
 ) {
     private val quarantinedIds: Set<String> = buildSet {
         for (q in quarantined) {
@@ -61,21 +62,30 @@ class HeroIdentityResolver private constructor(
     fun isQuarantined(id: String): Boolean = id in quarantinedIds
 
     companion object {
-        val EMPTY = HeroIdentityResolver(emptyMap(), emptyMap(), 0, emptyList())
+        val EMPTY = HeroIdentityResolver(emptyMap(), emptyMap(), 0, emptyList(), activeRosterKnown = true)
 
         fun fromEntities(
             aliases: List<HeroIdentityAliasEntity>,
-            activeHeroIds: Set<String> = emptySet(),
+            activeHeroIds: Set<String>?,
         ): HeroIdentityResolver {
-            if (aliases.isEmpty()) return EMPTY
+            if (aliases.isEmpty()) {
+                return if (activeHeroIds != null) EMPTY else HeroIdentityResolver(
+                    emptyMap(), emptyMap(), 0, emptyList(), activeRosterKnown = false,
+                )
+            }
             return fromPairs(aliases.map { it.historicalId to it.runtimeId }, activeHeroIds)
         }
 
         fun fromPairs(
             rawPairs: Collection<Pair<String, String>>,
-            activeHeroIds: Set<String> = emptySet(),
+            activeHeroIds: Set<String>? = emptySet(),
         ): HeroIdentityResolver {
-            if (rawPairs.isEmpty()) return EMPTY
+            val rosterKnown = activeHeroIds != null
+            if (rawPairs.isEmpty()) {
+                return if (rosterKnown) EMPTY else HeroIdentityResolver(
+                    emptyMap(), emptyMap(), 0, emptyList(), activeRosterKnown = false,
+                )
+            }
 
             // Deduplicate and sort deterministically so outcomes never depend on map/DB order.
             val unique = rawPairs
@@ -83,7 +93,11 @@ class HeroIdentityResolver private constructor(
                 .filter { it.first.isNotEmpty() && it.second.isNotEmpty() }
                 .distinct()
                 .sortedWith(compareBy({ it.first }, { it.second }))
-            if (unique.isEmpty()) return EMPTY
+            if (unique.isEmpty()) {
+                return if (rosterKnown) EMPTY else HeroIdentityResolver(
+                    emptyMap(), emptyMap(), 0, emptyList(), activeRosterKnown = false,
+                )
+            }
 
             val byHistorical = linkedMapOf<String, MutableList<String>>()
             val byRuntime = linkedMapOf<String, MutableList<String>>()
@@ -104,7 +118,7 @@ class HeroIdentityResolver private constructor(
                     (byHistorical[h]?.size ?: 0) > 1 -> IdentityQuarantineReason.DUPLICATE_HISTORICAL
                     (byRuntime[r]?.size ?: 0) > 1 -> IdentityQuarantineReason.DUPLICATE_RUNTIME
                     h in allRuntimes || r in allHistoricals -> IdentityQuarantineReason.CHAIN_OR_CYCLE
-                    activeHeroIds.isNotEmpty() && h in activeHeroIds && r in activeHeroIds ->
+                    activeHeroIds != null && activeHeroIds.isNotEmpty() && h in activeHeroIds && r in activeHeroIds ->
                         IdentityQuarantineReason.BOTH_ENDPOINTS_ACTIVE
                     else -> null
                 }
@@ -121,6 +135,7 @@ class HeroIdentityResolver private constructor(
                 runtimeToHistorical = validR2H,
                 receivedCount = unique.size,
                 quarantined = quarantined,
+                activeRosterKnown = rosterKnown,
             )
         }
     }

@@ -93,6 +93,14 @@ class PreparedFamilyEvidence private constructor(
         action: ProposalKind,
         directBloodRelative: Boolean = false,
     ): ProposalFamilyCheck {
+        if (identities.isQuarantined(heroAId.value) || identities.isQuarantined(heroBId.value)) {
+            return ProposalFamilyCheck(
+                decision = ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE,
+                action = action,
+                reason = "quarantined_identity",
+                verification = verification,
+            )
+        }
         val canonicalA = identities.canonicalId(heroAId.value)
         val canonicalB = identities.canonicalId(heroBId.value)
         if (canonicalA == canonicalB) {
