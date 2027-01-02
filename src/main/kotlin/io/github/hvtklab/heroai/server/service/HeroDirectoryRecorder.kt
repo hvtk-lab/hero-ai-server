@@ -154,16 +154,14 @@ internal object HeroDirectoryRecorder {
             dao.insertAll(toInsert)
         }
 
-        val suppressedIds = desired.entries.asSequence()
-            .filter { it.value.preBirthDeath }
-            .mapTo(hashSetOf()) { it.key }
-
+        // Legacy ticks can report an active hero as dead. Use the same precedence
+        // for downstream bond/score reconciliation as for the directory above.
         val effectiveDeceased = event.deceasedHeroIds?.let { raw ->
-            if (suppressedIds.isEmpty()) {
-                raw
-            } else {
-                raw.filterNotTo(linkedSetOf()) { it.value.trim() in suppressedIds }
+            fun excluded(id: HeroId): Boolean {
+                val entry = desired[id.value.trim()] ?: return false
+                return entry.status == LookupPartnerStatus.ACTIVE || entry.preBirthDeath
             }
+            if (raw.none(::excluded)) raw else raw.filterNotTo(linkedSetOf(), ::excluded)
         }
 
         return HeroDirectoryRecordResult(

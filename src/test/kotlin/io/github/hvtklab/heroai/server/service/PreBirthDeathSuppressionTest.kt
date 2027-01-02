@@ -231,6 +231,44 @@ class PreBirthDeathSuppressionTest {
     }
 
     @Test
+    fun legacyOverlapKeepsActiveBondAndEndsOnlyTheDeceasedPartnersBond() = runBlocking {
+        openEnv("legacy-death-overlap").use { env ->
+            val player = HeroId("WJ10001")
+            val active = HeroId("WJ1005215")
+            val deceased = HeroId("WJ10136")
+            val date = GameDate(205, 6, 14)
+            val key = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(player, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = date, playerHero = HeroRef(player, "Cao Cao"), sessionEpoch = 1L,
+                ),
+            ).campaignKey
+            for (partner in listOf(active, deceased)) {
+                env.db.socialBondDao().insert(
+                    SocialBondEntity(
+                        campaignKey = key.value, heroAId = player.value, heroBId = partner.value,
+                        bondType = BondType.SWORN_BOND, startedDay = date.gameDay,
+                    ),
+                )
+            }
+            val tick = DayTickEvent(
+                date = date,
+                heroes = listOf(HeroSnapshot(player, "Cao Cao"), HeroSnapshot(active, "Cao Kai")),
+                deceasedHeroIds = setOf(active, deceased),
+            )
+            env.processor.process(
+                BridgeSendEventsRequest(campaignKey = key, sessionEpoch = 1L, batchSequence = 1L, events = listOf(tick)),
+            )
+            val directory = env.db.heroDirectoryDao().findLatestAt(key.value, date.gameDay).associateBy { it.heroId }
+            val episodes = env.db.socialBondDao().findAllByCampaign(key.value)
+            assertEquals(LookupPartnerStatus.ACTIVE, directory.getValue(active.value).status)
+            assertEquals(SocialBondStatus.ACTIVE, episodes.single { it.heroBId == active.value }.status)
+            assertEquals(SocialBondEndReason.PARTNER_DIED, episodes.single { it.heroBId == deceased.value }.endReason)
+        }
+    }
+
+    @Test
     fun l05_l06_l11_persistsPastBirthYearSuppressesFalsePartnerDiedAndClearsOnlyOnGenuineActive() = runBlocking {
         openEnv("f2a-l05-l06-l11").use { env ->
             val caoCao = HeroId("WJ10001")
@@ -341,7 +379,7 @@ class PreBirthDeathSuppressionTest {
                         DayTickEvent(
                             date = d207,
                             heroes = listOf(HeroSnapshot(caoCao, "Cao Cao"), HeroSnapshot(caoKai, "Cao Kai")),
-                            deceasedHeroIds = setOf(trueDead),
+                            deceasedHeroIds = setOf(caoKai, trueDead), // stale death on the first active tick
                             preBirthDeathHeroIds = emptySet(),
                         ),
                     ),
@@ -350,6 +388,8 @@ class PreBirthDeathSuppressionTest {
             val dir207 = env.db.heroDirectoryDao().findLatestAt(k.value, d207.gameDay).single { it.heroId == caoKai.value }
             assertEquals(LookupPartnerStatus.ACTIVE, dir207.status)
             assertFalse(dir207.preBirthDeath)
+            val bond207 = env.db.socialBondDao().findAllByCampaign(k.value).single { it.heroBId == caoKai.value }
+            assertEquals(SocialBondStatus.ACTIVE, bond207.status)
 
             // Year 208 — real death after active -> now DECEASED (†) and PARTNER_DIED runs once.
             env.processor.process(

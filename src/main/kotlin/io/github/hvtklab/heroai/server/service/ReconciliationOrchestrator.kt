@@ -83,7 +83,10 @@ internal class ReconciliationOrchestrator(
         val effectiveDeceasedHeroIds = if (directoryRecord != null) {
             directoryRecord.effectiveDeceasedHeroIds
         } else {
-            rawEvent.deceasedHeroIds
+            rawEvent.deceasedHeroIds?.let { raw ->
+                val active = rawEvent.heroes.mapTo(hashSetOf()) { it.heroId.value.trim() }
+                raw.filterNotTo(linkedSetOf()) { it.value.trim() in active }
+            }
         }
         val effectiveEvent = if (effectiveDeceasedHeroIds === rawEvent.deceasedHeroIds) {
             rawEvent
