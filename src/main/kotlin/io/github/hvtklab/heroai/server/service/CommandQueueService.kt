@@ -55,7 +55,11 @@ class CommandQueueService(
      */
     suspend fun poll(campaignKey: CampaignKey, sessionEpoch: Long? = null): ServerCommandBatchResponse =
         transactionRunner.inTransaction {
-        sessionEpoch?.let { bridgeSessionDao.requireSession(it, campaignKey.value, log) }
+        if (sessionEpoch != null) {
+            bridgeSessionDao.requireSession(sessionEpoch, campaignKey.value, log)
+        } else {
+            bridgeSessionDao.requireNoActiveSession(campaignKey.value, "command_poll_conflict", log)
+        }
         val commands = pendingCommandDao.findUnacked(campaignKey.value).map { row ->
             decodeStoredCommand(row.payloadJson)
         }
@@ -80,20 +84,23 @@ class CommandQueueService(
                 ))
             }
         }) {
-            request.sessionEpoch?.let {
-                bridgeSessionDao.requireSession(it, request.campaignKey.value, log)
+            val epoch = request.sessionEpoch
+            if (epoch != null) {
+                bridgeSessionDao.requireSession(epoch, request.campaignKey.value, log)
                 if (request.appliedGameDay == null) {
                     log.warn(
                         DiagLog.line(
                             "command_ack_rejected",
                             "reason" to "missing_applied_game_day",
                             "campaignKey" to request.campaignKey.value,
-                            "sessionEpoch" to it,
+                            "sessionEpoch" to epoch,
                             "commandCount" to request.commandIds.size,
                         ),
                     )
                     throw BridgeSessionConflict("missing_applied_game_day")
                 }
+            } else {
+                bridgeSessionDao.requireNoActiveSession(request.campaignKey.value, "command_ack_conflict", log)
             }
             val repairById = request.repairResults.orEmpty().groupBy { it.commandId.value }
             if (log.isDebugEnabled) {

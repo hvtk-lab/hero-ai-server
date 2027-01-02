@@ -758,4 +758,177 @@ class ServerRoutesTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun r1_5_legacyPollAndAckBlockedWhenEpochActiveAndAllowedBeforeEpoch() = testApplication {
+        val tempDir = Files.createTempDirectory("hero-ai-r1-5-test").toFile()
+        val db = openHeroAiDatabase(File(tempDir, "memory.db").absolutePath)
+        try {
+            val tx = RoomTransactionRunner(db)
+            val proofs = io.github.hvtklab.heroai.server.service.ScenarioProofStore()
+            val sessionService = SessionService(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                pendingChoiceDao = db.pendingChoiceDao(),
+                bridgeSessionDao = db.bridgeSessionDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
+                nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+                onCampaignReset = { proofs.clear() },
+            )
+            val gameEventProcessor = GameEventProcessor(
+                campaignDao = db.campaignDao(),
+                memoryDao = db.memoryDao(),
+                relationshipDao = db.relationshipDao(),
+                pendingCommandDao = db.pendingCommandDao(),
+                battleBondProcessor = BattleBondProcessor(random = Random(1)),
+                dailySocialProcessor = DailySocialProcessor(random = Random(1)),
+                monthlyDecayProcessor = MonthlyDecayProcessor(),
+                transactionRunner = tx,
+                pendingChoiceDao = db.pendingChoiceDao(),
+                bridgeSessionDao = db.bridgeSessionDao(),
+                playerCrushDao = db.playerCrushDao(),
+                bondEvidenceDao = db.bondEvidenceDao(),
+                socialBondDao = db.socialBondDao(),
+                nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
+                familyEvidenceDao = db.familyEvidenceDao(),
+                organizationEvidenceDao = db.organizationEvidenceDao(),
+                heroDirectoryDao = db.heroDirectoryDao(),
+                scenarioProofs = proofs,
+            )
+            val commandQueueService = CommandQueueService(
+                pendingCommandDao = db.pendingCommandDao(),
+                transactionRunner = tx,
+                bridgeSessionDao = db.bridgeSessionDao(),
+                campaignDao = db.campaignDao(),
+                socialBonds = db.socialBondDao(),
+                relationships = db.relationshipDao(),
+            )
+            application {
+                heroAiModule(sessionService, gameEventProcessor, commandQueueService)
+            }
+
+            val heroA = HeroId("a")
+            val heroB = HeroId("b")
+            val day15 = GameDate(190, 3, 15)
+            val ref = CampaignRef(heroA, ScenarioId("test"), "Player A", 155)
+
+            // 1. Before any epoch exists, legacy poll and ack work.
+            val legacySync = client.post("/api/v1/session/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(
+                    BridgeSyncSessionRequest(
+                        schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION,
+                        campaign = ref,
+                        currentDate = day15,
+                        playerHero = HeroRef(heroA, "Player A"),
+                        sessionEpoch = null,
+                    ),
+                ))
+            }
+            assertEquals(HttpStatusCode.OK, legacySync.status)
+            val key = ContractJson.decodeFromString<ServerSyncSessionResponse>(legacySync.bodyAsText()).campaignKey
+            val legacyCmd = io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand(
+                commandId = io.github.hvtklab.heroai.contract.common.id.CommandId("cmd-legacy"),
+                pair = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(heroA, heroB),
+                delta = io.github.hvtklab.heroai.contract.social.model.RelationMetrics(favor = 5),
+            )
+            commandQueueService.enqueue(key, day15.gameDay, listOf(legacyCmd))
+            val legacyPoll = client.get("/api/v1/commands?campaignKey=${key.value}")
+            assertEquals(HttpStatusCode.OK, legacyPoll.status)
+            assertEquals(1, ContractJson.decodeFromString<ServerCommandBatchResponse>(legacyPoll.bodyAsText()).commands.size)
+            val legacyAck = client.post("/api/v1/commands/ack") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(
+                    BridgeAckCommandsRequest(campaignKey = key, commandIds = listOf(legacyCmd.commandId)),
+                ))
+            }
+            assertEquals(HttpStatusCode.OK, legacyAck.status)
+
+            // 2. Establish epoch 1 and queue a RevokeRelationCommand repair.
+            val epoch1 = client.post("/api/v1/session/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(
+                    BridgeSyncSessionRequest(
+                        schemaVersion = io.github.hvtklab.heroai.contract.session.ContractProtocol.VERSION,
+                        campaign = ref,
+                        currentDate = day15,
+                        playerHero = HeroRef(heroA, "Player A"),
+                        sessionEpoch = 1L,
+                    ),
+                ))
+            }
+            assertEquals(HttpStatusCode.OK, epoch1.status)
+            val pair = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(heroA, heroB)
+            val repairCmd = io.github.hvtklab.heroai.contract.command.RevokeRelationCommand(
+                commandId = io.github.hvtklab.heroai.contract.common.id.CommandId("rev-1"),
+                pair = pair,
+                relation = BondType.SWORN_BOND,
+            )
+            commandQueueService.enqueue(key, day15.gameDay, listOf(repairCmd))
+
+            // 3. Legacy poll without sessionEpoch -> 409 session_required with currentEpoch 1.
+            val blockedPoll = client.get("/api/v1/commands?campaignKey=${key.value}")
+            assertEquals(HttpStatusCode.Conflict, blockedPoll.status)
+            assertTrue(blockedPoll.bodyAsText().contains("\"session_required\""), blockedPoll.bodyAsText())
+            assertTrue(blockedPoll.bodyAsText().contains("\"currentEpoch\":1"), blockedPoll.bodyAsText())
+
+            // 4. Legacy ACK without sessionEpoch -> 409 session_required, command stays unacked.
+            val blockedAck = client.post("/api/v1/commands/ack") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(
+                    BridgeAckCommandsRequest(
+                        campaignKey = key,
+                        commandIds = listOf(repairCmd.commandId),
+                        appliedGameDay = day15.gameDay,
+                        repairResults = listOf(
+                            io.github.hvtklab.heroai.contract.command.BondRepairResult(
+                                commandId = repairCmd.commandId,
+                                pair = pair,
+                                status = io.github.hvtklab.heroai.contract.command.BondRepairStatus.APPLIED,
+                            ),
+                        ),
+                    ),
+                ))
+            }
+            assertEquals(HttpStatusCode.Conflict, blockedAck.status)
+            assertTrue(blockedAck.bodyAsText().contains("\"session_required\""), blockedAck.bodyAsText())
+            assertTrue(blockedAck.bodyAsText().contains("\"currentEpoch\":1"), blockedAck.bodyAsText())
+            assertEquals(listOf("rev-1"), db.pendingCommandDao().findUnacked(key.value).map { it.commandId })
+
+            // 5. Authenticated poll & ACK with sessionEpoch 1 succeed.
+            val okPoll = client.get("/api/v1/commands?campaignKey=${key.value}&sessionEpoch=1")
+            assertEquals(HttpStatusCode.OK, okPoll.status)
+            assertEquals(1, ContractJson.decodeFromString<ServerCommandBatchResponse>(okPoll.bodyAsText()).commands.size)
+            val okAck = client.post("/api/v1/commands/ack") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(
+                    BridgeAckCommandsRequest(
+                        campaignKey = key,
+                        sessionEpoch = 1L,
+                        commandIds = listOf(repairCmd.commandId),
+                        appliedGameDay = day15.gameDay,
+                        repairResults = listOf(
+                            io.github.hvtklab.heroai.contract.command.BondRepairResult(
+                                commandId = repairCmd.commandId,
+                                pair = pair,
+                                status = io.github.hvtklab.heroai.contract.command.BondRepairStatus.APPLIED,
+                            ),
+                        ),
+                    ),
+                ))
+            }
+            assertEquals(HttpStatusCode.OK, okAck.status)
+            assertTrue(db.pendingCommandDao().findUnacked(key.value).isEmpty())
+        } finally {
+            db.close()
+            tempDir.deleteRecursively()
+        }
+    }
 }
