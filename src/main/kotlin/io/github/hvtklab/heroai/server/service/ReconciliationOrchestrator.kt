@@ -10,7 +10,6 @@ import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfileSnapshot
 import io.github.hvtklab.heroai.server.domain.social.SocialDayTickCoordinator
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
-import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaVerificationFailure
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
 import io.github.hvtklab.heroai.server.domain.social.model.MajorEventMemory
 import io.github.hvtklab.heroai.server.domain.social.model.PendingChoiceContext
@@ -28,7 +27,6 @@ import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
 import io.github.hvtklab.heroai.server.infra.database.dao.RelationshipDao
 import io.github.hvtklab.heroai.server.infra.database.dao.SocialBondDao
 import io.github.hvtklab.heroai.server.infra.database.entity.CampaignEntity
-import io.github.hvtklab.heroai.server.logging.DiagLog
 import org.slf4j.Logger
 
 /** Sequences the native reconciliation stages inside the event processor's writer transaction. */
@@ -49,6 +47,8 @@ internal class ReconciliationOrchestrator(
     private val enqueueRepairs: suspend (String, Int, List<ServerCommand>, Map<HeroPair, KinshipRepair>) -> Int,
     private val nanoTime: () -> Long,
     private val log: Logger,
+    private val stageClock: () -> Long = System::nanoTime,
+    private val formatPlannedRepair: (Int, PlannedKinshipRepair) -> String = ReconciliationDiagnostics::defaultFormatPlannedRepair,
 ) {
     data class Result(
         val state: DayTickWorldState,
@@ -66,65 +66,50 @@ internal class ReconciliationOrchestrator(
         sessionEpoch: Long?,
         audits: MutableList<String>,
     ): Result {
-        val stageTimes = if (log.isDebugEnabled) linkedMapOf<String, Long>() else null
-        var stageStart = if (stageTimes != null) System.nanoTime() else 0L
-        fun markStage(stage: String) {
-            if (stageTimes != null) {
-                val now = System.nanoTime()
-                stageTimes[stage] = (now - stageStart) / 1_000_000
-                stageStart = now
-            }
-        }
         val key = campaign.campaignKey
         val gameDay = rawEvent.date.gameDay
+        val diagnostics = ReconciliationDiagnostics(
+            campaignKey = key,
+            gameDay = gameDay,
+            log = log,
+            appendAudit = audits::add,
+            stageClock = stageClock,
+            formatPlannedRepair = formatPlannedRepair,
+        )
         familyEvidenceDao?.recordFamilyEvidence(key, rawEvent)
         organizationEvidenceDao?.recordOrganizationEvidence(key, playerHeroId.value, rawEvent)
         bondEvidenceDao?.recordBondEvidence(key, rawEvent)
         heroDirectoryDao?.let { HeroDirectoryRecorder.record(it, key, rawEvent) }
 
-        markStage("recordObservations")
+        diagnostics.markStage("recordObservations")
         val state = loader.dayTick(campaign, playerHeroId, tick, gameDay, effectiveProfile, sessionEpoch)
         val afterLoadNs = nanoTime()
         val loadedRelationshipCount = state.relationships.size
-        markStage("loadWorld")
-        val verificationFailure = state.family?.verification?.failure
-        if (effectiveProfile != null && verificationFailure != null &&
-            verificationFailure != VanillaVerificationFailure.UNSUPPORTED_SCENARIO &&
-            verificationFailure != VanillaVerificationFailure.NO_CURATED_PACKS
-        ) {
-            log.warn(DiagLog.line(
-                "scenario_proof_rejected",
-                "campaignKey" to key, "gameDay" to gameDay, "reason" to verificationFailure.name,
-            ))
+        diagnostics.markStage("loadWorld")
+        if (effectiveProfile != null) {
+            diagnostics.onScenarioProofRejected(state.family?.verification?.failure)
         }
         if (state.includesNpcPairs || tick.hasRoster) {
             NativeSocialDiagnostics.compare(rawEvent, playerHeroId, state.relationships, state.includesNpcPairs, log)
         }
-        markStage("nativeDiagnostics")
+        diagnostics.markStage("nativeDiagnostics")
 
-        val stages = TickStages(key, gameDay, playerHeroId, tick, rawEvent, state, audits)
+        val stages = TickStages(key, gameDay, playerHeroId, tick, rawEvent, state, diagnostics)
         stages.reconcileBonds()
-        markStage("reconcileBonds")
+        diagnostics.markStage("reconcileBonds")
         stages.reconcileNativeOutgoing()
-        markStage("reconcileNativeOutgoing")
+        diagnostics.markStage("reconcileNativeOutgoing")
         stages.reconcileCrush()
-        markStage("reconcileCrush")
+        diagnostics.markStage("reconcileCrush")
         stages.seedHistory()
-        markStage("seedHistory")
+        diagnostics.markStage("seedHistory")
         val queuedCommands = stages.repairKinship()
-        markStage("repairKinship")
+        diagnostics.markStage("repairKinship")
         stages.applyFriendshipCap()
-        markStage("applyFriendshipCap")
+        diagnostics.markStage("applyFriendshipCap")
         stages.withdrawChoices()
-        markStage("withdrawChoices")
-        if (stageTimes != null) {
-            log.debug(DiagLog.line(
-                "reconciliation_stages",
-                "campaignKey" to key, "gameDay" to gameDay,
-                "stageMs" to stageTimes.entries.joinToString(",") { "${it.key}:${it.value}" },
-                "pairVerdicts" to (state.family?.resolvedPairCount ?: 0),
-            ))
-        }
+        diagnostics.markStage("withdrawChoices")
+        diagnostics.onStagesComplete(state.family?.resolvedPairCount ?: 0)
         return Result(state, queuedCommands, afterLoadNs, loadedRelationshipCount)
     }
 
@@ -135,7 +120,7 @@ internal class ReconciliationOrchestrator(
         val tick: SocialDayTickCoordinator.Tick,
         val rawEvent: DayTickEvent,
         val state: DayTickWorldState,
-        val audits: MutableList<String>,
+        val diagnostics: ReconciliationDiagnostics,
     ) {
         private val familyEvidence = state.family
         private var endedSwornPairs: Set<HeroPair> = emptySet()
@@ -167,7 +152,7 @@ internal class ReconciliationOrchestrator(
                     protectedKinshipPairs = protectedKinshipPairs,
                 ).also { diff ->
                     socialBondDao.applyReconciliation(diff)
-                    audits.addAll(diff.conflictLogs)
+                    diagnostics.onBondConflicts(diff.conflicts)
                     for (memory in diff.memories) recordNativeMemory(key, playerHeroId, gameDay, memory)
                 }
             } else {
@@ -234,7 +219,7 @@ internal class ReconciliationOrchestrator(
                     nativeOutgoingBaselineDao.invalidate(key, baseline.ownerId, baseline.partnerId)
                 }
                 for (memory in outgoingDiff.memories) recordNativeMemory(key, playerHeroId, gameDay, memory)
-                outgoingDiff.summaryLine(gameDay)?.let { audits.add(it) }
+                diagnostics.onOutgoing(outgoingDiff)
                 if (outgoingDiff.updatedRelationships.isEmpty()) {
                     state.relationships
                 } else {
@@ -275,14 +260,7 @@ internal class ReconciliationOrchestrator(
                     for (crushId in sortedBlocked) {
                         playerCrushDao.delete(key, crushId.value)
                     }
-                    audits.add(
-                        DiagLog.line(
-                            "player_crush_reconcile",
-                            "gameDay" to gameDay,
-                            "clearedCount" to sortedBlocked.size,
-                            "clearedHeroIds" to sortedBlocked.joinToString(",") { it.value },
-                        ),
-                    )
+                    diagnostics.onCrushCleared(sortedBlocked)
                 }
                 allowed
             } else {
@@ -333,11 +311,7 @@ internal class ReconciliationOrchestrator(
                     if (repair.finishFromSnapshot(gameDay, episodesByPair[pair].orEmpty(), current, socialBondDao, relationshipDao)) {
                         finishedPairs += pair
                         finishedEpisodes += repair.episodeIds
-                        audits += DiagLog.line(
-                            "kinship_repair_committed", "gameDay" to gameDay,
-                            "pair" to "${pair.heroA.value}:${pair.heroB.value}",
-                            "bond" to repair.bond.name, "reason" to "confirmed_kinship",
-                        )
+                        diagnostics.onKinshipCommitted(pair, repair.bond)
                     }
                 }
                 if (finishedEpisodes.isNotEmpty()) {
@@ -355,13 +329,9 @@ internal class ReconciliationOrchestrator(
                 val queued = enqueueRepairs(key, gameDay, authorized, kinshipDiff.repairs)
                 state.pendingRepairs.addAll(authorized.map { it.pair })
                 state.pendingBondPairs.addAll(state.pendingRepairs)
-                if (log.isDebugEnabled) kinshipDiff.auditLines.forEach { log.debug(it) }
+                diagnostics.onKinshipPlan(kinshipDiff.plannedRepairs)
                 for (command in authorized) {
-                    audits += DiagLog.line(
-                        "kinship_repair_queued", "gameDay" to gameDay, "commandId" to command.commandId.value,
-                        "pair" to "${command.pair.heroA.value}:${command.pair.heroB.value}",
-                        "bond" to command.relation.name, "reason" to "confirmed_kinship",
-                    )
+                    diagnostics.onKinshipQueued(command)
                 }
                 state.relationships = state.relationships + local.associateBy { it.pair }
                 queued
@@ -397,19 +367,7 @@ internal class ReconciliationOrchestrator(
                     if (!check.isAllowed) {
                         pendingChoiceDao.markResolved(key, choice.commandId.value, gameDay)
                         pendingCommandDao.markAcked(key, listOf(choice.commandId.value), gameDay)
-                        audits.add(
-                            DiagLog.line(
-                                "proposal_withdrawn",
-                                "route" to "day_tick",
-                                "commandId" to choice.commandId.value,
-                                "pair" to listOf(a.value, b.value).sorted().joinToString(":"),
-                                "kind" to action.name,
-                                "decision" to check.decision.name,
-                                "reason" to check.reason,
-                                "sources" to check.sources.joinToString(",") { it.name },
-                                "gameDay" to gameDay,
-                            ),
-                        )
+                        diagnostics.onProposalWithdrawn(choice.commandId, a, b, action, check)
                     } else {
                         remaining += choice
                     }

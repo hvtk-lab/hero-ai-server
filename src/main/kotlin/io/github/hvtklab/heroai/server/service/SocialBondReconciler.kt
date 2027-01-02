@@ -23,7 +23,6 @@ import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 import io.github.hvtklab.heroai.server.domain.social.model.priorityRank
 import io.github.hvtklab.heroai.server.infra.database.entity.BondEvidenceEdgeEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
-import io.github.hvtklab.heroai.server.logging.DiagLog
 
 internal data class SocialBondEnding(
     val id: Long,
@@ -36,12 +35,18 @@ internal data class SocialBondConfirmation(
     val confirmedDay: Int,
 )
 
+internal data class BondClaimConflict(
+    val pair: HeroPair,
+    val claims: Set<BondType>,
+    val winner: BondType?,
+)
+
 internal data class SocialBondSyncDiff(
     val inserts: List<SocialBondEntity> = emptyList(),
     val endings: List<SocialBondEnding> = emptyList(),
     val confirmations: List<SocialBondConfirmation> = emptyList(),
     val memories: List<MajorEventMemory> = emptyList(),
-    val conflictLogs: List<String> = emptyList(),
+    val conflicts: List<BondClaimConflict> = emptyList(),
     val blocked: Boolean = false,
 ) {
     val isEmpty: Boolean
@@ -192,7 +197,7 @@ internal object SocialBondReconciler {
         val endings = mutableListOf<SocialBondEnding>()
         val confirmations = mutableListOf<SocialBondConfirmation>()
         val memories = mutableListOf<MajorEventMemory>()
-        val conflictLogs = mutableListOf<String>()
+        val conflicts = mutableListOf<BondClaimConflict>()
         val endedIds = hashSetOf<Long>()
 
         fun heroParam(id: HeroId): HeroParam = HeroParam(id, heroById[id]?.name ?: id.value)
@@ -263,13 +268,7 @@ internal object SocialBondReconciler {
             val eitherDeceased = isConfirmedDeceased(pair.heroA) || isConfirmedDeceased(pair.heroB)
 
             if (rawClaims.size > 1) {
-                conflictLogs += DiagLog.line(
-                    "bond_claim_conflict",
-                    "gameDay" to gameDay,
-                    "pair" to "${pair.heroA.value}:${pair.heroB.value}",
-                    "claims" to rawClaims.map { it.name }.sorted().joinToString(","),
-                    "winner" to winner?.name,
-                )
+                conflicts += BondClaimConflict(pair, rawClaims.toSet(), winner)
             }
 
             // Confirmed partner death closes active/unverified episodes once and records historical bond if absent.
@@ -380,7 +379,7 @@ internal object SocialBondReconciler {
             endings = endings,
             confirmations = confirmations,
             memories = memories,
-            conflictLogs = conflictLogs,
+            conflicts = conflicts,
         )
     }
 

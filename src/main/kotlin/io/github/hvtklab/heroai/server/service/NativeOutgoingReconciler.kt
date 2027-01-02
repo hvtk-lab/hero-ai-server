@@ -20,7 +20,6 @@ import io.github.hvtklab.heroai.server.domain.social.model.isPresent
 import io.github.hvtklab.heroai.server.domain.social.model.observeRomanceToward
 import io.github.hvtklab.heroai.server.domain.social.seeding.HistoricalRelationSeeder
 import io.github.hvtklab.heroai.server.infra.database.entity.NativeOutgoingBaselineEntity
-import io.github.hvtklab.heroai.server.logging.DiagLog
 
 internal data class NativeOutgoingSyncDiff(
     val updatedRelationships: List<Relationship> = emptyList(),
@@ -39,26 +38,6 @@ internal data class NativeOutgoingSyncDiff(
     val isEmpty: Boolean
         get() = updatedRelationships.isEmpty() && updatedBaselines.isEmpty() &&
             invalidatedBaselines.isEmpty() && memories.isEmpty()
-
-    fun summaryLine(gameDay: Int): String? {
-        if (legacyNegativeSweeps == 0 && legacyPositiveFloors == 0 && revokedGhostBonds == 0 &&
-            liveDrops == 0 && liveRises == 0 && normalizedUnmarriedLovers == 0 && restoredHostileStances == 0
-        ) {
-            return null
-        }
-        return DiagLog.line(
-            "native_outgoing_reconcile",
-            "gameDay" to gameDay,
-            "legacyNegativeSweeps" to legacyNegativeSweeps,
-            "legacyPositiveFloors" to legacyPositiveFloors,
-            "revokedGhostBonds" to revokedGhostBonds,
-            "restoredHostileStances" to restoredHostileStances,
-            "liveDrops" to liveDrops,
-            "liveRises" to liveRises,
-            "keptNativeBonds" to keptNativeBonds,
-            "normalizedUnmarriedLovers" to normalizedUnmarriedLovers,
-        )
-    }
 }
 
 /**

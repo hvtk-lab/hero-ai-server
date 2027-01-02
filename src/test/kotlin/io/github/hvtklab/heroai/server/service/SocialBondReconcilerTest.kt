@@ -208,7 +208,11 @@ class SocialBondReconcilerTest {
             assertEquals(pair.heroB.value, created.heroBId)
             assertEquals(BondType.SPOUSE, created.bondType)
             assertEquals(SocialBondStatus.ACTIVE, created.status)
-            assertTrue(diff.conflictLogs.isNotEmpty(), "Competing bond claims must log conflict (B04/B05)")
+            assertEquals(
+                listOf(BondClaimConflict(pair, setOf(BondType.SWORN_BOND, BondType.BELOVED, BondType.LOVER, BondType.SPOUSE), BondType.SPOUSE)),
+                diff.conflicts,
+                "Competing bond claims must record typed conflict (B04/B05)",
+            )
             assertTrue(diff.memories.none { it.content.templateKey.startsWith("journal.bond_ended") })
         }
 
@@ -221,7 +225,10 @@ class SocialBondReconcilerTest {
             existingEpisodes = emptyList(),
         )
         assertEquals(BondType.BELOVED, diffBeloved.inserts.single().bondType)
-        assertTrue(diffBeloved.conflictLogs.isNotEmpty())
+        assertEquals(
+            listOf(BondClaimConflict(pair, setOf(BondType.SWORN_BOND, BondType.BELOVED), BondType.BELOVED)),
+            diffBeloved.conflicts,
+        )
     }
 
     @Test

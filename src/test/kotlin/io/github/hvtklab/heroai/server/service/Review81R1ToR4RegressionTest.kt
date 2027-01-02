@@ -356,7 +356,10 @@ class Review81R1ToR4RegressionTest {
                 db.socialBondDao().findAllByCampaign("c1"),
             )
             assertTrue(disagreeDiff.isEmpty)
-            assertTrue(disagreeDiff.conflictLogs.isNotEmpty())
+            assertEquals(
+                listOf(BondClaimConflict(HeroPair.of(npcA, npcB), setOf(BondType.BELOVED, BondType.LOVER), BondType.BELOVED)),
+                disagreeDiff.conflicts,
+            )
 
             // R3.1: Both sides confirm LOVER -> closes BELOVED with SUPERSEDED (no DIVORCED) and opens ACTIVE LOVER.
             val swapDiff = SocialBondReconciler.reconcile(

@@ -114,6 +114,7 @@ class GameEventProcessor(
     private val log: Logger = DiagLog.bridge,
     private val curatedPacks: () -> List<CuratedGenealogyCatalogue> = { CuratedGenealogyRegistry.ALL_PACKS },
     internal val scenarioProofs: ScenarioProofStore = ScenarioProofStore(),
+    private val stageClock: () -> Long = System::nanoTime,
 ) {
     internal companion object {
         const val SLOW_THRESHOLD_MS = 500L
@@ -138,7 +139,7 @@ class GameEventProcessor(
     private val reconciliationOrchestrator = ReconciliationOrchestrator(
         worldContexts, relationshipDao, pendingCommandDao, pendingChoiceDao, playerCrushDao, bondEvidenceDao,
         socialBondDao, nativeOutgoingBaselineDao, familyEvidenceDao, organizationEvidenceDao, heroDirectoryDao,
-        nextCommandId, ::recordNativeMemory, ::enqueueCommands, nanoTime, log,
+        nextCommandId, ::recordNativeMemory, ::enqueueCommands, nanoTime, log, stageClock,
     )
 
     /**
