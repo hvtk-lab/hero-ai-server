@@ -25,4 +25,5 @@ data class HeroDirectoryEntity(
     val status: LookupPartnerStatus,
     @ColumnInfo(name = "observed_day") val observedDay: Int,
     @ColumnInfo(name = "is_reverted") val isReverted: Boolean = false,
+    @ColumnInfo(name = "pre_birth_death", defaultValue = "0") val preBirthDeath: Boolean = false,
 )

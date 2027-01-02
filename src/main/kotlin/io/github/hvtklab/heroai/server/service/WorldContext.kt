@@ -46,6 +46,8 @@ internal class SnapshotWorldContext(
     observations: List<BondEvidenceEdgeEntity>,
     val bondEvidenceAvailable: Boolean = true,
 ) : WorldContext {
+    val identities = evidence.identities
+
     private val relationshipsByPair = if (relationships.isEmpty()) {
         emptyMap()
     } else {
@@ -55,14 +57,37 @@ internal class SnapshotWorldContext(
     private val bondsByPair = if (socialBonds.isEmpty()) {
         emptyMap()
     } else {
-        socialBonds.filterNot { it.isReverted }.groupBy { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
+        socialBonds.asSequence()
+            .filterNot { it.isReverted }
+            .mapNotNull { ep ->
+                val a = identities.canonicalId(ep.heroAId)
+                val b = identities.canonicalId(ep.heroBId)
+                if (a == b) null else {
+                    val pair = HeroPair.of(HeroId(a), HeroId(b))
+                    val normalized = if (pair.heroA.value == ep.heroAId && pair.heroB.value == ep.heroBId) {
+                        ep
+                    } else {
+                        ep.copy(heroAId = pair.heroA.value, heroBId = pair.heroB.value)
+                    }
+                    pair to normalized
+                }
+            }
+            .groupBy({ it.first }, { it.second })
     }
     private val observedByPair by lazy(LazyThreadSafetyMode.NONE) {
         if (observations.isEmpty()) {
             emptyMap()
         } else {
-            observations.filter { it.ownerId != it.targetId }
-                .groupBy { HeroPair.of(HeroId(it.ownerId), HeroId(it.targetId)) }
+            observations.asSequence()
+                .mapNotNull { edge ->
+                    val owner = identities.canonicalId(edge.ownerId)
+                    val target = identities.canonicalId(edge.targetId)
+                    if (owner == target) null else {
+                        val normalized = if (owner == edge.ownerId && target == edge.targetId) edge else edge.copy(ownerId = owner, targetId = target)
+                        HeroPair.of(HeroId(owner), HeroId(target)) to normalized
+                    }
+                }
+                .groupBy({ it.first }, { it.second })
         }
     }
     private val memo = hashMapOf<Pair<HeroId, HeroId>, PairRelationship>()
@@ -71,26 +96,32 @@ internal class SnapshotWorldContext(
     val pairMisses: Int get() = memo.size
 
     fun storedPartners(selected: HeroId): Set<String> = buildSet {
+        val canonicalSelected = identities.canonicalId(selected)
         for ((pair, relationship) in relationshipsByPair) {
             // Neutral scores are available to any row selected by structural evidence.
-            if (relationship.canIdentifyPartner()) pair.otherParticipant(selected)?.let { add(it.value) }
+            if (relationship.canIdentifyPartner()) pair.otherParticipant(canonicalSelected)?.let { add(identities.canonicalId(it.value)) }
         }
         for ((pair, episodes) in bondsByPair) {
-            if (episodes.any { it.status == SocialBondStatus.ACTIVE }) pair.otherParticipant(selected)?.let { add(it.value) }
+            if (episodes.any { it.status == SocialBondStatus.ACTIVE }) pair.otherParticipant(canonicalSelected)?.let { add(it.value) }
         }
     }
 
     override fun relationship(selected: HeroId, partner: HeroId): PairRelationship {
-        val direction = selected to partner
+        val canonicalSelected = identities.canonicalId(selected)
+        val canonicalPartner = identities.canonicalId(partner)
+        val direction = canonicalSelected to canonicalPartner
         memo[direction]?.let {
             pairHits++
             return it
         }
-        return readPair(selected, partner).also { memo[direction] = it }
+        return readPair(canonicalSelected, canonicalPartner).also { memo[direction] = it }
     }
 
     fun hasKnownRelationship(selected: HeroId, partner: HeroId): Boolean {
-        val pair = HeroPair.of(selected, partner)
+        val canonicalSelected = identities.canonicalId(selected)
+        val canonicalPartner = identities.canonicalId(partner)
+        if (canonicalSelected == canonicalPartner) return false
+        val pair = HeroPair.of(canonicalSelected, canonicalPartner)
         return bondsByPair[pair].orEmpty().any { it.status == SocialBondStatus.ACTIVE } ||
             relationshipsByPair[pair]?.canIdentifyPartner() == true
     }
@@ -140,11 +171,11 @@ internal class SnapshotWorldContext(
             totalRelationPoints !in neutralScoreRange || totalRelationPointsBToA !in neutralScoreRange
 
     private val neutralScoreRange = (FriendshipStages.AT_ODDS_THRESHOLD + 1) until FriendshipStages.ACQUAINTANCE_THRESHOLD
+}
 
-    private fun displayBondRank(bond: BondType): Int = when (bond) {
-        BondType.SPOUSE -> 0
-        BondType.LOVER -> 1
-        BondType.BELOVED -> 2
-        BondType.SWORN_BOND -> 3
-    }
+internal fun displayBondRank(bond: BondType): Int = when (bond) {
+    BondType.SPOUSE -> 0
+    BondType.LOVER -> 1
+    BondType.BELOVED -> 2
+    BondType.SWORN_BOND -> 3
 }

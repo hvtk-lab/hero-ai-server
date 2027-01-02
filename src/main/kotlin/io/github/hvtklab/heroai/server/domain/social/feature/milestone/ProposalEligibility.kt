@@ -10,6 +10,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipKind
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyKinshipPath
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyPathStepRelation
 import io.github.hvtklab.heroai.server.domain.social.model.FamilyQuarantineReason
+import io.github.hvtklab.heroai.server.domain.social.model.HeroIdentityResolver
 import io.github.hvtklab.heroai.server.domain.social.model.ParentalRole
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
@@ -47,12 +48,24 @@ class PreparedFamilyEvidence private constructor(
     val cutoffDay: Int,
     val verification: VanillaVerificationResult?,
     internal val graph: FamilyKinshipResolver.PreparedFamilyGraph,
+    val identities: HeroIdentityResolver = HeroIdentityResolver.EMPTY,
+    private val rawEdgesForUnaliasedCheck: List<FamilyEvidenceEdgeEntity> = emptyList(),
+    private val rawCoverageForUnaliasedCheck: List<FamilyEvidenceCoverageEntity> = emptyList(),
 ) {
     /** Number of distinct unordered pairs evaluated against [graph] (exposed for regression checks). */
     var resolvedPairCount: Int = 0
         private set
 
     private val pairDecisionCache = hashMapOf<Pair<String, String>, PairVerdict>()
+
+    /**
+     * Lazy unaliased graph built only when aliases exist with unconfirmed coverage (`UNAVAILABLE`)
+     * and a write path needs to verify whether a prohibited kinship path holds independently of aliases (M2 F1 R2).
+     */
+    private val unaliasedGraph: FamilyKinshipResolver.PreparedFamilyGraph? by lazy(LazyThreadSafetyMode.NONE) {
+        if (rawEdgesForUnaliasedCheck.isEmpty()) null
+        else FamilyKinshipResolver.prepare(campaignKey, cutoffDay, rawEdgesForUnaliasedCheck, rawCoverageForUnaliasedCheck)
+    }
 
     private data class PairVerdict(
         val decision: ProposalFamilyDecision,
@@ -64,22 +77,39 @@ class PreparedFamilyEvidence private constructor(
 
     /** Resolves confirmed `#66` paths plus curated ancestry (when verified) using the prepared [graph]. */
     fun explain(heroAId: String, heroBId: String): FamilyKinshipExplanation =
-        graph.resolve(heroAId, heroBId)
+        graph.resolve(identities.canonicalId(heroAId), identities.canonicalId(heroBId))
 
     /** Confirmed paths that trigger proposal/reconciliation restrictions (agnatic-only for first cousins once removed). */
     fun prohibitedPaths(heroAId: String, heroBId: String): List<FamilyKinshipPath> =
-        graph.resolve(heroAId, heroBId).supportedPaths.filter(::isProhibitedPath)
+        explain(heroAId, heroBId).supportedPaths.filter(::isProhibitedPath)
+
+    /**
+     * Prohibited paths authorized for mutating writes / native repair commands (M2 F1 R2).
+     *
+     * Defers any path that depends on an unconfirmed/stale alias (including intermediate nodes)
+     * while preserving independent unaliased kinship paths.
+     */
+    fun prohibitedPathsForWrite(heroAId: String, heroBId: String): List<FamilyKinshipPath> {
+        if (identities.isQuarantined(heroAId) || identities.isQuarantined(heroBId)) return emptyList()
+        val aliased = prohibitedPaths(heroAId, heroBId)
+        if (aliased.isEmpty() || identities.isWriteConfirmed) return aliased
+        return unaliasedGraph?.resolve(heroAId, heroBId)?.supportedPaths?.filter(::isProhibitedPath).orEmpty()
+    }
 
     /** True if a confirmed prohibited kinship path connects the pair. */
     fun hasConfirmedKinship(heroAId: String, heroBId: String): Boolean =
         prohibitedPaths(heroAId, heroBId).isNotEmpty()
+
+    /** True if a confirmed prohibited kinship path authorized for write operations connects the pair. */
+    fun hasConfirmedWriteKinship(heroAId: String, heroBId: String): Boolean =
+        prohibitedPathsForWrite(heroAId, heroBId).isNotEmpty()
 
     internal fun hasConfirmedKinship(explanation: FamilyKinshipExplanation): Boolean =
         explanation.supportedPaths.any(::isProhibitedPath)
 
     /** Checks shared-child evidence across all family evidence edges (including deceased/off-roster/generated). */
     fun sharedChildStatus(heroAId: String, heroBId: String): FamilyKinshipResolver.PreparedFamilyGraph.SharedChildResult =
-        graph.sharedChildStatus(heroAId, heroBId)
+        graph.sharedChildStatus(identities.canonicalId(heroAId), identities.canonicalId(heroBId))
 
     /**
      * Checks whether [action] between [heroAId] and [heroBId] is allowed, blocked by a confirmed `#66` path
@@ -91,7 +121,17 @@ class PreparedFamilyEvidence private constructor(
         action: ProposalKind,
         directBloodRelative: Boolean = false,
     ): ProposalFamilyCheck {
-        if (heroAId == heroBId) {
+        if (identities.isQuarantined(heroAId.value) || identities.isQuarantined(heroBId.value)) {
+            return ProposalFamilyCheck(
+                decision = ProposalFamilyDecision.DEFERRED_RELEVANT_DISPUTE,
+                action = action,
+                reason = "quarantined_identity",
+                verification = verification,
+            )
+        }
+        val canonicalA = identities.canonicalId(heroAId.value)
+        val canonicalB = identities.canonicalId(heroBId.value)
+        if (canonicalA == canonicalB) {
             return ProposalFamilyCheck(
                 decision = ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP,
                 action = action,
@@ -100,7 +140,7 @@ class PreparedFamilyEvidence private constructor(
             )
         }
 
-        val canonical = canonicalPair(heroAId.value, heroBId.value)
+        val canonical = canonicalPair(canonicalA, canonicalB)
         val verdict = pairDecisionCache.getOrPut(canonical) {
             resolvedPairCount++
             evaluatePair(canonical.first, canonical.second)
@@ -495,6 +535,7 @@ class PreparedFamilyEvidence private constructor(
             organizationCoverage: List<OrganizationEvidenceCoverageEntity> = emptyList(),
             scenarioProfile: NativeScenarioProfileSnapshot? = null,
             sessionEpoch: Long? = null,
+            identities: HeroIdentityResolver = HeroIdentityResolver.EMPTY,
         ): PreparedFamilyEvidence {
             val nativeActive = edges.filter {
                 it.campaignKey == campaignKey &&
@@ -518,16 +559,41 @@ class PreparedFamilyEvidence private constructor(
             } else {
                 emptyList()
             }
-            val combined = if (curatedEdges.isEmpty()) nativeActive else nativeActive + curatedEdges
-            io.github.hvtklab.heroai.server.logging.GraphPreparationDiagnostics.record(campaignKey, sessionEpoch, cutoffDay) {
-                listOf(scenarioId, nativeActive, coverage, organizationEdges, organizationCoverage, scenarioProfile)
+            val combinedRaw = if (curatedEdges.isEmpty()) nativeActive else nativeActive + curatedEdges
+            val combined = if (identities.isEmpty) {
+                combinedRaw
+            } else {
+                val seen = hashSetOf<String>()
+                combinedRaw.mapNotNull { edge ->
+                    val owner = identities.canonicalId(edge.ownerId)
+                    val target = identities.canonicalId(edge.targetId)
+                    if (owner == target) return@mapNotNull null
+                    val key = "$owner|$target|${edge.source.name}|${edge.slot.name}|${edge.role.name}"
+                    if (!seen.add(key)) return@mapNotNull null
+                    if (owner == edge.ownerId && target == edge.targetId) edge else edge.copy(ownerId = owner, targetId = target)
+                }
             }
-            val graph = FamilyKinshipResolver.prepare(campaignKey, cutoffDay, combined, coverage)
+            val resolvedCoverage = if (identities.isEmpty) {
+                coverage
+            } else {
+                coverage.map { cov ->
+                    val owner = identities.canonicalId(cov.ownerId)
+                    if (owner == cov.ownerId) cov else cov.copy(ownerId = owner)
+                }
+            }
+            io.github.hvtklab.heroai.server.logging.GraphPreparationDiagnostics.record(campaignKey, sessionEpoch, cutoffDay) {
+                listOf(scenarioId, nativeActive, coverage, organizationEdges, organizationCoverage, scenarioProfile, identities.appliedCount)
+            }
+            val graph = FamilyKinshipResolver.prepare(campaignKey, cutoffDay, combined, resolvedCoverage)
+            val keepRawForWriteCheck = !identities.isEmpty && !identities.isWriteConfirmed
             return PreparedFamilyEvidence(
                 campaignKey = campaignKey,
                 cutoffDay = cutoffDay,
                 verification = verification,
                 graph = graph,
+                identities = identities,
+                rawEdgesForUnaliasedCheck = if (keepRawForWriteCheck) combinedRaw else emptyList(),
+                rawCoverageForUnaliasedCheck = if (keepRawForWriteCheck) coverage else emptyList(),
             )
         }
     }

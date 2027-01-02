@@ -52,6 +52,22 @@ internal data class HeroDirectoryEntry(
  * instead of scanning whole-campaign pairs.
  */
 internal object SocialLookupProjector {
+    /**
+     * Single Lookup visibility gate (M2 Hero Lifecycle D9–D15): only confirmed `ACTIVE` (ALIVE)
+     * and `DECEASED` heroes appear in Lookup rows, counts, filters, Details, and direct queries.
+     * `NOT_IN_PLAY` / absent (`UNKNOWN`) heroes stay in the internal graph for kinship/eligibility
+     * but are never exposed in Lookup.
+     */
+    internal fun isLookupVisibleStatus(status: LookupPartnerStatus?): Boolean =
+        status == LookupPartnerStatus.ACTIVE || status == LookupPartnerStatus.DECEASED
+
+    /**
+     * Only confirmed living (`ACTIVE`) heroes may be newly marked as a player Crush (M2 L-R1).
+     * `DECEASED`, `NOT_IN_PLAY`, and absent (`UNKNOWN`) heroes can never receive a new Crush mark.
+     */
+    internal fun isCrushMarkableStatus(status: LookupPartnerStatus?): Boolean =
+        status == LookupPartnerStatus.ACTIVE
+
     /** Projects directed `fromHeroId -> toHeroId` family facts using Lookup vocabulary (for Overview DTOs). */
     fun projectFamilyFacts(
         fromHeroId: String,
@@ -78,7 +94,10 @@ internal object SocialLookupProjector {
         viewerHeroId: String,
         world: SnapshotWorldContext,
     ): SocialLookupDto {
-        val selected = HeroId(selectedHeroId)
+        val identities = world.identities
+        val canonicalSelectedId = identities.canonicalId(selectedHeroId)
+        val canonicalViewerId = identities.canonicalId(viewerHeroId)
+        val selected = HeroId(canonicalSelectedId)
         val preparedFamily = world.evidence.family
         val familyCoverage = world.evidence.familyCoverage
         val organizations = world.evidence.organizations
@@ -98,25 +117,26 @@ internal object SocialLookupProjector {
         val playerHouseholdRetainers = linkedSetOf<String>()
         val playerHouseholdBorrowed = linkedSetOf<String>()
 
-        val viewerHouseholdOrgId = playerHouseholdOrgId(viewerHeroId)
+        val viewerHouseholdOrgId = playerHouseholdOrgId(canonicalViewerId)
         if (organizations != null) {
             for (aff in organizations.affiliations) {
+                val memberId = identities.canonicalId(aff.heroId)
                 when (aff.organizationScope) {
                     OrganizationScope.CLAN -> {
                         when (aff.source) {
                             OrganizationEvidenceSource.LIVE -> {
                                 liveClanMembers
                                     .getOrPut(aff.organizationId) { linkedMapOf() }
-                                    .getOrPut(aff.heroId) { linkedSetOf() }
+                                    .getOrPut(memberId) { linkedSetOf() }
                                     .add(aff.role)
-                                liveClansByHero.getOrPut(aff.heroId) { linkedSetOf() }.add(aff.organizationId)
+                                liveClansByHero.getOrPut(memberId) { linkedSetOf() }.add(aff.organizationId)
                             }
                             OrganizationEvidenceSource.SCENARIO -> {
                                 scenarioClanMembers
                                     .getOrPut(aff.organizationId) { linkedMapOf() }
-                                    .getOrPut(aff.heroId) { linkedSetOf() }
+                                    .getOrPut(memberId) { linkedSetOf() }
                                     .add(aff.role)
-                                scenarioClansByHero.getOrPut(aff.heroId) { linkedSetOf() }.add(aff.organizationId)
+                                scenarioClansByHero.getOrPut(memberId) { linkedSetOf() }.add(aff.organizationId)
                             }
                         }
                     }
@@ -124,8 +144,8 @@ internal object SocialLookupProjector {
                         // D2: Only the active player's household is visible; never leak private NPC households.
                         if (aff.organizationId == viewerHouseholdOrgId && aff.source == OrganizationEvidenceSource.LIVE) {
                             when (aff.role) {
-                                OrganizationEdgeRole.HOUSEHOLD_RETAINER -> playerHouseholdRetainers += aff.heroId
-                                OrganizationEdgeRole.BORROWED_RETAINER -> playerHouseholdBorrowed += aff.heroId
+                                OrganizationEdgeRole.HOUSEHOLD_RETAINER -> playerHouseholdRetainers += memberId
+                                OrganizationEdgeRole.BORROWED_RETAINER -> playerHouseholdBorrowed += memberId
                                 else -> Unit
                             }
                         }
@@ -154,44 +174,51 @@ internal object SocialLookupProjector {
         val candidates = linkedSetOf<String>()
         candidates += world.storedPartners(selected)
         if (preparedFamily != null) {
-            candidates += preparedFamily.graph.cleanNeighborhood(selectedHeroId, maxHops = 5)
+            candidates += preparedFamily.graph.cleanNeighborhood(canonicalSelectedId, maxHops = 5)
         }
         // Live clan peers (scenario-only clan peers are never row-creating per D4).
-        for (clanId in liveClansByHero[selectedHeroId].orEmpty()) {
+        for (clanId in liveClansByHero[canonicalSelectedId].orEmpty()) {
             candidates += liveClanMembers[clanId]?.keys.orEmpty()
         }
         // Player household peers visible to viewerHeroId.
         // F1: Only confirmed regular HOUSEHOLD_RETAINERS establish NPC-to-NPC fellow-retainer co-service;
         // stale BORROWED_RETAINERS still connect directly to viewerHeroId but never fabricate NPC co-service.
-        if (selectedHeroId == viewerHeroId) {
+        if (canonicalSelectedId == canonicalViewerId) {
             candidates += allPlayerRetainers
         } else {
-            if (selectedHeroId in allPlayerRetainers) {
-                candidates += viewerHeroId
+            if (canonicalSelectedId in allPlayerRetainers) {
+                candidates += canonicalViewerId
             }
-            if (selectedHeroId in playerHouseholdRetainers) {
+            if (canonicalSelectedId in playerHouseholdRetainers) {
                 candidates += playerHouseholdRetainers
             }
         }
-        candidates.remove(selectedHeroId)
+        val normalizedCandidates = candidates.mapTo(linkedSetOf()) { identities.canonicalId(it) }
+        normalizedCandidates.remove(canonicalSelectedId)
 
         val notices = linkedSetOf<LookupCoverageNotice>()
-        val selectedLiveClans = liveClansByHero[selectedHeroId].orEmpty()
-        val selectedScenarioClans = scenarioClansByHero[selectedHeroId].orEmpty()
+        val selectedLiveClans = liveClansByHero[canonicalSelectedId].orEmpty()
+        val selectedScenarioClans = scenarioClansByHero[canonicalSelectedId].orEmpty()
         val selectedAllClans = selectedLiveClans + selectedScenarioClans
 
-        // F2: Index family coverage once by (originalOwnerId, source, slot) at cutoffDay.
+        // F2: Index family coverage once by (canonicalOwnerId, source, slot) at cutoffDay;
+        // fresh runtime coverage takes precedence over stale/unavailable historical coverage.
         val familyCoverageBySlot = hashMapOf<FamilyCoverageKey, FamilyCoverageStatus>()
         for (cov in familyCoverage) {
-            familyCoverageBySlot[FamilyCoverageKey(cov.ownerId, cov.source, cov.slot)] = cov.status
+            val ownerId = identities.canonicalId(cov.ownerId)
+            val key = FamilyCoverageKey(ownerId, cov.source, cov.slot)
+            val existing = familyCoverageBySlot[key]
+            if (existing == null || (existing == FamilyCoverageStatus.UNAVAILABLE && cov.status != FamilyCoverageStatus.UNAVAILABLE)) {
+                familyCoverageBySlot[key] = cov.status
+            }
         }
 
         // Family coverage notice if selected officer has an unavailable family slot.
-        if (familyCoverage.any { it.ownerId == selectedHeroId && it.status == FamilyCoverageStatus.UNAVAILABLE }) {
+        if (familyCoverageBySlot.any { (k, status) -> k.ownerId == canonicalSelectedId && status == FamilyCoverageStatus.UNAVAILABLE }) {
             notices += LookupCoverageNotice.FAMILY_INCOMPLETE
         }
         // Household coverage notice if selected officer participates in player's household and a live read failed.
-        if ((selectedHeroId == viewerHeroId || selectedHeroId in allPlayerRetainers) &&
+        if ((canonicalSelectedId == canonicalViewerId || canonicalSelectedId in allPlayerRetainers) &&
             (householdRetainersUnavailable || householdBorrowedUnavailable)
         ) {
             notices += LookupCoverageNotice.HOUSEHOLD_INCOMPLETE
@@ -205,12 +232,12 @@ internal object SocialLookupProjector {
 
         val rowsWithSort = mutableListOf<RowWithSort>()
 
-        for (partnerId in candidates) {
+        for (partnerId in normalizedCandidates) {
             if (CuratedGenealogyCatalogue.isPlaceholderId(partnerId)) continue
             val partner = HeroId(partnerId)
-            if (partnerId !in world.directory && !world.hasKnownRelationship(selected, partner)) continue
+            val dirEntry = world.directory[partnerId]
+            if (!isLookupVisibleStatus(dirEntry?.status)) continue
             val relationship = world.relationship(selected, partner)
-            val dirEntry = relationship.partner
 
             val rowFacts = mutableListOf<LookupFactDto>()
             val detailsOnlyFacts = mutableListOf<LookupFactDto>()
@@ -256,9 +283,9 @@ internal object SocialLookupProjector {
 
             // 4. Player household service (strictly scoped to viewerHeroId's household).
             val householdFact = buildHouseholdFact(
-                selectedHeroId = selectedHeroId,
+                selectedHeroId = canonicalSelectedId,
                 partnerId = partnerId,
-                viewerHeroId = viewerHeroId,
+                viewerHeroId = canonicalViewerId,
                 regularRetainers = playerHouseholdRetainers,
                 borrowedRetainers = playerHouseholdBorrowed,
                 retainersUnavailable = householdRetainersUnavailable,
@@ -280,7 +307,7 @@ internal object SocialLookupProjector {
                 selectedLiveClans.filter { it in partnerLiveClans }.sorted()
             }
             for (clanId in sharedLiveClans) {
-                val rolesSelected = liveClanMembers[clanId]?.get(selectedHeroId).orEmpty()
+                val rolesSelected = liveClanMembers[clanId]?.get(canonicalSelectedId).orEmpty()
                 val rolesPartner = liveClanMembers[clanId]?.get(partnerId).orEmpty()
                 val headUnavailable = isSlotUnavailable(orgCoverage, OrganizationScope.CLAN, clanId, OrganizationEvidenceSlot.CLAN_HEAD)
                 val membersUnavailable = isSlotUnavailable(orgCoverage, OrganizationScope.CLAN, clanId, OrganizationEvidenceSlot.CLAN_MEMBERS)
@@ -389,8 +416,8 @@ internal object SocialLookupProjector {
             .map { it.row }
 
         return SocialLookupDto(
-            selectedHeroId = HeroId(selectedHeroId),
-            viewerHeroId = HeroId(viewerHeroId),
+            selectedHeroId = HeroId(canonicalSelectedId),
+            viewerHeroId = HeroId(canonicalViewerId),
             rows = orderedRows,
             coverageNotices = notices.toList(),
         )

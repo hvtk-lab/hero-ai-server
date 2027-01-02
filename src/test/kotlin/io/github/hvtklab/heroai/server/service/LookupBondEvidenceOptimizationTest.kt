@@ -212,7 +212,7 @@ class LookupBondEvidenceOptimizationTest {
                 val expectedForHero = allEdges.filter { it.ownerId == selected.value || it.targetId == selected.value }
                 assertEquals(expectedForHero, scopedEdges, "Scoped edges mismatch for ${selected.value}")
 
-                val ev = loader.evidence(key1, day15.gameDay, "s1", null, tolerateUnreadableFamily = true, sessionEpoch = 1L)
+                val ev = loader.evidence(key1, day15.gameDay, "s1", null, tolerateUnreadableFamily = true, sessionEpoch = 1L, activeHeroIds = roster.keys)
                 val dir = loader.directory(key1, day15.gameDay, roster)
                 val rels = db.relationshipDao().findActiveByHero(key1, selected.value, day15.gameDay)
                 val bonds = db.socialBondDao().findByHero(key1, selected.value)

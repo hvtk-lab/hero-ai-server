@@ -99,6 +99,8 @@ class SocialOverviewServiceTest {
                             targetId.value to "Diao Chan",
                             "hero_lubu" to "Lu Bu",
                             "hero_wangyun" to "Wang Yun",
+                            "hero_sibling_zero" to "Zero Sibling",
+                            "hero_blood_feud" to "Blood Feud",
                         ),
                     ),
                 ),
@@ -258,6 +260,23 @@ class SocialOverviewServiceTest {
                 ),
             )
             val key = sync.campaignKey.value
+            db.bridgeSessionDao().upsert(
+                db.bridgeSessionDao().requireSession(1L, key).copy(
+                    latestRosterJson = ContractJson.encodeToString(
+                        mapOf(
+                            playerId.value to "Player",
+                            targetId.value to "Diao Chan",
+                            "npc_spouse" to "Spouse",
+                            "npc_rival_b" to "Rival B",
+                            "npc_rival_a" to "Rival A",
+                            "npc_hostile" to "Hostile",
+                            "npc_sibling" to "Sibling",
+                            "npc_close" to "Close",
+                            "npc_friend" to "Friend",
+                        ),
+                    ),
+                ),
+            )
 
             db.relationshipDao().upsertAll(
                 listOf(
@@ -690,6 +709,18 @@ class SocialOverviewServiceTest {
             val swornId = HeroId("hero_sworn")
             val motherId = HeroId("hero_mother")
             val friendId = HeroId("hero_friend")
+            db.bridgeSessionDao().upsert(
+                db.bridgeSessionDao().requireSession(1L, key).copy(
+                    latestRosterJson = ContractJson.encodeToString(
+                        mapOf(
+                            playerId.value to "Player",
+                            swornId.value to "Sworn",
+                            motherId.value to "Mother",
+                            friendId.value to "Friend",
+                        ),
+                    ),
+                ),
+            )
 
             val swornPair = HeroPair.of(playerId, swornId)
             val friendPair = HeroPair.of(playerId, friendId)
@@ -816,6 +847,18 @@ class SocialOverviewServiceTest {
             val heroA = HeroId("hero_a")
             val cousin = HeroId("hero_cousin")
             val unrelated = HeroId("hero_unrelated")
+            db.bridgeSessionDao().upsert(
+                db.bridgeSessionDao().requireSession(1L, key).copy(
+                    latestRosterJson = ContractJson.encodeToString(
+                        mapOf(
+                            playerId.value to "Player",
+                            heroA.value to "Hero A",
+                            cousin.value to "Cousin",
+                            unrelated.value to "Unrelated",
+                        ),
+                    ),
+                ),
+            )
 
             // Confirmed first-cousin path between hero_a and hero_cousin.
             db.familyEvidenceDao().insertEdges(
@@ -879,6 +922,13 @@ class SocialOverviewServiceTest {
             val key = sync.campaignKey.value
             val cao = HeroId(CaoTestData.CAO_CAO_ID)
             val ren = HeroId(CaoTestData.CAO_REN_ID)
+            db.bridgeSessionDao().upsert(
+                db.bridgeSessionDao().requireSession(1L, key).copy(
+                    latestRosterJson = ContractJson.encodeToString(
+                        mapOf(playerId.value to "Player", cao.value to "Cao Cao", ren.value to "Cao Ren"),
+                    ),
+                ),
+            )
             db.familyEvidenceDao().insertEdges(CaoTestData.vanillaCaoAnchorEdges(key))
             db.relationshipDao().upsertAll(listOf(
                 RelationshipEntity(

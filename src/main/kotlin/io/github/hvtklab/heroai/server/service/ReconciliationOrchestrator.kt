@@ -19,6 +19,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.HeroIdentityDao
 import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
@@ -49,12 +50,14 @@ internal class ReconciliationOrchestrator(
     private val log: Logger,
     private val stageClock: () -> Long = System::nanoTime,
     private val formatPlannedRepair: (Int, PlannedKinshipRepair) -> String = ReconciliationDiagnostics::defaultFormatPlannedRepair,
+    private val heroIdentityDao: HeroIdentityDao? = null,
 ) {
     data class Result(
         val state: DayTickWorldState,
         val queuedCommands: Int,
         val afterLoadNs: Long,
         val loadedRelationshipCount: Int,
+        val effectiveDeceasedHeroIds: Set<HeroId>? = null,
     )
 
     suspend fun reconcile(
@@ -76,25 +79,43 @@ internal class ReconciliationOrchestrator(
             stageClock = stageClock,
             formatPlannedRepair = formatPlannedRepair,
         )
-        familyEvidenceDao?.recordFamilyEvidence(key, rawEvent)
-        organizationEvidenceDao?.recordOrganizationEvidence(key, playerHeroId.value, rawEvent)
-        bondEvidenceDao?.recordBondEvidence(key, rawEvent)
-        heroDirectoryDao?.let { HeroDirectoryRecorder.record(it, key, rawEvent) }
+        val directoryRecord = heroDirectoryDao?.let { HeroDirectoryRecorder.record(it, key, rawEvent) }
+        val effectiveDeceasedHeroIds = if (directoryRecord != null) {
+            directoryRecord.effectiveDeceasedHeroIds
+        } else {
+            rawEvent.deceasedHeroIds?.let { raw ->
+                val active = rawEvent.heroes.mapTo(hashSetOf()) { it.heroId.value.trim() }
+                raw.filterNotTo(linkedSetOf()) { it.value.trim() in active }
+            }
+        }
+        val effectiveEvent = if (effectiveDeceasedHeroIds === rawEvent.deceasedHeroIds) {
+            rawEvent
+        } else {
+            rawEvent.copy(deceasedHeroIds = effectiveDeceasedHeroIds)
+        }
+        val effectiveTick = tick.withEffectiveDeceased(effectiveDeceasedHeroIds)
+        directoryRecord?.let(diagnostics::onHeroLifecycleSuppression)
+        familyEvidenceDao?.recordFamilyEvidence(key, effectiveEvent)
+        organizationEvidenceDao?.recordOrganizationEvidence(key, playerHeroId.value, effectiveEvent)
+        bondEvidenceDao?.recordBondEvidence(key, effectiveEvent)
+        heroIdentityDao?.recordHeroIdentities(key, effectiveEvent)
 
         diagnostics.markStage("recordObservations")
-        val state = loader.dayTick(campaign, playerHeroId, tick, gameDay, effectiveProfile, sessionEpoch)
+        val capturedRosterIds = effectiveEvent.heroes.mapTo(hashSetOf()) { it.heroId.value }.takeIf { it.isNotEmpty() }
+        val state = loader.dayTick(campaign, playerHeroId, effectiveTick, gameDay, effectiveProfile, sessionEpoch, capturedRosterIds)
         val afterLoadNs = nanoTime()
         val loadedRelationshipCount = state.relationships.size
         diagnostics.markStage("loadWorld")
+        state.family?.identities?.let(diagnostics::onHeroIdentities)
         if (effectiveProfile != null) {
             diagnostics.onScenarioProofRejected(state.family?.verification?.failure)
         }
-        if (state.includesNpcPairs || tick.hasRoster) {
-            NativeSocialDiagnostics.compare(rawEvent, playerHeroId, state.relationships, state.includesNpcPairs, log)
+        if (state.includesNpcPairs || effectiveTick.hasRoster) {
+            NativeSocialDiagnostics.compare(effectiveEvent, playerHeroId, state.relationships, state.includesNpcPairs, log)
         }
         diagnostics.markStage("nativeDiagnostics")
 
-        val stages = TickStages(key, gameDay, playerHeroId, tick, rawEvent, state, diagnostics)
+        val stages = TickStages(key, gameDay, playerHeroId, effectiveTick, effectiveEvent, state, diagnostics)
         stages.reconcileBonds()
         diagnostics.markStage("reconcileBonds")
         stages.reconcileNativeOutgoing()
@@ -110,7 +131,7 @@ internal class ReconciliationOrchestrator(
         stages.withdrawChoices()
         diagnostics.markStage("withdrawChoices")
         diagnostics.onStagesComplete(state.family?.resolvedPairCount ?: 0)
-        return Result(state, queuedCommands, afterLoadNs, loadedRelationshipCount)
+        return Result(state, queuedCommands, afterLoadNs, loadedRelationshipCount, effectiveDeceasedHeroIds)
     }
 
     private inner class TickStages(
@@ -135,7 +156,7 @@ internal class ReconciliationOrchestrator(
             }
             .map { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
             .distinct()
-            .filter { familyEvidence.hasConfirmedKinship(it.heroA.value, it.heroB.value) }
+            .filter { familyEvidence.hasConfirmedWriteKinship(it.heroA.value, it.heroB.value) }
             .toSet()
         }
 
@@ -233,24 +254,43 @@ internal class ReconciliationOrchestrator(
         suspend fun reconcileCrush() {
             // Reconcile player crush marks using unified ACTIVE/UNVERIFIED/ROMANCE_UNCLASSIFIED helper (R1b) + ProposalEligibility kinship.
             state.markedCrushes = if (tick.hasRoster && playerCrushDao != null && state.markedCrushes.isNotEmpty()) {
+                val identities = familyEvidence?.identities ?: io.github.hvtklab.heroai.server.domain.social.model.HeroIdentityResolver.EMPTY
+                val canonicalPlayer = identities.canonicalId(playerHeroId)
                 val activeBondEdgesNow = bondEvidenceDao?.findEdgesAt(key, gameDay).orEmpty()
+                val normalizedEpisodes = if (identities.isEmpty) state.bondEpisodes else state.bondEpisodes.map { ep ->
+                    val a = identities.canonicalId(ep.heroAId)
+                    val b = identities.canonicalId(ep.heroBId)
+                    if (a == ep.heroAId && b == ep.heroBId) ep else {
+                        val p = HeroPair.of(HeroId(a), HeroId(b))
+                        ep.copy(heroAId = p.heroA.value, heroBId = p.heroB.value)
+                    }
+                }
+                val normalizedEdges = if (identities.isEmpty) activeBondEdgesNow else activeBondEdgesNow.mapNotNull { edge ->
+                    val owner = identities.canonicalId(edge.ownerId)
+                    val tgt = identities.canonicalId(edge.targetId)
+                    if (owner == tgt) null else if (owner == edge.ownerId && tgt == edge.targetId) edge else edge.copy(ownerId = owner, targetId = tgt)
+                }
                 val playerBondPartners = SocialBondReconciler.blockingPlayerCrushPartners(
-                    playerHeroId = playerHeroId,
-                    episodes = state.bondEpisodes,
-                    bondEdges = activeBondEdgesNow,
+                    playerHeroId = canonicalPlayer,
+                    episodes = normalizedEpisodes,
+                    bondEdges = normalizedEdges,
                 )
                 val blocked = mutableListOf<HeroId>()
                 val allowed = linkedSetOf<HeroId>()
                 for (crushId in state.markedCrushes) {
+                    if (identities.isQuarantined(playerHeroId.value) || identities.isQuarantined(crushId.value)) {
+                        continue // DEFERRED: retain record without deleting, exclude from choices.
+                    }
+                    val canonicalCrush = identities.canonicalId(crushId)
                     val verdict = PlayerCrushPolicy.evaluate(
-                        playerHeroId = playerHeroId,
-                        targetHeroId = crushId,
-                        hasBlockingSpecialRole = crushId in playerBondPartners,
+                        playerHeroId = canonicalPlayer,
+                        targetHeroId = canonicalCrush,
+                        hasBlockingSpecialRole = canonicalCrush in playerBondPartners,
                         preparedFamily = familyEvidence,
                         familyEvidenceAvailable = true,
                     )
                     when (verdict) {
-                        PlayerCrushEligibility.ALLOWED -> allowed += crushId
+                        PlayerCrushEligibility.ALLOWED -> allowed += canonicalCrush
                         PlayerCrushEligibility.BLOCKED -> blocked += crushId
                         PlayerCrushEligibility.DEFERRED -> Unit
                     }

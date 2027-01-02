@@ -76,6 +76,22 @@ class Migration12To13Test {
                     is_reverted INTEGER NOT NULL DEFAULT 0
                 )""",
             )
+            conn.execSQL("DROP TABLE IF EXISTS hero_identity_aliases")
+            conn.execSQL("DROP TABLE IF EXISTS hero_identity_coverage")
+            conn.execSQL("DROP TABLE IF EXISTS hero_directory")
+            conn.execSQL(
+                """CREATE TABLE hero_directory (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    campaign_key TEXT NOT NULL,
+                    hero_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    observed_day INTEGER NOT NULL,
+                    is_reverted INTEGER NOT NULL
+                )""",
+            )
+            conn.execSQL("CREATE INDEX index_hero_directory_campaign_key_hero_id_observed_day_is_reverted ON hero_directory (campaign_key, hero_id, observed_day, is_reverted)")
+            conn.execSQL("CREATE INDEX index_hero_directory_campaign_key_is_reverted_observed_day ON hero_directory (campaign_key, is_reverted, observed_day)")
             conn.execSQL("PRAGMA user_version = 12")
         }
     }

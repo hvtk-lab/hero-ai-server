@@ -258,6 +258,22 @@ class ServerRoutesTest {
                     setBody(ContractJson.encodeToString(syncReq))
                 }.bodyAsText(),
             )
+            db.bridgeSessionDao().upsert(
+                db.bridgeSessionDao().active()!!.copy(
+                    latestRosterJson = ContractJson.encodeToString(
+                        mapOf("hero_caocao" to "Cao Cao", "hero_diaochan" to "Diao Chan"),
+                    ),
+                ),
+            )
+
+            // L-R1 HTTP route check: hidden/unknown target rejected with 400 cannot_crush_target and zero DB writes.
+            val hiddenCrush = client.put("/api/v1/social/crushes?campaignKey=${syncDto.campaignKey.value}&sessionEpoch=1") {
+                contentType(ContentType.Application.Json)
+                setBody(ContractJson.encodeToString(BridgeSetCrushRequest(HeroId("hero_unborn"), true)))
+            }
+            assertEquals(HttpStatusCode.BadRequest, hiddenCrush.status)
+            assertTrue(hiddenCrush.bodyAsText().contains("cannot_crush_target"))
+            assertTrue(db.playerCrushDao().findHeroIdsByCampaign(syncDto.campaignKey.value).isEmpty())
 
             val missingQuery = client.get("/api/v1/social/crushes")
             assertEquals(HttpStatusCode.BadRequest, missingQuery.status)
@@ -361,6 +377,19 @@ class ServerRoutesTest {
                     contentType(ContentType.Application.Json)
                     setBody(ContractJson.encodeToString(syncReq))
                 }.bodyAsText(),
+            )
+            db.bridgeSessionDao().upsert(
+                db.bridgeSessionDao().active()!!.copy(
+                    latestRosterJson = ContractJson.encodeToString(
+                        mapOf(
+                            "hero_caocao" to "Cao Cao",
+                            "hero_diaochan" to "Diao Chan",
+                            "hero_lubu" to "Lu Bu",
+                            "hero_guanyu" to "Guan Yu",
+                            "hero_zhangfei" to "Zhang Fei",
+                        ),
+                    ),
+                ),
             )
 
             db.relationshipDao().upsertAll(

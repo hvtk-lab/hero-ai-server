@@ -162,11 +162,12 @@ class CrushReconciliationTest {
             h1.db.playerCrushDao().upsert(PlayerCrushEntity(key.value, b.value, 2000L))
             h1.db.close()
 
-            // Reopen DB, read journal before first roster -> GET must NOT delete crushes.
+            // Reopen DB, read journal before first roster -> GET must NOT delete crushes
+            // (and unverified/hidden hero before first roster is not exposed as isCrush until confirmed).
             val h2 = openHarness(dbFile)
             try {
                 val beforeJournal = h2.overview.journal(key.value, 1L, a)
-                assertTrue(beforeJournal.isCrush)
+                assertFalse(beforeJournal.isCrush)
                 assertEquals(setOf(a.value, b.value), h2.db.playerCrushDao().findHeroIdsByCampaign(key.value).toSet())
 
                 // First roster tick confirms P and A share father F (no special_relations or relationship rows).
