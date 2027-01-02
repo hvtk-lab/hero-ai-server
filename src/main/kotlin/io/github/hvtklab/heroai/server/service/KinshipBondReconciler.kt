@@ -105,7 +105,7 @@ internal object KinshipBondReconciler {
                 continue
             }
             if (BondType.SPOUSE in bonds) continue // Native spouse separation stays disabled.
-            val paths = familyEvidence.prohibitedPaths(pair.heroA.value, pair.heroB.value)
+            val paths = familyEvidence.prohibitedPathsForWrite(pair.heroA.value, pair.heroB.value)
             if (paths.isEmpty()) continue
             val heroA = heroById[pair.heroA] ?: continue
             val heroB = heroById[pair.heroB] ?: continue

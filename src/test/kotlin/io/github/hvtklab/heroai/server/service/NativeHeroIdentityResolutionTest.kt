@@ -633,4 +633,178 @@ class NativeHeroIdentityResolutionTest {
             }
         }
     }
+
+    @Test
+    fun reviewR2_staleAliasDefersDirectAndIntermediateRepairsThenReevaluatesOnPresent() = runBlocking {
+        openEnv("f1-r2-stale").use { env ->
+            val p = HeroId("WJ10001")
+            val h = HeroId("WJ10112")
+            val r = HeroId("WJ9")
+            val a = HeroId("WJ10104")
+            // Intermediate-node alias pair: X's father is H, Y's father is R -> siblings ONLY via H -> R.
+            val x = HeroId("WJ20001")
+            val y = HeroId("WJ20002")
+            // Independent unaliased control pair: C and D are direct siblings.
+            val c = HeroId("WJ10031")
+            val d = HeroId("WJ10036")
+            // Second consecutive PRESENT tick test pair: E claims H as father, F claims R as father.
+            val e = HeroId("WJ20003")
+            val f = HeroId("WJ20004")
+
+            val day14 = GameDate(200, 6, 14)
+            val k = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(p, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day14,
+                    playerHero = HeroRef(p, "Cao Cao"),
+                    sessionEpoch = 1L,
+                ),
+            ).campaignKey
+
+            fun buildTick(
+                dayOffset: Int,
+                identities: NativeHeroIdentitySnapshot?,
+                includeSworn: Boolean,
+                includeSecondPairSworn: Boolean = false,
+            ) = DayTickEvent(
+                date = GameDate(200, 6, 14 + dayOffset),
+                heroes = listOf(
+                    HeroSnapshot(p, "Cao Cao"),
+                    HeroSnapshot(
+                        a, "Cao Pi",
+                        nativeSocial = NativeSocialSnapshot(
+                            liveFamily = NativeFamilySnapshot(siblings = mapOf(h to SiblingRole.BROTHER)),
+                            bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                sworn = if (includeSworn) setOf(r) else emptySet(),
+                            ),
+                        ),
+                    ),
+                    HeroSnapshot(
+                        r, "Cao Zhi",
+                        nativeSocial = NativeSocialSnapshot(
+                            bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                sworn = if (includeSworn) setOf(a) else emptySet(),
+                            ),
+                        ),
+                    ),
+                    HeroSnapshot(
+                        x, "ChildX",
+                        nativeSocial = NativeSocialSnapshot(
+                            liveFamily = NativeFamilySnapshot(fathers = setOf(h)),
+                            bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                sworn = if (includeSworn) setOf(y) else emptySet(),
+                            ),
+                        ),
+                    ),
+                    HeroSnapshot(
+                        y, "ChildY",
+                        nativeSocial = NativeSocialSnapshot(
+                            liveFamily = NativeFamilySnapshot(fathers = setOf(r)),
+                            bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                sworn = if (includeSworn) setOf(x) else emptySet(),
+                            ),
+                        ),
+                    ),
+                    HeroSnapshot(
+                        c, "Cao Hong",
+                        nativeSocial = NativeSocialSnapshot(
+                            liveFamily = NativeFamilySnapshot(siblings = mapOf(d to SiblingRole.BROTHER)),
+                            bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                sworn = if (includeSworn) setOf(d) else emptySet(),
+                            ),
+                        ),
+                    ),
+                    HeroSnapshot(
+                        d, "Cao Ren",
+                        nativeSocial = NativeSocialSnapshot(
+                            bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                sworn = if (includeSworn) setOf(c) else emptySet(),
+                            ),
+                        ),
+                    ),
+                    HeroSnapshot(
+                        e, "ChildE",
+                        nativeSocial = NativeSocialSnapshot(
+                            liveFamily = NativeFamilySnapshot(fathers = setOf(h)),
+                            bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                sworn = if (includeSecondPairSworn) setOf(f) else emptySet(),
+                            ),
+                        ),
+                    ),
+                    HeroSnapshot(
+                        f, "ChildF",
+                        nativeSocial = NativeSocialSnapshot(
+                            liveFamily = NativeFamilySnapshot(fathers = setOf(r)),
+                            bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(
+                                sworn = if (includeSecondPairSworn) setOf(e) else emptySet(),
+                            ),
+                        ),
+                    ),
+                ),
+                referencedHeroNames = mapOf(h to "Cao Zhi"),
+                deceasedHeroIds = setOf(h),
+                heroIdentities = identities,
+                repairSnapshotId = "f1-r2-snap",
+            )
+
+            // Tick 1 (day 14): PRESENT {H -> R}, no sworn bonds yet.
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(buildTick(0, NativeHeroIdentitySnapshot(mapOf(h to r)), includeSworn = false)),
+                ),
+            )
+            // Tick 2 (day 15): UNAVAILABLE (null), sworn bonds appear on A<->R, X<->Y (intermediate alias), and C<->D (unaliased).
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 2L,
+                    events = listOf(buildTick(1, null, includeSworn = true)),
+                ),
+            )
+
+            // Read path STILL preserves H -> R in Lookup during UNAVAILABLE.
+            val lookupRows = env.overview.journal(k.value, 1L, a).lookup!!.rows
+            assertTrue(lookupRows.any { it.partner.heroId == r }, "Lookup must retain observed alias during UNAVAILABLE")
+            assertTrue(lookupRows.none { it.partner.heroId == h }, "Historical ID must remain collapsed on read")
+
+            val pairAR = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(a, r)
+            val pairXY = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(x, y)
+            val pairCD = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(c, d)
+            val pairEF = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(e, f)
+
+            suspend fun queuedRevokes() = env.db.pendingCommandDao().findUnacked(k.value)
+                .map { decodeStoredCommand(it.payloadJson) }
+                .filterIsInstance<io.github.hvtklab.heroai.contract.command.RevokeRelationCommand>()
+
+            val revokesAfterUnavailable = queuedRevokes()
+            assertTrue(revokesAfterUnavailable.none { it.pair == pairAR }, "Direct alias repair must defer on UNAVAILABLE")
+            assertTrue(revokesAfterUnavailable.none { it.pair == pairXY }, "Intermediate-node alias repair must defer on UNAVAILABLE")
+            assertEquals(1, revokesAfterUnavailable.count { it.pair == pairCD }, "Independent unaliased repair must NOT be blocked")
+
+            // Tick 3 (day 16): PRESENT {H -> R} reconfirmed -> A<->R and X<->Y now queue once.
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 3L,
+                    events = listOf(buildTick(2, NativeHeroIdentitySnapshot(mapOf(h to r)), includeSworn = true)),
+                ),
+            )
+            val revokesAfterReconfirm = queuedRevokes()
+            assertEquals(1, revokesAfterReconfirm.count { it.pair == pairAR }, "Direct alias repair must queue once after PRESENT")
+            assertEquals(1, revokesAfterReconfirm.count { it.pair == pairXY }, "Intermediate alias repair must queue once after PRESENT")
+
+            // Tick 4 (day 17): Second consecutive PRESENT tick (unchanged coverage row, observedDay < currentDay) -> still write-confirmed!
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 4L,
+                    events = listOf(
+                        buildTick(3, NativeHeroIdentitySnapshot(mapOf(h to r)), includeSworn = true, includeSecondPairSworn = true),
+                    ),
+                ),
+            )
+            val revokesAfterSecondPresent = queuedRevokes()
+            assertEquals(1, revokesAfterSecondPresent.count { it.pair == pairEF }, "Two consecutive PRESENT ticks must remain write-confirmed")
+            assertEquals(1, revokesAfterSecondPresent.count { it.pair == pairAR }, "Pending repair must not duplicate")
+        }
+    }
 }

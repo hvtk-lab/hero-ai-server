@@ -140,7 +140,7 @@ internal class ReconciliationOrchestrator(
             }
             .map { HeroPair.of(HeroId(it.heroAId), HeroId(it.heroBId)) }
             .distinct()
-            .filter { familyEvidence.hasConfirmedKinship(it.heroA.value, it.heroB.value) }
+            .filter { familyEvidence.hasConfirmedWriteKinship(it.heroA.value, it.heroB.value) }
             .toSet()
         }
 

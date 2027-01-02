@@ -49,12 +49,23 @@ class PreparedFamilyEvidence private constructor(
     val verification: VanillaVerificationResult?,
     internal val graph: FamilyKinshipResolver.PreparedFamilyGraph,
     val identities: HeroIdentityResolver = HeroIdentityResolver.EMPTY,
+    private val rawEdgesForUnaliasedCheck: List<FamilyEvidenceEdgeEntity> = emptyList(),
+    private val rawCoverageForUnaliasedCheck: List<FamilyEvidenceCoverageEntity> = emptyList(),
 ) {
     /** Number of distinct unordered pairs evaluated against [graph] (exposed for regression checks). */
     var resolvedPairCount: Int = 0
         private set
 
     private val pairDecisionCache = hashMapOf<Pair<String, String>, PairVerdict>()
+
+    /**
+     * Lazy unaliased graph built only when aliases exist with unconfirmed coverage (`UNAVAILABLE`)
+     * and a write path needs to verify whether a prohibited kinship path holds independently of aliases (M2 F1 R2).
+     */
+    private val unaliasedGraph: FamilyKinshipResolver.PreparedFamilyGraph? by lazy(LazyThreadSafetyMode.NONE) {
+        if (rawEdgesForUnaliasedCheck.isEmpty()) null
+        else FamilyKinshipResolver.prepare(campaignKey, cutoffDay, rawEdgesForUnaliasedCheck, rawCoverageForUnaliasedCheck)
+    }
 
     private data class PairVerdict(
         val decision: ProposalFamilyDecision,
@@ -72,9 +83,26 @@ class PreparedFamilyEvidence private constructor(
     fun prohibitedPaths(heroAId: String, heroBId: String): List<FamilyKinshipPath> =
         explain(heroAId, heroBId).supportedPaths.filter(::isProhibitedPath)
 
+    /**
+     * Prohibited paths authorized for mutating writes / native repair commands (M2 F1 R2).
+     *
+     * Defers any path that depends on an unconfirmed/stale alias (including intermediate nodes)
+     * while preserving independent unaliased kinship paths.
+     */
+    fun prohibitedPathsForWrite(heroAId: String, heroBId: String): List<FamilyKinshipPath> {
+        if (identities.isQuarantined(heroAId) || identities.isQuarantined(heroBId)) return emptyList()
+        val aliased = prohibitedPaths(heroAId, heroBId)
+        if (aliased.isEmpty() || identities.isWriteConfirmed) return aliased
+        return unaliasedGraph?.resolve(heroAId, heroBId)?.supportedPaths?.filter(::isProhibitedPath).orEmpty()
+    }
+
     /** True if a confirmed prohibited kinship path connects the pair. */
     fun hasConfirmedKinship(heroAId: String, heroBId: String): Boolean =
         prohibitedPaths(heroAId, heroBId).isNotEmpty()
+
+    /** True if a confirmed prohibited kinship path authorized for write operations connects the pair. */
+    fun hasConfirmedWriteKinship(heroAId: String, heroBId: String): Boolean =
+        prohibitedPathsForWrite(heroAId, heroBId).isNotEmpty()
 
     internal fun hasConfirmedKinship(explanation: FamilyKinshipExplanation): Boolean =
         explanation.supportedPaths.any(::isProhibitedPath)
@@ -557,12 +585,15 @@ class PreparedFamilyEvidence private constructor(
                 listOf(scenarioId, nativeActive, coverage, organizationEdges, organizationCoverage, scenarioProfile, identities.appliedCount)
             }
             val graph = FamilyKinshipResolver.prepare(campaignKey, cutoffDay, combined, resolvedCoverage)
+            val keepRawForWriteCheck = !identities.isEmpty && !identities.isWriteConfirmed
             return PreparedFamilyEvidence(
                 campaignKey = campaignKey,
                 cutoffDay = cutoffDay,
                 verification = verification,
                 graph = graph,
                 identities = identities,
+                rawEdgesForUnaliasedCheck = if (keepRawForWriteCheck) combinedRaw else emptyList(),
+                rawCoverageForUnaliasedCheck = if (keepRawForWriteCheck) coverage else emptyList(),
             )
         }
     }

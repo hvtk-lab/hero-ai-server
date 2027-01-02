@@ -98,8 +98,11 @@ internal class WorldContextLoader(
         cutoffDay: Int,
         activeHeroIds: Set<String>?,
     ): HeroIdentityResolver {
-        val aliases = heroIdentityDao?.findAliasesAt(campaignKey, cutoffDay).orEmpty()
-        return HeroIdentityResolver.fromEntities(aliases, activeHeroIds)
+        val dao = heroIdentityDao ?: return HeroIdentityResolver.fromEntities(emptyList(), activeHeroIds, null)
+        val aliases = dao.findAliasesAt(campaignKey, cutoffDay)
+        if (aliases.isEmpty()) return HeroIdentityResolver.fromEntities(emptyList(), activeHeroIds, null)
+        val latestCoverage = dao.findLatestCoverageAt(campaignKey, cutoffDay)
+        return HeroIdentityResolver.fromEntities(aliases, activeHeroIds, latestCoverage?.status)
     }
 
     suspend fun evidence(

@@ -31,6 +31,7 @@ class HeroIdentityResolver private constructor(
     val receivedCount: Int,
     val quarantined: List<QuarantinedIdentityAlias>,
     val activeRosterKnown: Boolean,
+    val coverageStatus: EvidenceCoverageStatus?,
 ) {
     private val quarantinedIds: Set<String> = buildSet {
         for (q in quarantined) {
@@ -41,6 +42,14 @@ class HeroIdentityResolver private constructor(
 
     val isEmpty: Boolean get() = historicalToRuntime.isEmpty()
     val appliedCount: Int get() = historicalToRuntime.size
+
+    /**
+     * True when alias mappings are confirmed for gameplay writes at the current cutoff (M2 F1 R2):
+     * requires a known active roster and, whenever any alias is active, confirmed `PRESENT` coverage
+     * (never stale aliases retained across an `UNAVAILABLE` read).
+     */
+    val isWriteConfirmed: Boolean
+        get() = activeRosterKnown && (isEmpty || coverageStatus == EvidenceCoverageStatus.PRESENT)
 
     fun canonicalId(id: String): String = historicalToRuntime[id] ?: id
 
@@ -62,28 +71,34 @@ class HeroIdentityResolver private constructor(
     fun isQuarantined(id: String): Boolean = id in quarantinedIds
 
     companion object {
-        val EMPTY = HeroIdentityResolver(emptyMap(), emptyMap(), 0, emptyList(), activeRosterKnown = true)
+        val EMPTY = HeroIdentityResolver(emptyMap(), emptyMap(), 0, emptyList(), activeRosterKnown = true, coverageStatus = null)
 
         fun fromEntities(
             aliases: List<HeroIdentityAliasEntity>,
             activeHeroIds: Set<String>?,
+            coverageStatus: EvidenceCoverageStatus? = EvidenceCoverageStatus.PRESENT,
         ): HeroIdentityResolver {
             if (aliases.isEmpty()) {
-                return if (activeHeroIds != null) EMPTY else HeroIdentityResolver(
-                    emptyMap(), emptyMap(), 0, emptyList(), activeRosterKnown = false,
+                return if (activeHeroIds != null && coverageStatus == null) EMPTY else HeroIdentityResolver(
+                    emptyMap(), emptyMap(), 0, emptyList(),
+                    activeRosterKnown = activeHeroIds != null,
+                    coverageStatus = coverageStatus,
                 )
             }
-            return fromPairs(aliases.map { it.historicalId to it.runtimeId }, activeHeroIds)
+            return fromPairs(aliases.map { it.historicalId to it.runtimeId }, activeHeroIds, coverageStatus)
         }
 
         fun fromPairs(
             rawPairs: Collection<Pair<String, String>>,
             activeHeroIds: Set<String>? = emptySet(),
+            coverageStatus: EvidenceCoverageStatus? = EvidenceCoverageStatus.PRESENT,
         ): HeroIdentityResolver {
             val rosterKnown = activeHeroIds != null
             if (rawPairs.isEmpty()) {
-                return if (rosterKnown) EMPTY else HeroIdentityResolver(
-                    emptyMap(), emptyMap(), 0, emptyList(), activeRosterKnown = false,
+                return if (rosterKnown && coverageStatus == null) EMPTY else HeroIdentityResolver(
+                    emptyMap(), emptyMap(), 0, emptyList(),
+                    activeRosterKnown = rosterKnown,
+                    coverageStatus = coverageStatus,
                 )
             }
 
@@ -94,8 +109,10 @@ class HeroIdentityResolver private constructor(
                 .distinct()
                 .sortedWith(compareBy({ it.first }, { it.second }))
             if (unique.isEmpty()) {
-                return if (rosterKnown) EMPTY else HeroIdentityResolver(
-                    emptyMap(), emptyMap(), 0, emptyList(), activeRosterKnown = false,
+                return if (rosterKnown && coverageStatus == null) EMPTY else HeroIdentityResolver(
+                    emptyMap(), emptyMap(), 0, emptyList(),
+                    activeRosterKnown = rosterKnown,
+                    coverageStatus = coverageStatus,
                 )
             }
 
@@ -136,6 +153,7 @@ class HeroIdentityResolver private constructor(
                 receivedCount = unique.size,
                 quarantined = quarantined,
                 activeRosterKnown = rosterKnown,
+                coverageStatus = coverageStatus,
             )
         }
     }
