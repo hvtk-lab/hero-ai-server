@@ -807,4 +807,132 @@ class NativeHeroIdentityResolutionTest {
             assertEquals(1, revokesAfterSecondPresent.count { it.pair == pairAR }, "Pending repair must not duplicate")
         }
     }
+
+    @Test
+    fun reviewR4_crushReadWriteConsistencyQuarantineHistoricalBondAndAliasDedup() = runBlocking {
+        openEnv("f1-r4-crush").use { env ->
+            val p = HeroId("WJ10001")
+            val pHist = HeroId("WJ10001_OLD")
+            // Quarantined pair: H and R both ACTIVE, P claims H as child.
+            val h = HeroId("WJ10112")
+            val r = HeroId("WJ9")
+            // Valid unrelated confirmed alias: H2 -> R2.
+            val h2 = HeroId("WJ10200")
+            val r2 = HeroId("WJ20")
+            // Confirmed alias with blocking SWORN_BOND recorded only on historical H3 -> R3.
+            val h3 = HeroId("WJ10300")
+            val r3 = HeroId("WJ30")
+
+            val date = GameDate(200, 6, 14)
+            val k = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(p, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = date,
+                    playerHero = HeroRef(p, "Cao Cao"),
+                    sessionEpoch = 1L,
+                ),
+            ).campaignKey
+
+            val heroes = listOf(
+                HeroSnapshot(
+                    p, "Cao Cao",
+                    nativeSocial = NativeSocialSnapshot(
+                        liveFamily = NativeFamilySnapshot(children = setOf(h)),
+                        bonds = io.github.hvtklab.heroai.contract.social.observation.NativeBondSnapshot(sworn = setOf(h3)),
+                    ),
+                ),
+                HeroSnapshot(h, "Old"),
+                HeroSnapshot(r, "New"),
+                HeroSnapshot(r2, "Diao Chan"),
+                HeroSnapshot(r3, "Sworn Runtime"),
+            )
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = k, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = date,
+                            heroes = heroes,
+                            referencedHeroNames = mapOf(h2 to "Diao Chan", h3 to "Sworn Hist", pHist to "Cao Cao Hist"),
+                            deceasedHeroIds = setOf(h2, h3, pHist),
+                            heroIdentities = NativeHeroIdentitySnapshot(
+                                mapOf(
+                                    h to r,
+                                    h2 to r2,
+                                    h3 to r3,
+                                    pHist to p,
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+
+            // 1. Quarantined BOTH_ENDPOINTS_ACTIVE: journal and setCrush both reject marking crush; DB unchanged.
+            val qJournal = env.overview.journal(k.value, 1L, r)
+            assertFalse(qJournal.canMarkCrush, "Quarantined hero must not be markable in journal")
+            assertNull(env.overview.setCrush(k.value, 1L, r, true), "Quarantined hero must be rejected by setCrush")
+            assertTrue(env.db.playerCrushDao().findHeroIdsByCampaign(k.value).isEmpty())
+
+            // Unmark under quarantine touches ONLY the exact requested ID.
+            env.db.playerCrushDao().upsert(io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity(k.value, h.value, 1L))
+            env.db.playerCrushDao().upsert(io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity(k.value, r.value, 2L))
+            val unmarkH = env.overview.setCrush(k.value, 1L, h, false)
+            assertNotNull(unmarkH)
+            assertFalse(unmarkH.isCrush)
+            assertEquals(listOf(r.value), env.db.playerCrushDao().findHeroIdsByCampaign(k.value))
+            assertNotNull(env.overview.setCrush(k.value, 1L, r, false))
+            assertTrue(env.db.playerCrushDao().findHeroIdsByCampaign(k.value).isEmpty())
+
+            // 2. Confirmed alias pointing to player itself -> rejected in both journal and setCrush.
+            assertFalse(env.overview.journal(k.value, 1L, pHist).canMarkCrush)
+            assertNull(env.overview.setCrush(k.value, 1L, pHist, true))
+
+            // 3. Blocking SWORN_BOND episode recorded ONLY on historical ID H3 -> R3 rejected in both journal and setCrush.
+            val histBondPair = io.github.hvtklab.heroai.contract.social.model.HeroPair.of(p, h3)
+            env.db.socialBondDao().insertAll(
+                listOf(
+                    io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity(
+                        campaignKey = k.value,
+                        heroAId = histBondPair.heroA.value,
+                        heroBId = histBondPair.heroB.value,
+                        bondType = io.github.hvtklab.heroai.contract.social.model.BondType.SWORN_BOND,
+                        status = io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus.ACTIVE,
+                        startedDay = date.gameDay,
+                        source = io.github.hvtklab.heroai.server.domain.social.model.SocialBondSource.NATIVE,
+                    ),
+                ),
+            )
+            assertFalse(env.overview.journal(k.value, 1L, r3).canMarkCrush)
+            assertNull(env.overview.setCrush(k.value, 1L, r3, true))
+
+            // 4. Valid unrelated confirmed alias H2 -> R2: allowed, deduplicated, canonicalized, and cleanly unmarked.
+            assertTrue(env.overview.journal(k.value, 1L, r2).canMarkCrush)
+            val marked = env.overview.setCrush(k.value, 1L, r2, true)
+            assertNotNull(marked)
+            assertEquals(r2, marked.heroId)
+            assertTrue(marked.isCrush)
+            assertEquals(listOf(r2), marked.crushHeroIds)
+            // Repeated mark via historical ID must NOT create a second row.
+            val repeated = env.overview.setCrush(k.value, 1L, h2, true)
+            assertNotNull(repeated)
+            assertEquals(1, env.db.playerCrushDao().findHeroIdsByCampaign(k.value).size)
+            assertTrue(env.overview.journal(k.value, 1L, r2).isCrush)
+            assertEquals(listOf(r2), env.overview.crushes(k.value, 1L).crushHeroIds)
+            // Unmark removes all confirmed equivalent IDs cleanly.
+            val unmarked = env.overview.setCrush(k.value, 1L, r2, false)
+            assertNotNull(unmarked)
+            assertFalse(unmarked.isCrush)
+            assertTrue(env.db.playerCrushDao().findHeroIdsByCampaign(k.value).isEmpty())
+            assertFalse(env.overview.journal(k.value, 1L, r2).isCrush)
+
+            // 5. Legacy crush row stored on historical ID H2 is visible as R2 and removed when unmarking R2.
+            env.db.playerCrushDao().upsert(io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity(k.value, h2.value, 3L))
+            assertTrue(env.overview.journal(k.value, 1L, r2).isCrush)
+            assertEquals(listOf(r2), env.overview.crushes(k.value, 1L).crushHeroIds)
+            assertNotNull(env.overview.setCrush(k.value, 1L, r2, false))
+            assertTrue(env.db.playerCrushDao().findHeroIdsByCampaign(k.value).isEmpty())
+        }
+    }
 }

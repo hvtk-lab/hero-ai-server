@@ -238,24 +238,43 @@ internal class ReconciliationOrchestrator(
         suspend fun reconcileCrush() {
             // Reconcile player crush marks using unified ACTIVE/UNVERIFIED/ROMANCE_UNCLASSIFIED helper (R1b) + ProposalEligibility kinship.
             state.markedCrushes = if (tick.hasRoster && playerCrushDao != null && state.markedCrushes.isNotEmpty()) {
+                val identities = familyEvidence?.identities ?: io.github.hvtklab.heroai.server.domain.social.model.HeroIdentityResolver.EMPTY
+                val canonicalPlayer = identities.canonicalId(playerHeroId)
                 val activeBondEdgesNow = bondEvidenceDao?.findEdgesAt(key, gameDay).orEmpty()
+                val normalizedEpisodes = if (identities.isEmpty) state.bondEpisodes else state.bondEpisodes.map { ep ->
+                    val a = identities.canonicalId(ep.heroAId)
+                    val b = identities.canonicalId(ep.heroBId)
+                    if (a == ep.heroAId && b == ep.heroBId) ep else {
+                        val p = HeroPair.of(HeroId(a), HeroId(b))
+                        ep.copy(heroAId = p.heroA.value, heroBId = p.heroB.value)
+                    }
+                }
+                val normalizedEdges = if (identities.isEmpty) activeBondEdgesNow else activeBondEdgesNow.mapNotNull { edge ->
+                    val owner = identities.canonicalId(edge.ownerId)
+                    val tgt = identities.canonicalId(edge.targetId)
+                    if (owner == tgt) null else if (owner == edge.ownerId && tgt == edge.targetId) edge else edge.copy(ownerId = owner, targetId = tgt)
+                }
                 val playerBondPartners = SocialBondReconciler.blockingPlayerCrushPartners(
-                    playerHeroId = playerHeroId,
-                    episodes = state.bondEpisodes,
-                    bondEdges = activeBondEdgesNow,
+                    playerHeroId = canonicalPlayer,
+                    episodes = normalizedEpisodes,
+                    bondEdges = normalizedEdges,
                 )
                 val blocked = mutableListOf<HeroId>()
                 val allowed = linkedSetOf<HeroId>()
                 for (crushId in state.markedCrushes) {
+                    if (identities.isQuarantined(playerHeroId.value) || identities.isQuarantined(crushId.value)) {
+                        continue // DEFERRED: retain record without deleting, exclude from choices.
+                    }
+                    val canonicalCrush = identities.canonicalId(crushId)
                     val verdict = PlayerCrushPolicy.evaluate(
-                        playerHeroId = playerHeroId,
-                        targetHeroId = crushId,
-                        hasBlockingSpecialRole = crushId in playerBondPartners,
+                        playerHeroId = canonicalPlayer,
+                        targetHeroId = canonicalCrush,
+                        hasBlockingSpecialRole = canonicalCrush in playerBondPartners,
                         preparedFamily = familyEvidence,
                         familyEvidenceAvailable = true,
                     )
                     when (verdict) {
-                        PlayerCrushEligibility.ALLOWED -> allowed += crushId
+                        PlayerCrushEligibility.ALLOWED -> allowed += canonicalCrush
                         PlayerCrushEligibility.BLOCKED -> blocked += crushId
                         PlayerCrushEligibility.DEFERRED -> Unit
                     }

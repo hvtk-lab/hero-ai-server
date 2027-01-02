@@ -20,8 +20,10 @@ import io.github.hvtklab.heroai.contract.social.observation.NativeScenarioProfil
 import io.github.hvtklab.heroai.contract.social.overview.SocialOverviewDto
 import io.github.hvtklab.heroai.contract.social.overview.SocialRelationshipDto
 import io.github.hvtklab.heroai.server.domain.memory.MemoryCategory
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.PreparedFamilyEvidence
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
 import io.github.hvtklab.heroai.server.domain.social.model.FriendshipStages
+import io.github.hvtklab.heroai.server.domain.social.model.HeroIdentityResolver
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
@@ -174,21 +176,30 @@ class SocialOverviewService(
                 }
             }
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
-            val canonicalHeroId = heroId?.let { world?.identities?.canonicalId(it) ?: it }
-            val canonicalPlayerId = playerId?.let { world?.identities?.canonicalId(it) ?: it }
-            val isCrush = canonicalHeroId != null && (canonicalHeroId.value in crushHeroIds || heroId.value in crushHeroIds)
-            val canMarkCrush = if (world != null && canonicalHeroId != null && canonicalPlayerId != null && canonicalPlayerId != canonicalHeroId) {
-                val pair = world.relationship(canonicalHeroId, canonicalPlayerId)
+            val identities = world?.identities ?: HeroIdentityResolver.EMPTY
+            val canonicalHeroId = heroId?.let(identities::canonicalId)
+            val canonicalPlayerId = playerId?.let(identities::canonicalId)
+            val isCrush = heroId != null && (
+                if (identities.isQuarantined(heroId.value)) heroId.value in crushHeroIds
+                else identities.allKnownIds(heroId.value).any { it in crushHeroIds }
+            )
+            val canMarkCrush = if (world != null && playerId != null && canonicalPlayerId != canonicalHeroId) {
+                val targetCanonical = canonicalHeroId!!
+                val playerCanonical = canonicalPlayerId!!
+                val pair = world.relationship(targetCanonical, playerCanonical)
                 val hasBlockingBond = !world.bondEvidenceAvailable ||
-                    canonicalHeroId in SocialBondReconciler.blockingPlayerCrushPartners(canonicalPlayerId, pair.episodes, pair.nativeBonds)
-                PlayerCrushPolicy.evaluate(
-                    playerHeroId = canonicalPlayerId,
-                    targetHeroId = canonicalHeroId,
-                    hasBlockingSpecialRole = hasBlockingBond,
+                    targetCanonical in SocialBondReconciler.blockingPlayerCrushPartners(playerCanonical, pair.episodes, pair.nativeBonds)
+                evaluateCrushEligibility(
+                    playerHeroId = playerId,
+                    targetHeroId = heroId,
+                    identities = identities,
+                    hasBlockingBond = hasBlockingBond,
                     preparedFamily = world.evidence.family,
                     familyEvidenceAvailable = world.evidence.familyAvailable,
                 ) == PlayerCrushEligibility.ALLOWED
             } else false
+
+            val canonicalCrushIds = crushHeroIds.map { identities.canonicalId(it) }.distinct().map(::HeroId)
 
             if (world != null && log.isDebugEnabled) {
                 log.debug(
@@ -206,54 +217,106 @@ class SocialOverviewService(
                 recentEvents = events.map { it.toDto() },
                 isCrush = isCrush,
                 canMarkCrush = canMarkCrush,
-                crushHeroIds = crushHeroIds.map(::HeroId),
+                crushHeroIds = canonicalCrushIds,
             )
         }
 
     suspend fun crushes(campaignKey: String, epoch: Long): PlayerCrushesDto = transactionRunner.inTransaction {
-        requireActiveSession(campaignKey, epoch)
-        PlayerCrushesDto(playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty().map(::HeroId))
+        val (session, status) = requireActiveSession(campaignKey, epoch)
+        val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
+        val rosterNames = session.latestRosterJson
+            ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }
+            .orEmpty()
+        val activeIds = worldContexts.activeHeroIds(campaignKey, cutoffDay, rosterNames)
+        val identities = worldContexts.identities(campaignKey, cutoffDay, activeIds)
+        val raw = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
+        PlayerCrushesDto(raw.map { identities.canonicalId(it) }.distinct().map(::HeroId))
     }
 
     suspend fun setCrush(campaignKey: String, epoch: Long, heroId: HeroId, isCrush: Boolean): PlayerCrushStatusDto? =
         transactionRunner.inTransaction {
             val (session, status) = requireActiveSession(campaignKey, epoch)
-            if (status.activeCampaign?.playerId == heroId) return@inTransaction null
+            val playerId = status.activeCampaign?.playerId ?: return@inTransaction null
+            val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
+            val rosterNames = session.latestRosterJson
+                ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }
+                .orEmpty()
+            val activeIds = worldContexts.activeHeroIds(campaignKey, cutoffDay, rosterNames)
 
+            val identities: HeroIdentityResolver
             if (isCrush) {
-                val playerId = status.activeCampaign?.playerId ?: return@inTransaction null
-                val cutoffDay = status.lastGameDate?.gameDay ?: Int.MAX_VALUE
-                val rosterNames = session.latestRosterJson
-                    ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }
-                    .orEmpty()
-                val activeIds = worldContexts.activeHeroIds(campaignKey, cutoffDay, rosterNames)
                 val evidence = worldContexts.evidence(
                     campaignKey, cutoffDay, status.activeCampaign?.scenarioId?.value, scenarioProfileProvider(campaignKey, epoch, cutoffDay),
                     tolerateUnreadableFamily = true, sessionEpoch = epoch,
                     activeHeroIds = activeIds,
                 )
+                identities = evidence.identities
+                if (identities.canonicalId(playerId) == identities.canonicalId(heroId)) return@inTransaction null
                 val hasBlockingBond = worldContexts.hasBlockingCrushBond(
-                    campaignKey, cutoffDay, playerId, heroId, identities = evidence.identities,
+                    campaignKey, cutoffDay, playerId, heroId, identities = identities,
                 )
-                val eligibility = PlayerCrushPolicy.evaluate(
+                val eligibility = evaluateCrushEligibility(
                     playerHeroId = playerId,
                     targetHeroId = heroId,
-                    hasBlockingSpecialRole = hasBlockingBond,
+                    identities = identities,
+                    hasBlockingBond = hasBlockingBond,
                     preparedFamily = evidence.family,
                     familyEvidenceAvailable = evidence.familyAvailable,
                 )
                 if (eligibility != PlayerCrushEligibility.ALLOWED) return@inTransaction null
-                playerCrushDao?.upsert(PlayerCrushEntity(campaignKey, heroId.value, System.currentTimeMillis()))
+                val canonicalTarget = identities.canonicalId(heroId)
+                val existing = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
+                if (identities.allKnownIds(canonicalTarget.value).none { it in existing }) {
+                    playerCrushDao?.upsert(PlayerCrushEntity(campaignKey, canonicalTarget.value, System.currentTimeMillis()))
+                }
             } else {
-                playerCrushDao?.delete(campaignKey, heroId.value)
+                identities = worldContexts.identities(campaignKey, cutoffDay, activeIds)
+                if (identities.canonicalId(playerId) == identities.canonicalId(heroId)) return@inTransaction null
+                if (identities.isQuarantined(heroId.value)) {
+                    // Uncertain/quarantined alias: remove ONLY the exact requested ID without touching others.
+                    playerCrushDao?.delete(campaignKey, heroId.value)
+                } else {
+                    for (knownId in identities.allKnownIds(heroId.value)) {
+                        playerCrushDao?.delete(campaignKey, knownId)
+                    }
+                }
             }
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
+            val quarantined = identities.isQuarantined(heroId.value)
+            val representativeHeroId = if (quarantined) heroId else identities.canonicalId(heroId)
+            val nowCrush = if (quarantined) {
+                heroId.value in crushHeroIds
+            } else {
+                identities.allKnownIds(heroId.value).any { it in crushHeroIds }
+            }
             PlayerCrushStatusDto(
-                heroId = heroId,
-                isCrush = heroId.value in crushHeroIds,
-                crushHeroIds = crushHeroIds.map(::HeroId),
+                heroId = representativeHeroId,
+                isCrush = nowCrush,
+                crushHeroIds = crushHeroIds.map { identities.canonicalId(it) }.distinct().map(::HeroId),
             )
         }
+
+    private fun evaluateCrushEligibility(
+        playerHeroId: HeroId,
+        targetHeroId: HeroId,
+        identities: HeroIdentityResolver,
+        hasBlockingBond: Boolean,
+        preparedFamily: PreparedFamilyEvidence?,
+        familyEvidenceAvailable: Boolean,
+    ): PlayerCrushEligibility {
+        if (identities.isQuarantined(playerHeroId.value) || identities.isQuarantined(targetHeroId.value)) {
+            return PlayerCrushEligibility.DEFERRED
+        }
+        val canonicalPlayer = identities.canonicalId(playerHeroId)
+        val canonicalTarget = identities.canonicalId(targetHeroId)
+        return PlayerCrushPolicy.evaluate(
+            playerHeroId = canonicalPlayer,
+            targetHeroId = canonicalTarget,
+            hasBlockingSpecialRole = hasBlockingBond,
+            preparedFamily = preparedFamily,
+            familyEvidenceAvailable = familyEvidenceAvailable,
+        )
+    }
 
     private suspend fun requireActiveSession(campaignKey: String, epoch: Long): Pair<BridgeSessionEntity, ServerStatusDto> {
         val session = bridgeSessionDao.requireSession(epoch, campaignKey, log)

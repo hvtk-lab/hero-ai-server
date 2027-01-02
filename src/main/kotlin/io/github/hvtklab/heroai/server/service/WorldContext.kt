@@ -62,7 +62,15 @@ internal class SnapshotWorldContext(
             .mapNotNull { ep ->
                 val a = identities.canonicalId(ep.heroAId)
                 val b = identities.canonicalId(ep.heroBId)
-                if (a == b) null else HeroPair.of(HeroId(a), HeroId(b)) to ep
+                if (a == b) null else {
+                    val pair = HeroPair.of(HeroId(a), HeroId(b))
+                    val normalized = if (pair.heroA.value == ep.heroAId && pair.heroB.value == ep.heroBId) {
+                        ep
+                    } else {
+                        ep.copy(heroAId = pair.heroA.value, heroBId = pair.heroB.value)
+                    }
+                    pair to normalized
+                }
             }
             .groupBy({ it.first }, { it.second })
     }
