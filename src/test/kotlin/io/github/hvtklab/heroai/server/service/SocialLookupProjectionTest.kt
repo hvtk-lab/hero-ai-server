@@ -155,7 +155,7 @@ class SocialLookupProjectionTest {
                 db.playerCrushDao(), db.socialBondDao(), db.familyEvidenceDao(),
                 scenarioProfileProvider = proofs::profileFor,
                 organizationEvidenceDao = db.organizationEvidenceDao(), heroDirectoryDao = db.heroDirectoryDao(),
-                bondEvidenceDao = db.bondEvidenceDao(),
+                bondEvidenceDao = db.bondEvidenceDao(), heroIdentityDao = db.heroIdentityDao(),
             )
             val withoutCrushAndBondEvidence = SocialOverviewService(
                 session, db.bridgeSessionDao(), db.relationshipDao(), db.memoryDao(), tx,

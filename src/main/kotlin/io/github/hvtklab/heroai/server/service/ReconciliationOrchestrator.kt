@@ -19,6 +19,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.SocialBondStatus
 import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.HeroIdentityDao
 import io.github.hvtklab.heroai.server.infra.database.dao.NativeOutgoingBaselineDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PendingChoiceDao
@@ -49,6 +50,7 @@ internal class ReconciliationOrchestrator(
     private val log: Logger,
     private val stageClock: () -> Long = System::nanoTime,
     private val formatPlannedRepair: (Int, PlannedKinshipRepair) -> String = ReconciliationDiagnostics::defaultFormatPlannedRepair,
+    private val heroIdentityDao: HeroIdentityDao? = null,
 ) {
     data class Result(
         val state: DayTickWorldState,
@@ -80,12 +82,14 @@ internal class ReconciliationOrchestrator(
         organizationEvidenceDao?.recordOrganizationEvidence(key, playerHeroId.value, rawEvent)
         bondEvidenceDao?.recordBondEvidence(key, rawEvent)
         heroDirectoryDao?.let { HeroDirectoryRecorder.record(it, key, rawEvent) }
+        heroIdentityDao?.recordHeroIdentities(key, rawEvent)
 
         diagnostics.markStage("recordObservations")
         val state = loader.dayTick(campaign, playerHeroId, tick, gameDay, effectiveProfile, sessionEpoch)
         val afterLoadNs = nanoTime()
         val loadedRelationshipCount = state.relationships.size
         diagnostics.markStage("loadWorld")
+        state.family?.identities?.let(diagnostics::onHeroIdentities)
         if (effectiveProfile != null) {
             diagnostics.onScenarioProofRejected(state.family?.verification?.failure)
         }

@@ -1,0 +1,521 @@
+package io.github.hvtklab.heroai.server.service
+
+import io.github.hvtklab.heroai.contract.common.CampaignRef
+import io.github.hvtklab.heroai.contract.common.GameDate
+import io.github.hvtklab.heroai.contract.common.id.HeroId
+import io.github.hvtklab.heroai.contract.common.id.ScenarioId
+import io.github.hvtklab.heroai.contract.event.BridgeSendEventsRequest
+import io.github.hvtklab.heroai.contract.event.DayTickEvent
+import io.github.hvtklab.heroai.contract.hero.HeroGender
+import io.github.hvtklab.heroai.contract.hero.HeroRef
+import io.github.hvtklab.heroai.contract.hero.HeroSnapshot
+import io.github.hvtklab.heroai.contract.session.BridgeSyncSessionRequest
+import io.github.hvtklab.heroai.contract.session.ContractProtocol
+import io.github.hvtklab.heroai.contract.social.lookup.LookupFactCode
+import io.github.hvtklab.heroai.contract.social.lookup.LookupFilter
+import io.github.hvtklab.heroai.contract.social.lookup.LookupPartnerStatus
+import io.github.hvtklab.heroai.contract.social.lookup.LookupSiblingCertainty
+import io.github.hvtklab.heroai.contract.social.model.SiblingRole
+import io.github.hvtklab.heroai.contract.social.observation.NativeFamilySnapshot
+import io.github.hvtklab.heroai.contract.social.observation.NativeHeroIdentitySnapshot
+import io.github.hvtklab.heroai.contract.social.observation.NativeSocialSnapshot
+import io.github.hvtklab.heroai.server.domain.social.feature.battle.BattleBondProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.decay.MonthlyDecayProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.interaction.DailySocialProcessor
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalEligibility
+import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalFamilyDecision
+import io.github.hvtklab.heroai.server.domain.social.model.EvidenceCoverageStatus
+import io.github.hvtklab.heroai.server.domain.social.model.HeroIdentityResolver
+import io.github.hvtklab.heroai.server.domain.social.model.IdentityQuarantineReason
+import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
+import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
+import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
+import java.io.File
+import java.nio.file.Files
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+
+class NativeHeroIdentityResolutionTest {
+    private data class Env(
+        val dir: File,
+        val db: HeroAiDatabase,
+        val tx: RoomTransactionRunner,
+        val proofs: ScenarioProofStore,
+        val session: SessionService,
+        val processor: GameEventProcessor,
+        val overview: SocialOverviewService,
+    ) : AutoCloseable {
+        override fun close() {
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun openEnv(prefix: String): Env {
+        val dir = Files.createTempDirectory(prefix).toFile()
+        val db = openHeroAiDatabase(File(dir, "memory.db").absolutePath)
+        val tx = RoomTransactionRunner(db)
+        val proofs = ScenarioProofStore()
+        val session = SessionService(
+            campaignDao = db.campaignDao(),
+            memoryDao = db.memoryDao(),
+            relationshipDao = db.relationshipDao(),
+            pendingCommandDao = db.pendingCommandDao(),
+            transactionRunner = tx,
+            pendingChoiceDao = db.pendingChoiceDao(),
+            bridgeSessionDao = db.bridgeSessionDao(),
+            bondEvidenceDao = db.bondEvidenceDao(),
+            socialBondDao = db.socialBondDao(),
+            nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
+            familyEvidenceDao = db.familyEvidenceDao(),
+            organizationEvidenceDao = db.organizationEvidenceDao(),
+            heroDirectoryDao = db.heroDirectoryDao(),
+            heroIdentityDao = db.heroIdentityDao(),
+            onCampaignReset = { proofs.clear() },
+        )
+        val processor = GameEventProcessor(
+            campaignDao = db.campaignDao(),
+            memoryDao = db.memoryDao(),
+            relationshipDao = db.relationshipDao(),
+            pendingCommandDao = db.pendingCommandDao(),
+            battleBondProcessor = BattleBondProcessor(random = Random(1)),
+            dailySocialProcessor = DailySocialProcessor(random = Random(1)),
+            monthlyDecayProcessor = MonthlyDecayProcessor(),
+            transactionRunner = tx,
+            pendingChoiceDao = db.pendingChoiceDao(),
+            bridgeSessionDao = db.bridgeSessionDao(),
+            playerCrushDao = db.playerCrushDao(),
+            bondEvidenceDao = db.bondEvidenceDao(),
+            socialBondDao = db.socialBondDao(),
+            nativeOutgoingBaselineDao = db.nativeOutgoingBaselineDao(),
+            familyEvidenceDao = db.familyEvidenceDao(),
+            organizationEvidenceDao = db.organizationEvidenceDao(),
+            heroDirectoryDao = db.heroDirectoryDao(),
+            heroIdentityDao = db.heroIdentityDao(),
+            scenarioProofs = proofs,
+        )
+        val overview = SocialOverviewService.fromDatabase(db, session, tx, proofs)
+        return Env(dir, db, tx, proofs, session, processor, overview)
+    }
+
+    private val elevenCaoPairs: List<Pair<HeroId, HeroId>> = listOf(
+        HeroId("WJ1029215") to HeroId("WJ0"),   // Cao Biao
+        HeroId("WJ10425") to HeroId("WJ1"),     // Cao Yu
+        HeroId("WJ10966") to HeroId("WJ2"),     // Cao Xuan
+        HeroId("WJ10644") to HeroId("WJ3"),     // Cao Xiong
+        HeroId("WJ10817") to HeroId("WJ4"),     // Cao Ju
+        HeroId("WJ10109") to HeroId("WJ5"),     // Cao Zhang
+        HeroId("WJ1015515") to HeroId("WJ6"),   // Cao Hua
+        HeroId("WJ1014515") to HeroId("WJ7"),   // Cao Chong
+        HeroId("WJ10968") to HeroId("WJ8"),     // Cao Xian
+        HeroId("WJ10112") to HeroId("WJ9"),     // Cao Zhi
+        HeroId("WJ10199") to HeroId("WJ10"),    // Cao Jie
+    )
+
+    @Test
+    fun i01_and_i02_caoPiLookupShowsSingleActiveCaoZhiAndReverseQueryMatches() = runBlocking {
+        openEnv("f1-i01-i02").use { env ->
+            val caoCao = HeroId("WJ10001")
+            val bianShi = HeroId("WJ10134")
+            val caoPi = HeroId("WJ10104")
+            val caoZhiHist = HeroId("WJ10112")
+            val caoZhiRuntime = HeroId("WJ9")
+            val date = GameDate(200, 6, 14)
+
+            val key = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(caoCao, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = date,
+                    playerHero = HeroRef(caoCao, "Cao Cao"),
+                    sessionEpoch = 1L,
+                ),
+            ).campaignKey
+
+            val heroes = listOf(
+                HeroSnapshot(caoCao, "Cao Cao", gender = HeroGender.MALE),
+                HeroSnapshot(bianShi, "Lady Bian", gender = HeroGender.FEMALE),
+                HeroSnapshot(
+                    caoPi, "Cao Pi", gender = HeroGender.MALE,
+                    nativeSocial = NativeSocialSnapshot(
+                        scenarioFamily = NativeFamilySnapshot(
+                            fathers = setOf(caoCao),
+                            mothers = setOf(bianShi),
+                            siblings = mapOf(caoZhiHist to SiblingRole.BROTHER),
+                        ),
+                        liveFamily = NativeFamilySnapshot(
+                            fathers = setOf(caoCao),
+                            mothers = setOf(bianShi),
+                            siblings = mapOf(caoZhiHist to SiblingRole.SIBLING, caoZhiRuntime to SiblingRole.SIBLING),
+                        ),
+                    ),
+                ),
+                HeroSnapshot(
+                    caoZhiRuntime, "Cao Zhi", gender = HeroGender.MALE,
+                    nativeSocial = NativeSocialSnapshot(
+                        liveFamily = NativeFamilySnapshot(fathers = setOf(caoCao), mothers = setOf(bianShi)),
+                    ),
+                ),
+            )
+
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = key,
+                    sessionEpoch = 1L,
+                    batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = date,
+                            heroes = heroes,
+                            referencedHeroNames = mapOf(caoZhiHist to "Cao Zhi"),
+                            deceasedHeroIds = setOf(caoZhiHist),
+                            heroIdentities = NativeHeroIdentitySnapshot(mapOf(caoZhiHist to caoZhiRuntime)),
+                        ),
+                    ),
+                ),
+            )
+
+            // I01: Cao Pi's Lookup has ONE active Cao Zhi (WJ9), FULL BROTHER, no WJ10112 row, no false DECEASED.
+            val piLookup = requireNotNull(env.overview.journal(key.value, 1L, caoPi).lookup)
+            assertFalse(piLookup.rows.any { it.partner.heroId == caoZhiHist })
+            val zhiRow = piLookup.rows.single { it.partner.heroId == caoZhiRuntime }
+            assertEquals(LookupPartnerStatus.ACTIVE, zhiRow.partnerStatus)
+            val siblingFact = zhiRow.facts.single { it.code == LookupFactCode.BROTHER || it.code == LookupFactCode.SIBLING }
+            assertEquals(LookupFactCode.BROTHER, siblingFact.code)
+            assertEquals(LookupSiblingCertainty.FULL, siblingFact.siblingCertainty)
+
+            // I02: Querying by WJ9 and by WJ10112 returns identical canonical Lookup with Cao Pi and zero self-row.
+            val byRuntime = requireNotNull(env.overview.journal(key.value, 1L, caoZhiRuntime).lookup)
+            val byHistorical = requireNotNull(env.overview.journal(key.value, 1L, caoZhiHist).lookup)
+            assertEquals(caoZhiRuntime, byRuntime.selectedHeroId)
+            assertEquals(byRuntime, byHistorical)
+            assertFalse(byRuntime.rows.any { it.partner.heroId == caoZhiRuntime || it.partner.heroId == caoZhiHist })
+            assertTrue(byRuntime.rows.any { it.partner.heroId == caoPi && LookupFilter.FAMILY in it.filters })
+        }
+    }
+
+    @Test
+    fun i03_elevenCaoPairsCollapse37FamilyRowsTo26OrderIndependently() = runBlocking {
+        suspend fun runOrder(reverse: Boolean): Int {
+            openEnv("f1-i03-$reverse").use { env ->
+                val caoCao = HeroId("WJ10001")
+                val caoPi = HeroId("WJ10104")
+                val date = GameDate(200, 6, 14)
+                val key = env.session.syncSession(
+                    BridgeSyncSessionRequest(
+                        schemaVersion = ContractProtocol.VERSION,
+                        campaign = CampaignRef(caoCao, ScenarioId("S10102"), "Cao Cao", 155),
+                        currentDate = date,
+                        playerHero = HeroRef(caoCao, "Cao Cao"),
+                        sessionEpoch = 1L,
+                    ),
+                ).campaignKey
+
+                // 15 non-aliased family members + 11 aliased siblings (22 raw IDs -> 11 canonical) = 26 canonical Family rows.
+                // Without alias resolution: 15 + 22 = 37 Family rows!
+                val distinctRelatives = (1..14).map { HeroId("REL_$it") } // + caoCao = 15 distinct
+                val allSiblingIds = elevenCaoPairs.flatMap { listOf(it.first, it.second) } + distinctRelatives
+                val baseHeroes = buildList {
+                    add(HeroSnapshot(caoCao, "Cao Cao"))
+                    add(
+                        HeroSnapshot(
+                            caoPi, "Cao Pi",
+                            nativeSocial = NativeSocialSnapshot(
+                                liveFamily = NativeFamilySnapshot(
+                                    fathers = setOf(caoCao),
+                                    siblings = allSiblingIds.associateWith { SiblingRole.SIBLING },
+                                ),
+                            ),
+                        ),
+                    )
+                    for (rel in distinctRelatives) {
+                        add(HeroSnapshot(rel, "Relative ${rel.value}"))
+                    }
+                    for ((_, run) in elevenCaoPairs) {
+                        add(HeroSnapshot(run, "Child ${run.value}"))
+                    }
+                }
+                val heroes = if (reverse) baseHeroes.reversed() else baseHeroes
+                val pairs = if (reverse) elevenCaoPairs.reversed() else elevenCaoPairs
+                val map = linkedMapOf<HeroId, HeroId>().apply { pairs.forEach { put(it.first, it.second) } }
+                val refNames = elevenCaoPairs.associate { (hist, run) -> hist to "Child ${run.value}" }
+
+                env.processor.process(
+                    BridgeSendEventsRequest(
+                        campaignKey = key,
+                        sessionEpoch = 1L,
+                        batchSequence = 1L,
+                        events = listOf(
+                            DayTickEvent(
+                                date = date,
+                                heroes = heroes,
+                                referencedHeroNames = refNames,
+                                deceasedHeroIds = elevenCaoPairs.mapTo(hashSetOf()) { it.first },
+                                heroIdentities = NativeHeroIdentitySnapshot(map),
+                            ),
+                        ),
+                    ),
+                )
+                val piLookup = requireNotNull(env.overview.journal(key.value, 1L, caoPi).lookup)
+                val familyRows = piLookup.rows.filter { LookupFilter.FAMILY in it.filters }
+                for ((hist, run) in elevenCaoPairs) {
+                    assertFalse(familyRows.any { it.partner.heroId == hist }, "Historical ${hist.value} leaked")
+                    assertTrue(familyRows.any { it.partner.heroId == run }, "Runtime ${run.value} missing")
+                }
+                return familyRows.size
+            }
+        }
+
+        val forwardCount = runOrder(reverse = false)
+        val reverseCount = runOrder(reverse = true)
+        assertEquals(26, forwardCount)
+        assertEquals(26, reverseCount)
+    }
+
+    @Test
+    fun i04_i05_i06_i07_i08_crossCampaignWj0NoHeuristicsCoverageAndRewind() = runBlocking {
+        openEnv("f1-i04-i08").use { env ->
+            val day10 = GameDate(200, 6, 10)
+            val day11 = GameDate(200, 6, 11)
+            val day12 = GameDate(200, 6, 12)
+            val caoCao = HeroId("WJ10001")
+            val maChao = HeroId("WJ10050")
+            val wj0 = HeroId("WJ0")
+            val caoBiaoHist = HeroId("WJ1029215")
+            val maJiHist = HeroId("WJ11049")
+
+            // Campaign A: WJ1029215 (Cao Biao) -> WJ0.
+            val keyA = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(caoCao, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day10,
+                    playerHero = HeroRef(caoCao, "Cao Cao"),
+                    sessionEpoch = 1L,
+                ),
+            ).campaignKey
+            // I05: Two unaliased heroes with same name and same father remain separate!
+            val twin1 = HeroId("TWIN_1")
+            val twin2 = HeroId("TWIN_2")
+            val heroesA = listOf(
+                HeroSnapshot(
+                    caoCao, "Cao Cao",
+                    nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(caoBiaoHist, wj0))),
+                ),
+                HeroSnapshot(
+                    wj0, "Cao Biao",
+                    nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(caoCao))),
+                ),
+                HeroSnapshot(twin1, "Same Name", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(caoCao)))),
+                HeroSnapshot(twin2, "Same Name", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(caoCao)))),
+            )
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = keyA, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day10, heroes = heroesA,
+                            referencedHeroNames = mapOf(caoBiaoHist to "Cao Biao"),
+                            deceasedHeroIds = setOf(caoBiaoHist),
+                            heroIdentities = NativeHeroIdentitySnapshot(mapOf(caoBiaoHist to wj0)),
+                        ),
+                    ),
+                ),
+            )
+
+            val lookupA1 = requireNotNull(env.overview.journal(keyA.value, 1L, caoCao).lookup)
+            assertEquals("Cao Biao", lookupA1.rows.single { it.partner.heroId == wj0 }.partner.name)
+            assertFalse(lookupA1.rows.any { it.partner.heroId == caoBiaoHist })
+            // I05: Twins without alias remain 2 distinct rows.
+            assertTrue(lookupA1.rows.any { it.partner.heroId == twin1 })
+            assertTrue(lookupA1.rows.any { it.partner.heroId == twin2 })
+
+            // I06: Unavailable (null) on day11 preserves prior active alias; confirmed empty ({}) on day12 closes it.
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = keyA, sessionEpoch = 1L, batchSequence = 2L,
+                    events = listOf(DayTickEvent(date = day11, heroes = heroesA, deceasedHeroIds = setOf(caoBiaoHist), heroIdentities = null)),
+                ),
+            )
+            assertEquals(1, env.db.heroIdentityDao().findAliasesAt(keyA.value, day11.gameDay).size)
+            assertEquals(EvidenceCoverageStatus.UNAVAILABLE, env.db.heroIdentityDao().findLatestCoverageAt(keyA.value, day11.gameDay)?.status)
+
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = keyA, sessionEpoch = 1L, batchSequence = 3L,
+                    events = listOf(DayTickEvent(date = day12, heroes = heroesA, deceasedHeroIds = setOf(caoBiaoHist), heroIdentities = NativeHeroIdentitySnapshot(emptyMap()))),
+                ),
+            )
+            assertTrue(env.db.heroIdentityDao().findAliasesAt(keyA.value, day12.gameDay).isEmpty())
+            assertEquals(EvidenceCoverageStatus.EMPTY, env.db.heroIdentityDao().findLatestCoverageAt(keyA.value, day12.gameDay)?.status)
+
+            // I08: Rewind campaign A back to day10 restores the alias and PRESENT coverage!
+            env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(caoCao, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day10,
+                    playerHero = HeroRef(caoCao, "Cao Cao"),
+                    sessionEpoch = 2L,
+                ),
+            )
+            assertEquals(1, env.db.heroIdentityDao().findAliasesAt(keyA.value, day10.gameDay).size)
+            assertEquals(EvidenceCoverageStatus.PRESENT, env.db.heroIdentityDao().findLatestCoverageAt(keyA.value, day10.gameDay)?.status)
+
+            // I04: Switch to Campaign B (Ma Chao, WJ11049 -> WJ0 = Ma Ji) in the SAME DB, then back to Campaign A!
+            val keyB = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(maChao, ScenarioId("S10102"), "Ma Chao", 176),
+                    currentDate = day10,
+                    playerHero = HeroRef(maChao, "Ma Chao"),
+                    sessionEpoch = 3L,
+                ),
+            ).campaignKey
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = keyB, sessionEpoch = 3L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = day10,
+                            heroes = listOf(
+                                HeroSnapshot(maChao, "Ma Chao", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(children = setOf(maJiHist, wj0)))),
+                                HeroSnapshot(wj0, "Ma Ji", nativeSocial = NativeSocialSnapshot(liveFamily = NativeFamilySnapshot(fathers = setOf(maChao)))),
+                            ),
+                            referencedHeroNames = mapOf(maJiHist to "Ma Ji"),
+                            deceasedHeroIds = setOf(maJiHist),
+                            heroIdentities = NativeHeroIdentitySnapshot(mapOf(maJiHist to wj0)),
+                        ),
+                    ),
+                ),
+            )
+            val lookupB = requireNotNull(env.overview.journal(keyB.value, 3L, maChao).lookup)
+            assertEquals("Ma Ji", lookupB.rows.single { it.partner.heroId == wj0 }.partner.name)
+
+            // Switch back to Campaign A -> WJ0 is still Cao Biao with zero leakage from Ma Chao.
+            env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(caoCao, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = day10,
+                    playerHero = HeroRef(caoCao, "Cao Cao"),
+                    sessionEpoch = 4L,
+                ),
+            )
+            val lookupABack = requireNotNull(env.overview.journal(keyA.value, 4L, caoCao).lookup)
+            assertEquals("Cao Biao", lookupABack.rows.single { it.partner.heroId == wj0 }.partner.name)
+            assertFalse(lookupABack.rows.any { it.partner.heroId == maJiHist })
+        }
+    }
+
+    @Test
+    fun i09_i10_i14_eligibilitySelfBlockCrushBlockAndDeterministicAnomalyQuarantine() = runBlocking {
+        // I14: Self-map, cycle, chain, duplicate target, duplicate source, and both-active are quarantined deterministically.
+        val rawAnomalies = listOf(
+            "SELF" to "SELF",
+            "CYC_A" to "CYC_B",
+            "CYC_B" to "CYC_A",
+            "CH_1" to "CH_2",
+            "CH_2" to "CH_3",
+            "DUP_T1" to "SHARED_R",
+            "DUP_T2" to "SHARED_R",
+            "DUP_H" to "R1",
+            "DUP_H" to "R2",
+            "BOTH_H" to "BOTH_R",
+            "WJ10112" to "WJ9", // Valid entry must survive!
+        )
+        val r1 = HeroIdentityResolver.fromPairs(rawAnomalies, activeHeroIds = setOf("BOTH_H", "BOTH_R", "WJ9"))
+        val r2 = HeroIdentityResolver.fromPairs(rawAnomalies.reversed(), activeHeroIds = setOf("BOTH_H", "BOTH_R", "WJ9"))
+        assertEquals(r1.quarantined, r2.quarantined)
+        assertEquals(1, r1.appliedCount)
+        assertEquals("WJ9", r1.canonicalId("WJ10112"))
+        assertEquals("SELF", r1.canonicalId("SELF"))
+        assertTrue(r1.isQuarantined("SELF"))
+        assertTrue(r1.isQuarantined("CYC_A"))
+        assertTrue(r1.isQuarantined("CH_1"))
+        assertTrue(r1.isQuarantined("SHARED_R"))
+        assertTrue(r1.isQuarantined("DUP_H"))
+        assertTrue(r1.isQuarantined("BOTH_H"))
+        assertFalse(r1.isQuarantined("WJ9"))
+        assertTrue(r1.quarantined.any { it.reason == IdentityQuarantineReason.SELF_MAPPING })
+        assertTrue(r1.quarantined.any { it.reason == IdentityQuarantineReason.CHAIN_OR_CYCLE })
+        assertTrue(r1.quarantined.any { it.reason == IdentityQuarantineReason.DUPLICATE_RUNTIME })
+        assertTrue(r1.quarantined.any { it.reason == IdentityQuarantineReason.DUPLICATE_HISTORICAL })
+        assertTrue(r1.quarantined.any { it.reason == IdentityQuarantineReason.BOTH_ENDPOINTS_ACTIVE })
+
+        // I10: ProposalEligibility blocks self-proposal across alias and blocks kinship across alias; Crush blocked too.
+        openEnv("f1-i10").use { env ->
+            val caoCao = HeroId("WJ10001")
+            val caoZhiHist = HeroId("WJ10112")
+            val caoZhiRuntime = HeroId("WJ9")
+            val date = GameDate(200, 6, 14)
+            val key = env.session.syncSession(
+                BridgeSyncSessionRequest(
+                    schemaVersion = ContractProtocol.VERSION,
+                    campaign = CampaignRef(caoCao, ScenarioId("S10102"), "Cao Cao", 155),
+                    currentDate = date,
+                    playerHero = HeroRef(caoCao, "Cao Cao"),
+                    sessionEpoch = 1L,
+                ),
+            ).campaignKey
+
+            // Family edge recorded ONLY on historical ID WJ10112 (player's child list), plus collapsed self-edge WJ9 -> WJ10112!
+            env.processor.process(
+                BridgeSendEventsRequest(
+                    campaignKey = key, sessionEpoch = 1L, batchSequence = 1L,
+                    events = listOf(
+                        DayTickEvent(
+                            date = date,
+                            heroes = listOf(
+                                HeroSnapshot(
+                                    caoCao, "Cao Cao",
+                                    nativeSocial = NativeSocialSnapshot(
+                                        liveFamily = NativeFamilySnapshot(children = setOf(caoZhiHist)),
+                                    ),
+                                ),
+                                HeroSnapshot(
+                                    caoZhiRuntime, "Cao Zhi",
+                                    nativeSocial = NativeSocialSnapshot(
+                                        liveFamily = NativeFamilySnapshot(
+                                            siblings = mapOf(caoZhiHist to SiblingRole.SIBLING), // I09: collapses to self-edge!
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            referencedHeroNames = mapOf(caoZhiHist to "Cao Zhi"),
+                            deceasedHeroIds = setOf(caoZhiHist),
+                            heroIdentities = NativeHeroIdentitySnapshot(mapOf(caoZhiHist to caoZhiRuntime)),
+                        ),
+                    ),
+                ),
+            )
+
+            val loader = WorldContextLoader(
+                env.db.familyEvidenceDao(), env.db.organizationEvidenceDao(), env.db.heroDirectoryDao(),
+                env.db.relationshipDao(), socialBondDao = env.db.socialBondDao(),
+                bondEvidenceDao = env.db.bondEvidenceDao(), heroIdentityDao = env.db.heroIdentityDao(),
+            )
+            val prepared = requireNotNull(loader.evidence(key.value, date.gameDay, "S10102", null).family)
+
+            // Cannot propose to self via alias.
+            val selfCheck = ProposalEligibility.checkByIds(caoZhiHist, caoZhiRuntime, ProposalKind.CONFESS, false, prepared)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, selfCheck.decision)
+            assertEquals("same_hero", selfCheck.reason)
+
+            // Kinship between player (WJ10001) and runtime WJ9 is blocked even though edge was only on WJ10112!
+            val kinCheck = ProposalEligibility.checkByIds(caoCao, caoZhiRuntime, ProposalKind.CONFESS, false, prepared)
+            assertEquals(ProposalFamilyDecision.BLOCKED_CONFIRMED_KINSHIP, kinCheck.decision)
+
+            // Crush on WJ9 is blocked!
+            assertFalse(env.overview.journal(key.value, 1L, caoZhiRuntime).canMarkCrush)
+            assertNull(env.overview.setCrush(key.value, 1L, caoZhiRuntime, isCrush = true))
+        }
+    }
+}

@@ -45,6 +45,7 @@ import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.HeroIdentityDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.CampaignDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
@@ -108,6 +109,7 @@ class GameEventProcessor(
     private val familyEvidenceDao: FamilyEvidenceDao? = null,
     private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
     private val heroDirectoryDao: HeroDirectoryDao? = null,
+    private val heroIdentityDao: HeroIdentityDao? = null,
     private val nanoTime: () -> Long = System::nanoTime,
     private val slowThresholdMs: Long = SLOW_THRESHOLD_MS,
     private val slowLog: (String) -> Unit = { logger.warn(it) },
@@ -135,11 +137,13 @@ class GameEventProcessor(
     private val worldContexts = WorldContextLoader(
         familyEvidenceDao, organizationEvidenceDao, heroDirectoryDao, relationshipDao,
         pendingCommandDao, pendingChoiceDao, playerCrushDao, socialBondDao, nativeOutgoingBaselineDao, bondEvidenceDao, log,
+        heroIdentityDao = heroIdentityDao,
     )
     private val reconciliationOrchestrator = ReconciliationOrchestrator(
         worldContexts, relationshipDao, pendingCommandDao, pendingChoiceDao, playerCrushDao, bondEvidenceDao,
         socialBondDao, nativeOutgoingBaselineDao, familyEvidenceDao, organizationEvidenceDao, heroDirectoryDao,
         nextCommandId, ::recordNativeMemory, ::enqueueCommands, nanoTime, log, stageClock,
+        heroIdentityDao = heroIdentityDao,
     )
 
     /**

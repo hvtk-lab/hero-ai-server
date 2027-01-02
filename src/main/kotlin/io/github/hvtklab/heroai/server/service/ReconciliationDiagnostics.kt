@@ -7,6 +7,7 @@ import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.contract.social.model.HeroPair
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalFamilyCheck
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.VanillaVerificationFailure
+import io.github.hvtklab.heroai.server.domain.social.model.HeroIdentityResolver
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.logging.DiagLog
 import org.slf4j.Logger
@@ -65,6 +66,23 @@ internal class ReconciliationDiagnostics(
                 ),
             )
         }
+    }
+
+    fun onHeroIdentities(identities: HeroIdentityResolver) {
+        if (!log.isDebugEnabled) return
+        if (identities.receivedCount == 0) return
+        val reasons = identities.quarantined.map { it.reason.name }.distinct().sorted().joinToString(",")
+        log.debug(
+            DiagLog.line(
+                "hero_identity_resolution",
+                "campaignKey" to campaignKey,
+                "gameDay" to gameDay,
+                "received" to identities.receivedCount,
+                "applied" to identities.appliedCount,
+                "quarantined" to identities.quarantined.size,
+                "reasons" to reasons.ifEmpty { null },
+            ),
+        )
     }
 
     fun onBondConflicts(conflicts: List<BondClaimConflict>) {

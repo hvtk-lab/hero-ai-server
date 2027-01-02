@@ -46,6 +46,7 @@ fun main(args: Array<String>) {
         familyEvidenceDao = database.familyEvidenceDao(),
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
+        heroIdentityDao = database.heroIdentityDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
         onCampaignReset = { scenarioProofs.clear() },
     )
@@ -68,6 +69,7 @@ fun main(args: Array<String>) {
         familyEvidenceDao = database.familyEvidenceDao(),
         organizationEvidenceDao = database.organizationEvidenceDao(),
         heroDirectoryDao = database.heroDirectoryDao(),
+        heroIdentityDao = database.heroIdentityDao(),
         nativeOutgoingBaselineDao = database.nativeOutgoingBaselineDao(),
         scenarioProofs = scenarioProofs,
     )

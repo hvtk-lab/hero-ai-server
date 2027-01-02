@@ -27,6 +27,7 @@ import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BridgeSessionDao
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.HeroIdentityDao
 import io.github.hvtklab.heroai.server.infra.database.dao.MemoryDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.PlayerCrushDao
@@ -53,10 +54,12 @@ class SocialOverviewService(
     private val organizationEvidenceDao: OrganizationEvidenceDao? = null,
     private val heroDirectoryDao: HeroDirectoryDao? = null,
     private val bondEvidenceDao: BondEvidenceDao? = null,
+    private val heroIdentityDao: HeroIdentityDao? = null,
 ) {
     private val worldContexts = WorldContextLoader(
         familyEvidenceDao, organizationEvidenceDao, heroDirectoryDao, relationshipDao,
         socialBondDao = socialBondDao, bondEvidenceDao = bondEvidenceDao, log = log,
+        heroIdentityDao = heroIdentityDao,
     )
 
     suspend fun overview(): SocialOverviewDto = transactionRunner.inTransaction {
@@ -116,6 +119,7 @@ class SocialOverviewService(
             organizationEvidenceDao = database.organizationEvidenceDao(),
             heroDirectoryDao = database.heroDirectoryDao(),
             bondEvidenceDao = database.bondEvidenceDao(),
+            heroIdentityDao = database.heroIdentityDao(),
         )
     }
 
@@ -168,14 +172,16 @@ class SocialOverviewService(
                 }
             }
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
-            val isCrush = heroId != null && heroId.value in crushHeroIds
-            val canMarkCrush = if (world != null && playerId != null && playerId != heroId) {
-                val pair = world.relationship(heroId, playerId)
+            val canonicalHeroId = heroId?.let { world?.identities?.canonicalId(it) ?: it }
+            val canonicalPlayerId = playerId?.let { world?.identities?.canonicalId(it) ?: it }
+            val isCrush = canonicalHeroId != null && (canonicalHeroId.value in crushHeroIds || heroId.value in crushHeroIds)
+            val canMarkCrush = if (world != null && canonicalHeroId != null && canonicalPlayerId != null && canonicalPlayerId != canonicalHeroId) {
+                val pair = world.relationship(canonicalHeroId, canonicalPlayerId)
                 val hasBlockingBond = !world.bondEvidenceAvailable ||
-                    heroId in SocialBondReconciler.blockingPlayerCrushPartners(playerId, pair.episodes, pair.nativeBonds)
+                    canonicalHeroId in SocialBondReconciler.blockingPlayerCrushPartners(canonicalPlayerId, pair.episodes, pair.nativeBonds)
                 PlayerCrushPolicy.evaluate(
-                    playerHeroId = playerId,
-                    targetHeroId = heroId,
+                    playerHeroId = canonicalPlayerId,
+                    targetHeroId = canonicalHeroId,
                     hasBlockingSpecialRole = hasBlockingBond,
                     preparedFamily = world.evidence.family,
                     familyEvidenceAvailable = world.evidence.familyAvailable,

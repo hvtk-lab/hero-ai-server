@@ -99,6 +99,11 @@ internal object KinshipBondReconciler {
 
         for ((pair, bonds) in candidates) {
             if (playerHeroId in pair.toList() || pair in pendingBondPairs) continue
+            if (familyEvidence.identities.isQuarantined(pair.heroA.value) ||
+                familyEvidence.identities.isQuarantined(pair.heroB.value)
+            ) {
+                continue
+            }
             if (BondType.SPOUSE in bonds) continue // Native spouse separation stays disabled.
             val paths = familyEvidence.prohibitedPaths(pair.heroA.value, pair.heroB.value)
             if (paths.isEmpty()) continue

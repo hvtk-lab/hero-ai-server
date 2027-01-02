@@ -3,6 +3,7 @@ package io.github.hvtklab.heroai.server.service
 import io.github.hvtklab.heroai.contract.social.model.BondType
 import io.github.hvtklab.heroai.server.domain.social.feature.milestone.MilestoneEligibility
 import io.github.hvtklab.heroai.server.domain.social.model.BondEvidenceType
+import io.github.hvtklab.heroai.server.domain.social.model.HeroIdentityResolver
 import io.github.hvtklab.heroai.server.domain.social.model.isRomantic
 import io.github.hvtklab.heroai.contract.ContractJson
 import io.github.hvtklab.heroai.contract.command.AdjustRelationMetricsCommand
@@ -31,6 +32,7 @@ import io.github.hvtklab.heroai.server.domain.social.model.OrganizationAffiliati
 import io.github.hvtklab.heroai.server.infra.database.dao.FamilyEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.BondEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.HeroDirectoryDao
+import io.github.hvtklab.heroai.server.infra.database.dao.HeroIdentityDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceDao
 import io.github.hvtklab.heroai.server.infra.database.dao.OrganizationEvidenceSnapshot
 import io.github.hvtklab.heroai.server.infra.database.entity.FamilyEvidenceCoverageEntity
@@ -46,6 +48,7 @@ internal class WorldEvidence(
     val familyCoverage: List<FamilyEvidenceCoverageEntity>,
     val familyAvailable: Boolean,
     organizationSnapshot: OrganizationEvidenceSnapshot?,
+    val identities: HeroIdentityResolver = HeroIdentityResolver.EMPTY,
 ) {
     val organizations: OrganizationAffiliationExplanation? by lazy(LazyThreadSafetyMode.NONE) {
         organizationSnapshot?.let {
@@ -67,7 +70,17 @@ internal class WorldContextLoader(
     private val nativeOutgoingBaselineDao: NativeOutgoingBaselineDao? = null,
     private val bondEvidenceDao: BondEvidenceDao? = null,
     private val log: Logger = DiagLog.bridge,
+    private val heroIdentityDao: HeroIdentityDao? = null,
 ) {
+    suspend fun identities(
+        campaignKey: String,
+        cutoffDay: Int,
+        activeHeroIds: Set<String> = emptySet(),
+    ): HeroIdentityResolver {
+        val aliases = heroIdentityDao?.findAliasesAt(campaignKey, cutoffDay).orEmpty()
+        return HeroIdentityResolver.fromEntities(aliases, activeHeroIds)
+    }
+
     suspend fun evidence(
         campaignKey: String,
         cutoffDay: Int,
@@ -75,7 +88,9 @@ internal class WorldContextLoader(
         scenarioProfile: NativeScenarioProfileSnapshot?,
         tolerateUnreadableFamily: Boolean = false,
         sessionEpoch: Long? = null,
+        activeHeroIds: Set<String> = emptySet(),
     ): WorldEvidence {
+        val identities = identities(campaignKey, cutoffDay, activeHeroIds)
         var familyAvailable = true
         val family = try {
             families?.snapshotAt(campaignKey, cutoffDay)
@@ -96,18 +111,50 @@ internal class WorldContextLoader(
                 organizationCoverage = organization?.coverage.orEmpty(),
                 scenarioProfile = scenarioProfile,
                 sessionEpoch = sessionEpoch,
+                identities = identities,
             )
         }
-        return WorldEvidence(campaignKey, cutoffDay, prepared, family?.coverage.orEmpty(), familyAvailable, organization)
+        return WorldEvidence(campaignKey, cutoffDay, prepared, family?.coverage.orEmpty(), familyAvailable, organization, identities)
     }
 
-    suspend fun directory(campaignKey: String, cutoffDay: Int, roster: Map<String, String>): Map<String, HeroDirectoryEntry> =
-        buildMap {
+    suspend fun directory(
+        campaignKey: String,
+        cutoffDay: Int,
+        roster: Map<String, String>,
+        identities: HeroIdentityResolver = HeroIdentityResolver.EMPTY,
+    ): Map<String, HeroDirectoryEntry> {
+        val raw = buildMap {
             for ((id, name) in roster) put(id, HeroDirectoryEntry(id, name, LookupPartnerStatus.ACTIVE))
             for (entry in heroes?.findLatestAt(campaignKey, cutoffDay).orEmpty()) {
                 put(entry.heroId, HeroDirectoryEntry(entry.heroId, entry.name, entry.status))
             }
         }
+        return mergeDirectory(raw, identities)
+    }
+
+    private fun mergeDirectory(
+        raw: Map<String, HeroDirectoryEntry>,
+        identities: HeroIdentityResolver,
+    ): Map<String, HeroDirectoryEntry> {
+        if (identities.isEmpty) return raw
+        val merged = linkedMapOf<String, HeroDirectoryEntry>()
+        // First pass: place non-historical (runtime / unaliased) entries so runtime name & status take precedence.
+        for ((id, entry) in raw) {
+            val canonical = identities.canonicalId(id)
+            if (canonical == id) {
+                merged[canonical] = entry
+            }
+        }
+        // Second pass: only fill gaps from historical records when the runtime ID is absent from directory
+        // (never overwriting runtime status/name or fabricating ACTIVE).
+        for ((id, entry) in raw) {
+            val canonical = identities.canonicalId(id)
+            if (canonical != id && canonical !in merged) {
+                merged[canonical] = entry.copy(heroId = canonical)
+            }
+        }
+        return merged
+    }
 
     suspend fun lookup(
         campaignKey: String,
@@ -118,31 +165,86 @@ internal class WorldContextLoader(
         scenarioProfile: NativeScenarioProfileSnapshot?,
         sessionEpoch: Long? = null,
     ): SnapshotWorldContext {
-        val edges = readBondEdgesByHero(campaignKey, selected.value, cutoffDay)
+        val rawDirectory = directory(campaignKey, cutoffDay, roster)
+        val activeHeroIds = rawDirectory.values.asSequence()
+            .filter { it.status == LookupPartnerStatus.ACTIVE }
+            .mapTo(hashSetOf()) { it.heroId }
+        val evidence = evidence(
+            campaignKey, cutoffDay, scenarioId, scenarioProfile,
+            tolerateUnreadableFamily = true, sessionEpoch = sessionEpoch,
+            activeHeroIds = activeHeroIds,
+        )
+        val identities = evidence.identities
+        val canonicalSelected = identities.canonicalId(selected)
+        val knownIds = identities.allKnownIds(canonicalSelected.value)
+        val edges = readBondEdgesForIds(campaignKey, knownIds, cutoffDay)
+        val socialBonds = if (socialBondDao == null) {
+            emptyList()
+        } else if (knownIds.size == 1) {
+            socialBondDao.findByHero(campaignKey, canonicalSelected.value)
+        } else {
+            knownIds.flatMap { id -> socialBondDao.findByHero(campaignKey, id) }.distinctBy { it.id }
+        }
+        val mergedDirectory = mergeDirectory(rawDirectory, identities)
         return SnapshotWorldContext(
-            evidence = evidence(campaignKey, cutoffDay, scenarioId, scenarioProfile, tolerateUnreadableFamily = true, sessionEpoch = sessionEpoch),
-            directory = directory(campaignKey, cutoffDay, roster),
-            relationships = relationshipDao.findActiveByHero(campaignKey, selected.value, cutoffDay),
-            socialBonds = socialBondDao?.findByHero(campaignKey, selected.value).orEmpty(),
+            evidence = evidence,
+            directory = mergedDirectory,
+            relationships = relationshipDao.findActiveByHero(campaignKey, canonicalSelected.value, cutoffDay),
+            socialBonds = socialBonds,
             observations = edges.orEmpty(),
             bondEvidenceAvailable = edges != null,
         )
     }
 
     suspend fun hasBlockingCrushBond(campaignKey: String, cutoffDay: Int, player: HeroId, target: HeroId): Boolean {
-        val pair = HeroPair.of(player, target)
-        val episodes = socialBondDao?.findByPair(campaignKey, pair.heroA.value, pair.heroB.value).orEmpty()
-        if (target in SocialBondReconciler.blockingPlayerCrushPartners(player, episodes, emptyList())) return true
-        val edges = readBondEdgesByHero(campaignKey, player.value, cutoffDay) ?: return true
-        return target in SocialBondReconciler.blockingPlayerCrushPartners(player, episodes, edges)
+        val identities = identities(campaignKey, cutoffDay)
+        val canonicalPlayer = identities.canonicalId(player)
+        val canonicalTarget = identities.canonicalId(target)
+        if (canonicalPlayer == canonicalTarget) return true
+        val playerIds = identities.allKnownIds(canonicalPlayer.value)
+        val targetIds = identities.allKnownIds(canonicalTarget.value)
+        val episodes = buildList {
+            for (pId in playerIds) {
+                for (tId in targetIds) {
+                    if (pId == tId) continue
+                    val pair = HeroPair.of(HeroId(pId), HeroId(tId))
+                    addAll(socialBondDao?.findByPair(campaignKey, pair.heroA.value, pair.heroB.value).orEmpty())
+                }
+            }
+        }.distinctBy { it.id }
+        val normalizedEpisodes = if (identities.isEmpty) episodes else episodes.map { ep ->
+            val a = identities.canonicalId(ep.heroAId)
+            val b = identities.canonicalId(ep.heroBId)
+            if (a == ep.heroAId && b == ep.heroBId) ep else {
+                val pair = HeroPair.of(HeroId(a), HeroId(b))
+                ep.copy(heroAId = pair.heroA.value, heroBId = pair.heroB.value)
+            }
+        }
+        if (canonicalTarget in SocialBondReconciler.blockingPlayerCrushPartners(canonicalPlayer, normalizedEpisodes, emptyList())) return true
+        val edges = readBondEdgesForIds(campaignKey, playerIds, cutoffDay) ?: return true
+        val normalizedEdges = if (identities.isEmpty) edges else edges.mapNotNull { edge ->
+            val owner = identities.canonicalId(edge.ownerId)
+            val tgt = identities.canonicalId(edge.targetId)
+            if (owner == tgt) null else if (owner == edge.ownerId && tgt == edge.targetId) edge else edge.copy(ownerId = owner, targetId = tgt)
+        }
+        return canonicalTarget in SocialBondReconciler.blockingPlayerCrushPartners(canonicalPlayer, normalizedEpisodes, normalizedEdges)
     }
 
-    private suspend fun readBondEdgesByHero(
+    private suspend fun readBondEdgesForIds(
         campaignKey: String,
-        heroId: String,
+        heroIds: Set<String>,
         cutoffDay: Int,
     ): List<BondEvidenceEdgeEntity>? = try {
-        bondEvidenceDao?.findEdgesByHeroAt(campaignKey, heroId, cutoffDay).orEmpty()
+        val dao = bondEvidenceDao
+        if (dao == null) {
+            emptyList()
+        } else if (heroIds.size == 1) {
+            dao.findEdgesByHeroAt(campaignKey, heroIds.single(), cutoffDay)
+        } else {
+            heroIds.flatMap { id -> dao.findEdgesByHeroAt(campaignKey, id, cutoffDay) }
+                .distinctBy { it.id }
+                .sortedWith(compareBy({ it.observedDay }, { it.id }))
+        }
     } catch (failure: Exception) {
         if (failure is CancellationException) throw failure
         log.warn(DiagLog.line("crush_bond_evidence_read_failed", "campaignKey" to campaignKey, "cutoffDay" to cutoffDay), failure)
