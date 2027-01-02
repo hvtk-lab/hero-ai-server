@@ -33,4 +33,32 @@ internal fun downgradeV13TablesToVersion(connection: SQLiteConnection, targetVer
     if (restoreRelationshipsSpecialRole) {
         connection.execSQL("ALTER TABLE relationships ADD COLUMN special_role TEXT")
     }
+    if (targetVersion < 14) {
+        connection.execSQL("DROP TABLE IF EXISTS hero_identity_aliases")
+        connection.execSQL("DROP TABLE IF EXISTS hero_identity_coverage")
+    }
+    if (targetVersion < 12) {
+        connection.execSQL("DROP TABLE IF EXISTS hero_directory")
+    } else if (targetVersion < 15) {
+        connection.execSQL("DROP TABLE IF EXISTS hero_directory")
+        connection.execSQL(
+            """CREATE TABLE hero_directory (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                campaign_key TEXT NOT NULL,
+                hero_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL,
+                observed_day INTEGER NOT NULL,
+                is_reverted INTEGER NOT NULL
+            )""",
+        )
+        connection.execSQL(
+            "CREATE INDEX index_hero_directory_campaign_key_hero_id_observed_day_is_reverted " +
+                "ON hero_directory (campaign_key, hero_id, observed_day, is_reverted)",
+        )
+        connection.execSQL(
+            "CREATE INDEX index_hero_directory_campaign_key_is_reverted_observed_day " +
+                "ON hero_directory (campaign_key, is_reverted, observed_day)",
+        )
+    }
 }
