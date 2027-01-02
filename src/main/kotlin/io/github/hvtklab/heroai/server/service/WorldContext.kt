@@ -171,11 +171,11 @@ internal class SnapshotWorldContext(
             totalRelationPoints !in neutralScoreRange || totalRelationPointsBToA !in neutralScoreRange
 
     private val neutralScoreRange = (FriendshipStages.AT_ODDS_THRESHOLD + 1) until FriendshipStages.ACQUAINTANCE_THRESHOLD
+}
 
-    private fun displayBondRank(bond: BondType): Int = when (bond) {
-        BondType.SPOUSE -> 0
-        BondType.LOVER -> 1
-        BondType.BELOVED -> 2
-        BondType.SWORN_BOND -> 3
-    }
+internal fun displayBondRank(bond: BondType): Int = when (bond) {
+    BondType.SPOUSE -> 0
+    BondType.LOVER -> 1
+    BondType.BELOVED -> 2
+    BondType.SWORN_BOND -> 3
 }

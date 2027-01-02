@@ -90,7 +90,8 @@ class SocialOverviewService(
                 val b = identities.canonicalId(ep.heroBId)
                 if (a == b) null else HeroPair.of(HeroId(a), HeroId(b)) to ep.bondType
             }
-            .toMap()
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, bonds) -> bonds.minBy(::displayBondRank) }
         val preparedFamily = evidence.family
 
         val visibleRelationships = mutableListOf<SocialRelationshipDto>()
@@ -99,7 +100,9 @@ class SocialOverviewService(
             if (visibleRelationships.size >= 50) break
             val canonicalA = identities.canonicalId(rel.heroAId)
             val canonicalB = identities.canonicalId(rel.heroBId)
-            if (canonicalA == canonicalB) continue
+            // Lookup scores belong to the exact runtime pair. Aliases can carry stale
+            // points and stages, even when they sort ahead of the runtime row.
+            if (canonicalA != rel.heroAId || canonicalB != rel.heroBId || canonicalA == canonicalB) continue
             val entryA = mergedDirectory[canonicalA] ?: continue
             val entryB = mergedDirectory[canonicalB] ?: continue
             if (!SocialLookupProjector.isLookupVisibleStatus(entryA.status) ||
@@ -223,8 +226,11 @@ class SocialOverviewService(
                 }
             }
             val crushHeroIds = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
-            val identities = world?.identities ?: HeroIdentityResolver.EMPTY
-            val directory = world?.directory ?: worldContexts.directory(campaignKey, cutoffDay, rosterNames, identities)
+            val (identities, directory) = if (world != null) {
+                world.identities to world.directory
+            } else {
+                crushDirectory(campaignKey, cutoffDay, rosterNames)
+            }
             val canonicalHeroId = heroId?.let(identities::canonicalId)
             val canonicalPlayerId = playerId?.let(identities::canonicalId)
             val isCrush = heroId != null && selectedVisible && (
@@ -276,14 +282,22 @@ class SocialOverviewService(
         val rosterNames = session.latestRosterJson
             ?.let { ContractJson.decodeFromString<Map<String, String>>(it) }
             .orEmpty()
+        val (identities, mergedDirectory) = crushDirectory(campaignKey, cutoffDay, rosterNames)
+        val raw = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
+        PlayerCrushesDto(visibleCrushHeroIds(raw, identities, mergedDirectory))
+    }
+
+    private suspend fun crushDirectory(
+        campaignKey: String,
+        cutoffDay: Int,
+        rosterNames: Map<String, String>,
+    ): Pair<HeroIdentityResolver, Map<String, HeroDirectoryEntry>> {
         val rawDirectory = worldContexts.directory(campaignKey, cutoffDay, rosterNames)
         val activeIds = rawDirectory.values.asSequence()
             .filter { it.status == LookupPartnerStatus.ACTIVE }
             .mapTo(hashSetOf()) { it.heroId }
         val identities = worldContexts.identities(campaignKey, cutoffDay, activeIds)
-        val mergedDirectory = worldContexts.mergeDirectory(rawDirectory, identities)
-        val raw = playerCrushDao?.findHeroIdsByCampaign(campaignKey).orEmpty()
-        PlayerCrushesDto(visibleCrushHeroIds(raw, identities, mergedDirectory))
+        return identities to worldContexts.mergeDirectory(rawDirectory, identities)
     }
 
     suspend fun setCrush(campaignKey: String, epoch: Long, heroId: HeroId, isCrush: Boolean): PlayerCrushStatusDto? =

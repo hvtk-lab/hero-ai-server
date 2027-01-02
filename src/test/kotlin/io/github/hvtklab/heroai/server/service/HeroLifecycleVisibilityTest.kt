@@ -31,6 +31,7 @@ import io.github.hvtklab.heroai.server.domain.social.feature.milestone.ProposalF
 import io.github.hvtklab.heroai.server.domain.social.model.ProposalKind
 import io.github.hvtklab.heroai.server.infra.database.HeroAiDatabase
 import io.github.hvtklab.heroai.server.infra.database.RoomTransactionRunner
+import io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.RelationshipEntity
 import io.github.hvtklab.heroai.server.infra.database.entity.SocialBondEntity
 import io.github.hvtklab.heroai.server.infra.database.openHeroAiDatabase
@@ -506,7 +507,7 @@ class HeroLifecycleVisibilityTest {
 
             // Legacy crush on hidden unborn: hidden from crushes(), yet removable via setCrush(false).
             env.db.playerCrushDao().upsert(
-                io.github.hvtklab.heroai.server.infra.database.entity.PlayerCrushEntity(k.value, unborn.value, 1L),
+                PlayerCrushEntity(k.value, unborn.value, 1L),
             )
             assertTrue(env.overview.crushes(k.value, 1L).crushHeroIds.isEmpty())
             assertFalse(env.overview.journal(k.value, 1L, unborn).isCrush)
@@ -567,6 +568,99 @@ class HeroLifecycleVisibilityTest {
                 ),
             )
             assertTrue(env.overview.journal(k.value, 2L, activeFriend).lookup!!.rows.none { it.partner.heroId == unborn })
+        }
+    }
+
+    private val player = HeroId("WJ10001")
+    private val historical = HeroId("WJ10112")
+    private val runtime = HeroId("WJ9")
+    private val aliasDate = GameDate(200, 6, 14)
+
+    private suspend fun Env.startAliasCampaign(): String {
+        val key = session.syncSession(
+            BridgeSyncSessionRequest(
+                schemaVersion = ContractProtocol.VERSION,
+                campaign = CampaignRef(player, ScenarioId("S10102"), "Cao Cao", 155),
+                currentDate = aliasDate, playerHero = HeroRef(player, "Cao Cao"), sessionEpoch = 1L,
+            ),
+        ).campaignKey
+        val tick = DayTickEvent(
+            date = aliasDate,
+            heroes = listOf(HeroSnapshot(player, "Cao Cao"), HeroSnapshot(runtime, "Cao Zhi")),
+            deceasedHeroIds = setOf(historical),
+            heroIdentities = NativeHeroIdentitySnapshot(mapOf(historical to runtime)),
+        )
+        processor.process(BridgeSendEventsRequest(campaignKey = key, sessionEpoch = 1L, batchSequence = 1L, events = listOf(tick)))
+        return key.value
+    }
+
+    @Test
+    fun dashboardUsesRuntimeScoreEvenWhenHistoricalRowRanksHigher() = runBlocking {
+        openEnv("dashboard-alias").use { env ->
+            val key = env.startAliasCampaign()
+            suspend fun score(id: HeroId, points: Int) {
+                env.db.relationshipDao().upsert(
+                    RelationshipEntity(
+                        campaignKey = key, heroAId = player.value, heroBId = id.value,
+                        gameDay = aliasDate.gameDay, favor = points, favorBToA = 150,
+                    ),
+                )
+            }
+            score(historical, 900)
+            score(runtime, 100)
+            suspend fun dashboard() = env.overview.overview().relationships.single { it.heroB.heroId == runtime }
+            val row = dashboard()
+            assertEquals(player, row.heroA.heroId)
+            assertEquals(100, row.metrics.favor)
+            val lookup = env.overview.journal(key, 1L, player).lookup!!.rows.single { it.partner.heroId == runtime }
+            assertEquals(lookup.score?.metrics, row.metrics)
+
+            // A neutral forward score cannot inherit the alias score or reverse direction.
+            score(runtime, 0)
+            assertEquals(0, dashboard().metrics.favor)
+            assertTrue(env.overview.journal(key, 1L, player).lookup!!.rows.none { it.partner.heroId == runtime })
+        }
+    }
+
+    @Test
+    fun dashboardRanksAliasBondsLikeLookupWithoutBorrowingHistoricalScores() = runBlocking {
+        openEnv("dashboard-bonds").use { env ->
+            val key = env.startAliasCampaign()
+            val historicalRow = RelationshipEntity(
+                campaignKey = key, heroAId = player.value, heroBId = historical.value,
+                gameDay = aliasDate.gameDay, favor = 900,
+            )
+            env.db.relationshipDao().upsert(historicalRow)
+            assertTrue(env.overview.overview().relationships.none { it.heroB.heroId == runtime })
+            env.db.relationshipDao().upsert(historicalRow.copy(heroBId = runtime.value, favor = 100))
+            for ((id, bond) in listOf(runtime to BondType.SPOUSE, historical to BondType.SWORN_BOND)) {
+                env.db.socialBondDao().insert(
+                    SocialBondEntity(
+                        campaignKey = key, heroAId = player.value, heroBId = id.value,
+                        bondType = bond, startedDay = aliasDate.gameDay,
+                    ),
+                )
+            }
+            val row = env.overview.overview().relationships.single { it.heroB.heroId == runtime }
+            assertEquals(BondType.SPOUSE, row.bond)
+            assertEquals(100, row.metrics.favor)
+        }
+    }
+
+    @Test
+    fun globalAndFilteredJournalsResolveLegacyCrushLikeScopedLookup() = runBlocking {
+        openEnv("journal-alias").use { env ->
+            val key = env.startAliasCampaign()
+            val marks = env.db.playerCrushDao()
+            for (id in listOf(historical, runtime)) {
+                marks.upsert(PlayerCrushEntity(key, id.value, 1L))
+                val expected = listOf(runtime)
+                assertEquals(expected, env.overview.crushes(key, 1L).crushHeroIds)
+                assertEquals(expected, env.overview.journal(key, 1L, runtime).crushHeroIds)
+                assertEquals(expected, env.overview.journal(key, 1L, null).crushHeroIds)
+                assertEquals(expected, env.overview.journal(key, 1L, null, listOf(player.value)).crushHeroIds)
+                assertTrue(historical.value in marks.findHeroIdsByCampaign(key))
+            }
         }
     }
 }
